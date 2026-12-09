@@ -1,0 +1,4 @@
+# Local, git-ignored settings for deployment (repo privacy rules, AGENTS.md).
+# A filled-in environment file stays on this machine / on the Unraid server and
+# is never committed.
+.env

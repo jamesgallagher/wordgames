@@ -6,6 +6,19 @@ template (later card) supplies SMTP_*, ADMIN_EMAIL and JWT_SECRET via env.
 Values are read at ``get_settings()`` call time (not import time) so tests
 can point the app at a temp database via monkeypatch.
 
+A Docker env file turns ``KEY=`` into a variable holding an EMPTY STRING (not
+an unset one), and an empty value overrides the image's ``ENV`` default.
+``os.environ.get(name, default)`` only falls back when the variable is absent,
+so every variable that feeds an ``int()``, the SQLAlchemy URL, a storage path
+or ``ZoneInfo`` goes through a helper here: blank behaves like unset for the
+tolerant knobs, while the ones with no safe fallback (``DATABASE_URL``,
+``DATA_DIR``/``IMAGES_DIR``/``RELEASES_DIR``, ``JWT_SECRET``) raise
+:class:`ConfigError` at startup instead of failing later with a cryptic
+``ValueError``/``ArgumentError``, writing outside the mounted volumes, or,
+worse, signing tokens with an empty secret. ``PUZZLE_TIMEZONE`` is validated
+with ``ZoneInfo`` for the same reason: an unknown zone must not surface deep
+inside the scheduler or a request.
+
 ``SCRAPE_RETRY_DELAYS`` accepts a comma-separated list of positive integer
 seconds (e.g. ``"30,60"`` → ``(30, 60)``; whitespace around entries is
 ignored). Unset, empty, comma-only (``",,,"``), or any malformed entry
@@ -18,10 +31,80 @@ non-empty, so the job can never silently degrade to a flat 60 s delay.
 import logging
 import os
 from dataclasses import dataclass
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SCRAPE_RETRY_DELAYS: tuple[int, ...] = (60, 120, 300, 600)
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+def _env(name: str, default: str) -> str:
+    """Treat blank the same as unset."""
+    raw = os.environ.get(name)
+    return default if raw is None or not raw.strip() else raw.strip()
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = _env(name, str(default))
+    try:
+        return int(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be an integer, got {raw!r}") from None
+
+
+def _env_or_error(name: str, default: str, hint: str) -> str:
+    """Absent → *default*; set-but-blank → :class:`ConfigError`.
+
+    Shared by ``DATABASE_URL`` and the three storage paths. A Docker env file
+    line ``KEY=`` creates an EMPTY variable that overrides the image ``ENV``
+    default, so a blank value must stop startup instead of silently selecting a
+    relative fallback (the database/artwork/APKs would land somewhere the
+    volume mount does not cover, and disappear with the container).
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    if not raw.strip():
+        raise ConfigError(f"{name} is set but empty. {hint}")
+    return raw.strip()
+
+
+def _database_url() -> str:
+    return _env_or_error(
+        "DATABASE_URL",
+        # Truly absent: dev default. In the container the image ENV supplies the real path.
+        "sqlite+aiosqlite:///./wordgames.db",
+        "Set it (e.g. sqlite+aiosqlite:////data/wordgames.db) or delete the line "
+        "from your env file so the image default applies.",
+    )
+
+
+def _env_path(name: str, default: str) -> str:
+    """Storage directories: same absent-vs-blank rule as ``DATABASE_URL``."""
+    return _env_or_error(
+        name,
+        default,
+        f"Delete the line to use the dev default {default!r}, or set a path.",
+    )
+
+
+def _jwt_secret() -> str:
+    """The signing secret has no safe dev default: absent OR blank is fatal.
+
+    An empty secret still signs and verifies tokens, so a blank value would be a
+    silent security hole rather than a startup error. Fail loudly instead.
+    """
+    raw = os.environ.get("JWT_SECRET")
+    if raw is None or not raw.strip():
+        raise ConfigError(
+            "JWT_SECRET is required and must not be blank; use at least 32 random "
+            "characters, e.g. from: openssl rand -base64 48 | tr -d '/+='"
+        )
+    return raw.strip()
 
 
 @dataclass(frozen=True)
@@ -52,9 +135,31 @@ class Settings:
     scrape_retry_delays: tuple[int, ...]  # seconds, indexed by attempt number
 
 
+def _puzzle_timezone() -> str:
+    """``PUZZLE_TIMEZONE`` → a valid IANA zone name, else :class:`ConfigError`.
+
+    Blank/whitespace falls back to ``Australia/Melbourne`` (via ``_env``, the
+    same rule as the other tolerant knobs). A non-blank value is checked with
+    ``ZoneInfo`` at startup: an unknown zone would otherwise raise deep inside
+    the scheduler or a request (``ZoneInfoNotFoundError``/``ValueError``), long
+    after the misconfiguration was introduced.
+    """
+    name = "PUZZLE_TIMEZONE"
+    value = _env(name, "Australia/Melbourne")
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ConfigError(
+            f"{name}={value!r} is not a valid IANA timezone; use a name like "
+            "'Australia/Melbourne', or leave it blank for that default."
+        ) from exc
+    return value
+
+
 def _env_bool(name: str, default: bool) -> bool:
+    """Blank and absent both mean "use the default" (same rule as ``_env``)."""
     raw = os.environ.get(name)
-    if raw is None:
+    if raw is None or not raw.strip():
         return default
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
@@ -93,22 +198,29 @@ def _env_retry_delays(name: str, default: tuple[int, ...]) -> tuple[int, ...]:
 
 
 def get_settings() -> Settings:
+    # DATABASE_URL: absent -> DEV-ONLY relative default (working directory, never
+    # a real deployment path); set-but-empty -> ConfigError. The deployed chain
+    # never leaves it absent: the image ENV and the Unraid template variable both
+    # set the absolute sqlite+aiosqlite:////data/wordgames.db. Emptiness matters
+    # because a Docker env file line `DATABASE_URL=` creates an empty variable
+    # that overrides the image default; without the check SQLAlchemy would open a
+    # throwaway ./wordgames.db in the image's /app workdir, or raise ArgumentError.
     return Settings(
-        database_url=os.environ.get("DATABASE_URL", "sqlite+aiosqlite:///./wordgames.db"),
-        data_dir=os.environ.get("DATA_DIR", "./data"),
-        images_dir=os.environ.get("IMAGES_DIR", "./data/images"),
-        releases_dir=os.environ.get("RELEASES_DIR", "./data/releases"),
-        smtp_host=os.environ.get("SMTP_HOST", ""),
-        smtp_port=int(os.environ.get("SMTP_PORT", "587")),
-        smtp_user=os.environ.get("SMTP_USER", ""),
-        smtp_pass=os.environ.get("SMTP_PASS", ""),
-        smtp_from=os.environ.get("SMTP_FROM", ""),
-        smtp_from_name=os.environ.get("SMTP_FROM_NAME", ""),
-        admin_email=os.environ.get("ADMIN_EMAIL", ""),
-        jwt_secret=os.environ.get("JWT_SECRET", ""),
-        puzzle_timezone=os.environ.get("PUZZLE_TIMEZONE", "Australia/Melbourne"),
+        database_url=_database_url(),
+        data_dir=_env_path("DATA_DIR", "./data"),
+        images_dir=_env_path("IMAGES_DIR", "./data/images"),
+        releases_dir=_env_path("RELEASES_DIR", "./data/releases"),
+        smtp_host=_env("SMTP_HOST", ""),
+        smtp_port=_env_int("SMTP_PORT", 587),
+        smtp_user=_env("SMTP_USER", ""),
+        smtp_pass=_env("SMTP_PASS", ""),
+        smtp_from=_env("SMTP_FROM", ""),
+        smtp_from_name=_env("SMTP_FROM_NAME", ""),
+        admin_email=_env("ADMIN_EMAIL", ""),
+        jwt_secret=_jwt_secret(),
+        puzzle_timezone=_puzzle_timezone(),
         scheduler_enabled=_env_bool("SCHEDULER_ENABLED", False),
-        scrape_max_attempts=int(os.environ.get("SCRAPE_MAX_ATTEMPTS", "5")),
+        scrape_max_attempts=_env_int("SCRAPE_MAX_ATTEMPTS", 5),
         scrape_retry_delays=_env_retry_delays(
             "SCRAPE_RETRY_DELAYS", DEFAULT_SCRAPE_RETRY_DELAYS
         ),

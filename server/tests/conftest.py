@@ -63,6 +63,9 @@ async def client(tmp_path, monkeypatch) -> AsyncIterator[httpx.AsyncClient]:
     """App client over httpx.ASGITransport, with the DB pointed at a temp file."""
     db_url = f"sqlite+aiosqlite:///{tmp_path / 'wordgames-health.db'}"
     monkeypatch.setenv("DATABASE_URL", db_url)
+    # JWT_SECRET is required at startup (config._jwt_secret); a test run is a
+    # non-deployment environment, so supply a throwaway signing secret.
+    monkeypatch.setenv("JWT_SECRET", "test-client-signing-secret-32-characters")
     app = create_app()
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(

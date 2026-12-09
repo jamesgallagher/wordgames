@@ -9,12 +9,21 @@ dependencies = [
     "sqlalchemy[asyncio]",
     "aiosqlite",
     "apscheduler",
+    # ZoneInfo needs a real IANA database at runtime (PUZZLE_TIMEZONE is
+    # validated at startup); Windows and slim base images do not always ship
+    # one, so depend on it explicitly (Stage A5 finding).
+    "tzdata",
     "httpx",
     "pyjwt",
     "python-multipart",
     "pytest",
     "pytest-asyncio",
 ]
+
+[project.optional-dependencies]
+# Deploy-artefact tests (tests/test_deploy_artifacts.py) parse the CI workflow
+# YAML; install the test extras with:  pip install -e ".[test]"
+test = ["pyyaml>=6.0"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

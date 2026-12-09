@@ -92,6 +92,8 @@ async def test_lifespan_does_not_start_scheduler_when_disabled(tmp_path, monkeyp
     """Default (scheduler_enabled=false): create_app() must not start anything."""
     monkeypatch.delenv("SCHEDULER_ENABLED", raising=False)
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'wg.db'}")
+    # Required at startup (config._jwt_secret); this test exercises the scheduler.
+    monkeypatch.setenv("JWT_SECRET", "test-scheduler-signing-secret-32-characters")
 
     invocations: list[dict] = []
 
@@ -119,6 +121,8 @@ async def test_lifespan_starts_inert_scheduler_and_never_runs_job(tmp_path, monk
     """
     monkeypatch.setenv("SCHEDULER_ENABLED", "true")
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'wg.db'}")
+    # Required at startup (config._jwt_secret); this test exercises the scheduler.
+    monkeypatch.setenv("JWT_SECRET", "test-scheduler-signing-secret-32-characters")
 
     invocations: list[dict] = []
 

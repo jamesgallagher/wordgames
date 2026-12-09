@@ -13,6 +13,7 @@ uvicorn app.main:create_app --factory
 ## Test
 
 ```sh
+pip install -e ".[test]"   # pyyaml: parsed by the deploy-artefact tests
 python -m pytest -q
 ```
 

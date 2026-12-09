@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Word Games server - Unraid GUI docker template (Stage A5, D24).
+     Install: Unraid Docker tab, Add Template, paste this XML (or use the
+     TemplateURL below). Image built by CI (.github/workflows/server-image.yml)
+     and pushed to ghcr.io/jamesgallagher/wordgames-server, tagged :latest and
+     with the commit sha; dockerMan appends :latest when no tag is set.
+     Per the repo privacy rules (AGENTS.md) this file carries no home domain,
+     LAN IP or secret: the tunnel hostname below is an example.com placeholder
+     and every variable defaults to empty. -->
+<Container version="2">
+  <Name>wordgames</Name>
+  <Repository>ghcr.io/jamesgallagher/wordgames-server</Repository>
+  <Registry>https://ghcr.io</Registry>
+  <Network>bridge</Network>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/jamesgallagher/wordgames</Support>
+  <Project>https://github.com/jamesgallagher/wordgames</Project>
+  <Overview>Daily NYT Connections server: one FastAPI + SQLite container, scraped at 03:00 Melbourne and served to the Word Games Android app, its admin page and the /download APK page.</Overview>
+  <Category>Other:</Category>
+  <WebUI>http://[IP]:[PORT:8087]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/jamesgallagher/wordgames/main/deploy/unraid/wordgames.xml</TemplateURL>
+  <Description>Single-container backend (D22): the SQLite database lives on /data, daily companion artwork on /images and published APKs on /releases, mapped from /mnt/user/appdata/wordgames/{data,images,releases}. Public access uses the existing Cloudflare tunnel with no reverse proxy (D21): the hostname is configured at deploy time in the Cloudflare dashboard (placeholder form: app.example.com, per repo privacy rules) and routed straight to http://192.0.2.10:8087, where 192.0.2.10 stands for your Unraid server's LAN IP. Tag handling: CI publishes :latest and :commit-sha tags; to pin a build, append the sha as the tag in the Repository field. Fill the variables below before going live: Unraid passes blank template variables to the container as empty strings, and the server reads blank as unset for its safe defaults (SMTP_PORT falls back to 587, SCRAPE_MAX_ATTEMPTS to 5), so those two are optional and need no edit. JWT_SECRET is the exception: a blank or missing signing secret stops the server at startup by design, because an empty secret would silently sign tokens instead of failing. DATABASE_URL is already pre-filled with the absolute /data path and normally needs no edit; blanking it is fatal at startup. SMTP_USER, SMTP_PASS, SMTP_FROM, ADMIN_EMAIL and JWT_SECRET are secrets - enter them in Unraid only and never commit them. With SMTP unconfigured the server logs OTP codes to the container log instead of emailing them (development mode). Set SCHEDULER_ENABLED=true in production to start the 03:00 Melbourne scrape job (D2). Permissions: the container runs as a pinned non-root UID 1000:1000, while dockerMan creates fresh appdata directories as root, so run deploy/unraid/setup-permissions.sh once before the first start (and again after recreating the appdata dirs) to chown /mnt/user/appdata/wordgames/{data,images,releases} to that UID.</Description>
+  <ExtraParams>--restart unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <Config Name="Database dir" Target="/data" Default="/mnt/user/appdata/wordgames/data" Mode="rw" Description="SQLite database (wordgames.db) lives here; back it up nightly with deploy/unraid/backup.sh." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Artwork dir" Target="/images" Default="/mnt/user/appdata/wordgames/images" Mode="rw" Description="Daily Connections companion artwork (D3)." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Releases dir" Target="/releases" Default="/mnt/user/appdata/wordgames/releases" Mode="rw" Description="Published APKs plus the wordgames.json manifest (D17); written by deploy/publish-apk.ps1." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="WebUI" Target="8080" Default="8087" Mode="tcp" Description="Host port 8087 to container port 8080 (D21)." Type="Port" Display="always" Required="true" Mask="false"/>
+  <Config Name="Database URL" Target="DATABASE_URL" Default="sqlite+aiosqlite:////data/wordgames.db" Mode="" Description="Absolute SQLite URL, pre-filled. Keep the FOUR slashes (sqlite+aiosqlite:////data/wordgames.db): three would mean the relative path data/wordgames.db under /app, losing the database on container recreate. This variable overrides the image default, so it must stay absolute." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="SMTP host" Target="SMTP_HOST" Default="" Mode="" Description="Brevo SMTP relay host (D15), e.g. smtp-relay.brevo.com." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="SMTP port" Target="SMTP_PORT" Default="" Mode="" Description="Brevo SMTP port, 587 with STARTTLS. Optional: blank falls back to the built-in default 587." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="SMTP user" Target="SMTP_USER" Default="" Mode="" Description="Brevo SMTP user. Blank means OTP codes are logged instead of emailed (development mode)." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="SMTP password" Target="SMTP_PASS" Default="" Mode="" Description="Brevo SMTP key - secret; masked in the GUI, never committed." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="SMTP from" Target="SMTP_FROM" Default="" Mode="" Description="From address for OTP and scrape-failure alert mail." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="SMTP from name" Target="SMTP_FROM_NAME" Default="" Mode="" Description="Display name for OTP and alert mail." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Admin email" Target="ADMIN_EMAIL" Default="" Mode="" Description="Scrape-failure alert recipient (D8/D10); also the first admin login identity (D14)." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="JWT secret" Target="JWT_SECRET" Default="" Mode="" Description="Required. Session/JWT signing secret, at least 32 random characters; blank or missing stops the server at startup. Secret - masked in the GUI, never committed." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Scheduler enabled" Target="SCHEDULER_ENABLED" Default="" Mode="" Description="true starts the 03:00 Melbourne daily scrape (D2); false or blank leaves it off (tests/CI default)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Puzzle timezone" Target="PUZZLE_TIMEZONE" Default="" Mode="" Description="Puzzle today timezone; Australia/Melbourne per repo conventions." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Scrape max attempts" Target="SCRAPE_MAX_ATTEMPTS" Default="" Mode="" Description="Retry attempts per scrape run. Optional: blank falls back to the built-in default 5; a non-integer value is refused at startup." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Scrape retry delays" Target="SCRAPE_RETRY_DELAYS" Default="" Mode="" Description="Comma-separated backoff seconds, e.g. 60,120,300,600; blank or malformed falls back to the default sequence with a warning." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

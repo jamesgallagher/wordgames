@@ -66,7 +66,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Stage A3 — Server: scheduler + Brevo alerts + retry/spotlight fallback — **done** (3 review cycles; final PASS; commit `faf9fc6`; 76 tests)
 - [x] Stage A4 — Server: OTP auth (first-login admin) + public API + games registry — **done** (2 review cycles; PASS; 118 tests)
 - [x] Stage A4b — Server: admin page (OTP-gated: scrape status/log, manual trigger, puzzle browser, release upload) — **done** (2 review cycles; PASS; 151 tests)
-- [~] Stage A5 — Server: Dockerfile + CI image + Unraid template XML + APK publish script — **in progress** (builder-heavy card launched)
+- [x] Stage A5 — Server: Dockerfile + CI image + Unraid template XML + APK publish script — **done** (4 review cycles; final PASS; 244 tests)
 - [ ] Stage B1 — Android: project setup + games menu (registry-ready) + offline cache
 - [ ] Stage B2 — Android: Connections game screen (NYT-parity mechanics)
 - [ ] Stage B3 — Android: hint screen (image + 4 colour-reveal words)

@@ -15,6 +15,9 @@ DEFAULT = (60, 120, 300, 600)
 
 
 def _delays(monkeypatch, raw):
+    # JWT_SECRET is required at startup; keep a valid one so this helper only
+    # varies SCRAPE_RETRY_DELAYS.
+    monkeypatch.setenv("JWT_SECRET", "test-config-signing-secret-32-characters")
     if raw is None:
         monkeypatch.delenv("SCRAPE_RETRY_DELAYS", raising=False)
     else:
