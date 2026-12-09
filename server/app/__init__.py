@@ -1,0 +1,1 @@
+# Word Games server package.

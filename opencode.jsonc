@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "build": {
+      "model": "local-r9700/Qwen4-35B-A3B#low"
+    },
+    "plan": {
+      "model": "local-r9700/Qwen4-35B-A3B#low"
+    },
+    "builder-heavy": {
+      "model": "local-r9700/Qwen4-35B-A3B#low"
+    }
+  }
+}

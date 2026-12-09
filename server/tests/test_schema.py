@@ -1,0 +1,118 @@
+"""Schema tests: tables exist, unique constraints enforce, cascade works.
+
+Uses the real temp-file SQLite database from conftest — no mocks.
+"""
+
+import pytest
+from sqlalchemy import inspect, select
+from sqlalchemy.exc import IntegrityError
+
+from app import models
+
+EXPECTED_TABLES = {
+    "puzzles",
+    "categories",
+    "words",
+    "hint_words",
+    "images",
+    "scrape_runs",
+    "admins",
+    "otp_codes",
+    "sessions",
+    "releases",
+}
+
+
+async def _table_names(engine):
+    async with engine.connect() as conn:
+        def _names(sync_conn):
+            return set(inspect(sync_conn).get_table_names())
+
+        return await conn.run_sync(_names)
+
+
+async def test_all_tables_exist(engine):
+    names = await _table_names(engine)
+    assert EXPECTED_TABLES <= names, f"missing tables: {EXPECTED_TABLES - names}"
+
+
+async def _make_puzzle(session, print_date="2026-12-09", nyt_id=1399):
+    puzzle = models.Puzzle(
+        print_date=print_date,
+        nyt_id=nyt_id,
+        editor="Wyna Liu",
+        raw_json="{}",
+    )
+    session.add(puzzle)
+    await session.commit()
+    return puzzle
+
+
+async def test_duplicate_print_date_raises(engine, session_factory):
+    async with session_factory() as session:
+        await _make_puzzle(session, print_date="2026-12-09")
+        session.add(
+            models.Puzzle(print_date="2026-12-09", nyt_id=1400, editor="X", raw_json="{}")
+        )
+        with pytest.raises(IntegrityError):
+            await session.commit()
+
+
+async def test_duplicate_category_colour_index_raises(engine, session_factory):
+    async with session_factory() as session:
+        puzzle = await _make_puzzle(session)
+        session.add(models.Category(puzzle_id=puzzle.id, colour_index=0, title="A"))
+        await session.commit()
+        session.add(models.Category(puzzle_id=puzzle.id, colour_index=0, title="B"))
+        with pytest.raises(IntegrityError):
+            await session.commit()
+
+
+async def test_duplicate_word_in_category_raises(engine, session_factory):
+    async with session_factory() as session:
+        puzzle = await _make_puzzle(session)
+        category = models.Category(puzzle_id=puzzle.id, colour_index=0, title="A")
+        session.add(category)
+        await session.commit()
+        session.add(models.Word(category_id=category.id, content="GLANCE", board_position=0))
+        await session.commit()
+        session.add(models.Word(category_id=category.id, content="GLANCE", board_position=5))
+        with pytest.raises(IntegrityError):
+            await session.commit()
+
+
+async def test_duplicate_hint_word_category_raises(engine, session_factory):
+    async with session_factory() as session:
+        puzzle = await _make_puzzle(session)
+        category = models.Category(puzzle_id=puzzle.id, colour_index=0, title="A")
+        session.add(category)
+        await session.commit()
+        session.add(models.HintWord(category_id=category.id, word="GLANCE"))
+        await session.commit()
+        session.add(models.HintWord(category_id=category.id, word="LOOK"))
+        with pytest.raises(IntegrityError):
+            await session.commit()
+
+
+async def test_cascade_puzzle_categories_words(engine, session_factory):
+    async with session_factory() as session:
+        puzzle = await _make_puzzle(session)
+        category = models.Category(puzzle_id=puzzle.id, colour_index=0, title="GLIMPSE")
+        session.add(category)
+        await session.commit()
+        for i, word in enumerate(["GANDER", "GLANCE", "LOOK", "PEEP"]):
+            session.add(models.Word(category_id=category.id, content=word, board_position=i))
+        await session.commit()
+
+        result = await session.execute(select(models.Word))
+        assert len(result.scalars().all()) == 4
+
+        await session.delete(puzzle)
+        await session.commit()
+
+        words = (await session.execute(select(models.Word))).scalars().all()
+        categories = (await session.execute(select(models.Category))).scalars().all()
+        puzzles = (await session.execute(select(models.Puzzle))).scalars().all()
+        assert words == []
+        assert categories == []
+        assert puzzles == []

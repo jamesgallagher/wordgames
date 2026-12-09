@@ -1,0 +1,149 @@
+"""SQLAlchemy 2.0 declarative models (PLAN.md §4 Stage A item 2, decisions D5/D11)."""
+
+from datetime import datetime, timezone
+
+from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Puzzle(Base):
+    __tablename__ = "puzzles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    print_date: Mapped[str] = mapped_column(String(10), unique=True)  # YYYY-MM-DD (Melbourne)
+    nyt_id: Mapped[int] = mapped_column(Integer)  # NYT puzzle id
+    editor: Mapped[str] = mapped_column(String(100))
+    raw_json: Mapped[str] = mapped_column(Text)  # full recorded puzzle JSON
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+
+    categories: Mapped[list["Category"]] = relationship(
+        back_populates="puzzle", cascade="all, delete-orphan"
+    )
+    images: Mapped[list["Image"]] = relationship(
+        back_populates="puzzle", cascade="all, delete-orphan"
+    )
+
+
+class Category(Base):
+    __tablename__ = "categories"
+    __table_args__ = (UniqueConstraint("puzzle_id", "colour_index"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    puzzle_id: Mapped[int] = mapped_column(ForeignKey("puzzles.id"), index=True)
+    colour_index: Mapped[int] = mapped_column(Integer)  # 0=Yellow … 3=Purple (D5)
+    title: Mapped[str] = mapped_column(String(100))
+
+    puzzle: Mapped["Puzzle"] = relationship(back_populates="categories")
+    words: Mapped[list["Word"]] = relationship(
+        back_populates="category", cascade="all, delete-orphan"
+    )
+    hint_word: Mapped["HintWord | None"] = relationship(
+        back_populates="category", uselist=False, cascade="all, delete-orphan"
+    )
+
+
+class Word(Base):
+    __tablename__ = "words"
+    __table_args__ = (UniqueConstraint("category_id", "content"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"), index=True)
+    content: Mapped[str] = mapped_column(String(50))
+    board_position: Mapped[int] = mapped_column(Integer)  # 0–15
+
+    category: Mapped["Category"] = relationship(back_populates="words")
+
+
+class HintWord(Base):
+    __tablename__ = "hint_words"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    category_id: Mapped[int] = mapped_column(
+        ForeignKey("categories.id"), unique=True, index=True
+    )
+    word: Mapped[str] = mapped_column(String(50))  # NYT's exact hint word (D11)
+
+    category: Mapped["Category"] = relationship(back_populates="hint_word")
+
+
+class Image(Base):
+    __tablename__ = "images"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    puzzle_id: Mapped[int] = mapped_column(ForeignKey("puzzles.id"), index=True)
+    path: Mapped[str] = mapped_column(String(500))
+    rendition: Mapped[str] = mapped_column(String(100))
+    credit: Mapped[str] = mapped_column(String(200), default="")
+    downloaded_at: Mapped[datetime] = mapped_column(default=_utcnow)
+
+    puzzle: Mapped["Puzzle"] = relationship(back_populates="images")
+
+
+class ScrapeRun(Base):
+    __tablename__ = "scrape_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    puzzle_date: Mapped[str] = mapped_column(String(10), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending/success/failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime] = mapped_column(default=_utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(default=None)
+    error: Mapped[str | None] = mapped_column(Text, default=None)
+
+
+class Admin(Base):
+    __tablename__ = "admins"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(200), unique=True)
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+
+    sessions: Mapped[list["Session"]] = relationship(
+        back_populates="admin", cascade="all, delete-orphan"
+    )
+
+
+class OtpCode(Base):
+    __tablename__ = "otp_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(200), index=True)
+    code_hash: Mapped[str] = mapped_column(String(200))
+    expires_at: Mapped[datetime] = mapped_column()
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    consumed_at: Mapped[datetime | None] = mapped_column(default=None)
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+
+
+class Session(Base):
+    __tablename__ = "sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    admin_id: Mapped[int] = mapped_column(ForeignKey("admins.id"), index=True)
+    refresh_token_hash: Mapped[str] = mapped_column(String(200))
+    client: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(default=None)
+    revoked_at: Mapped[datetime | None] = mapped_column(default=None)
+
+    admin: Mapped["Admin"] = relationship(back_populates="sessions")
+
+
+class Release(Base):
+    __tablename__ = "releases"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    version_code: Mapped[int] = mapped_column(Integer)
+    version_name: Mapped[str] = mapped_column(String(50))
+    file: Mapped[str] = mapped_column(String(500))
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    published_at: Mapped[datetime] = mapped_column(default=_utcnow)

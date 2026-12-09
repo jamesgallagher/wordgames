@@ -1,0 +1,124 @@
+# AGENTS.md — Word Games
+
+Project memory for every agent/session working in `C:\Users\dev\OpenCode\Testing\WordGames`.
+Read this first. Keep the decision log and stage checklist current as work lands.
+
+## Project snapshot
+
+- **App:** "Word Games" — Android app re-creating NYT Games; first game: **Connections**; games menu on app open.
+- **Content:** the same daily puzzle as NYT Connections.
+- **Architecture:** Kotlin + Jetpack Compose app → **one Python/FastAPI Docker container** on Unraid (SQLite, port 8087), reachable at `wordgames.example.com` through the existing Cloudflare tunnel.
+- **Hint feature:** light-bulb → "Hint" screen with the daily companion artwork + 4 colour rows; each tap reveals NYT's exact daily hint word for that category (all 4, no penalty).
+- **Distribution:** sideloaded APK at `/download`; launch-time version check with sha256-verified in-app update. Not on Play Store.
+- **Plan:** `PLAN.md` (also saved in OpenChamber project knowledge).
+
+## Decisions
+
+| # | Decision |
+|---|----------|
+| D1 | Scrape NYT directly; **personal/non-commercial use only**, user accepts ToS risk (robots.txt/ToS prohibit scraping; site behind DataDome + Cloudflare BM). No commercial use/redistribution. |
+| D2 | Scrape daily **3:00 AM Melbourne**; puzzle served for **24 h** (app day rolls at 3 AM Melbourne, not NYT's 3–4 PM switch). Verified feasible: NYT pre-uploads puzzle+companion ~10 PM Melbourne prior evening. |
+| D3 | Hint image = **Connections Companion daily artwork**, downloaded per puzzle. |
+| D4 | Android stack: **Kotlin + Jetpack Compose**. |
+| D5 | Category colours = **JSON category order** (index 0=Yellow, 1=Green, 2=Blue, 3=Purple) — verified live on 3 dates against archived v1 level data. |
+| D6 | Server: **Python + FastAPI** in the single Docker container. |
+| D7 | Offline: **cache + background refresh** in the app. |
+| D8 | Scrape failure → **email the configurable admin address**, after retries are exhausted. |
+| D9 | Hint screen: **title "Hint" + daily image + 4 daily colour-reveal words**; no paragraph. Tap a colour → that colour's word; all 4 revealable daily, no penalty. |
+| D10 | Failure mail: server config + transactional email API (provider: Brevo). |
+| D11 | Daily hint words = **NYT's exact words**, parsed from companion page `__preloadedData` → `ExperimentalBlock_Reveal.answer` (verified: GLANCE/REGULATOR/SCALES/STRING for 2026-12-09). Never approximate. |
+| D12 | Email provider: **Brevo** (user's existing account; credentials via Unraid env vars). |
+| D13 | **Game-registry-ready architecture** from day one (Connections first; Wordle/Strands/Spelling Bee later). |
+| D14 | Backend admin page: **OTP login** (pattern from ScreenTime `auth/routes.ts`); **first login sets up the admin user**. |
+| D15 | Email: **Brevo SMTP relay** (`smtp-relay.brevo.com:587`, STARTTLS), details as Unraid template env vars; scrape alerts use the same mailer. |
+| D16 | Deploy on Unraid under `/mnt/user/appdata/wordgames/`; hostname `wordgames.example.com`. |
+| D17 | **APK at /download + launch version-check + in-app update** (download → sha256 verify → install); no Play Store. |
+| D18 | **ScreenTime = pattern reference only, not verbatim reuse** — patterns guide our own idiomatic implementation (Kotlin app, Python server). |
+| D19 | Server: **Python/FastAPI** (port ScreenTime logic; Kotlin is app-only). |
+| D20 | **App API open, no login**; backend admin page = OTP, first login sets up admin. |
+| D21 | Unraid **port 8087** (verified free on 192.0.2.10); **Cloudflare tunnel routes the hostname directly — no reverse proxy** (dashboard public-hostname = deploy step). |
+| D22 | **SQLite, single container** (puzzles/hints/auth/releases + image & APK files on volumes under `/mnt/user/appdata/wordgames/`). |
+| D23 | Branding: package **`io.github.jamesgallagher.wordgames`**, min Android **8.0 (API 26)**; icon = designed square PNG for app adaptive icon + Unraid Docker GUI. Concepts: (A) 2×2 connected coloured tiles, (B) four-quadrant light bulb. |
+| D24 | Deployment: **Unraid GUI docker template XML** (e.g. `wordgames.xml`), not compose. Env vars (Brevo SMTP, ADMIN_EMAIL, JWT_SECRET) as template EnvVariable entries; port 8087→8080. |
+| D25 | **Project-scoped agent setup**: `.opencode/oh-my-opencode-slim.json` (preset `wordgames` — explorer/designer/fixer on `local-r9700/Qwen4-35B-A3B#low`; others unchanged), `opencode.jsonc` (build/plan/builder-heavy on the same local model), `.opencode/agents/card-reviewer.md` (project reviewer), `.opencode/oh-my-opencode-slim/wordgames/*_append.md` (routing + test rules). Global config untouched. |
+| D26 | **Testing & review gate**: all code testable; mock only external boundaries (NYT HTTP, companion HTML, Brevo SMTP, image downloads, clock); never mock parsers/SQLite/game rules/API handlers; every change validated by `card-reviewer` (PASS required; FAIL/UNVERIFIED reopens the card). |
+
+## Verified technical facts (live-checked 2026-12-09)
+
+- Puzzle JSON: `GET https://www.nytimes.com/svc/connections/v2/YYYY-MM-DD.json` → `{status, id, print_date, editor, categories:[{title, cards:[{content, position}]}], stream, tags}`. **No auth, no cookies.** No difficulty/colour field, but **category order = difficulty** (0=Yellow…3=Purple; verified against archived v1 levels on 2025-06-20/08-15/08-30).
+- Companion article: `https://www.nytimes.com/{puzzleDate−1}/crosswords/connections-companion-{N}.html`; N increments daily (anchor: 2026-12-09 ↔ 1277/id 1399; 2026-12-08 ↔ 1276/id 1391). Rendered body paywalled; **full body in `window.__preloadedData`**.
+- Hint words: 4 `ExperimentalBlock_Reveal` blocks in difficulty order; `answer` = NYT's exact daily hint word.
+- Hint artwork: `https://static01.nyt.com/images/{puzzleDate−1}/crosswords/{DD}connections-art-{id}/{DD}connections-art-{id}-{rendition}.jpg` (`mediumSquareAt3X` = 1800×1800 square, best for the app).
+- Game rules: 16 words 4×4, 4 groups of 4; yellow→purple easiest→hardest; 4 mistakes; "One away…" on single-word miss; Shuffle/Deselect; solution revealed at end.
+- Archive/latests/bonus endpoints: `/svc/games/v1/archive/connections/{start}/{end}`, `/svc/games/state/connections/latests`, `/svc/connections/v2/bonus/{slug}.json`.
+- Reference OSS: `nytimes-games` (Python/MIT), `Eyefyre/NYT-Connections-Answers`.
+
+## Stage checklist
+
+- [x] Stage 0 — Research (live-verified endpoints) → `research/connections-research.md`
+- [x] Stage 1 — Requirements interview → decisions D1–D24
+- [x] Stage 2 — Implementation plan → `PLAN.md`
+- [~] Stage C1 (partial) — **Cloudflare tunnel ingress live**: `wordgames.example.com → http://192.0.2.10:8087` confirmed in cloudflared config (ingressRule 20, updated 2026-12-09T11:09Z). HTTPS resolves via the Cloudflare proxy; currently returns 502 / "connection refused" on 8087 because no container serves it yet. Remaining: Unraid template + first scrape.
+- [~] Stage A1 — Server: repo layout + SQLite schema — **in progress** (builder-heavy card launched 2026-12-09; card-reviewer validation to follow)
+- [ ] Stage A2 — Server: scraper (puzzle JSON + companion reveal blocks + artwork)
+- [ ] Stage A3 — Server: 3 AM Melbourne scheduler + Brevo failure alerts
+- [ ] Stage A4 — Server: OTP auth (first-login admin setup) + public API + admin page
+- [ ] Stage A5 — Server: Dockerfile + CI image + Unraid template XML + APK publish script
+- [ ] Stage B1 — Android: project setup + games menu (registry-ready) + offline cache
+- [ ] Stage B2 — Android: Connections game screen (NYT-parity mechanics)
+- [ ] Stage B3 — Android: hint screen (image + 4 colour-reveal words)
+- [ ] Stage B4 — Android: version check + in-app update + app icon asset
+- [ ] Stage C1 — Deploy: Unraid template, Cloudflare hostname, first scrape
+- [ ] Stage C2 — Deploy: publish first APK, verify /download + update flow
+- [ ] Stage D — Verify: tests + end-to-end manual pass
+
+## ScreenTime reference project (`C:\Users\dev\OpenCode\Testing\ScreenTime`) — read-only pattern source
+
+- Stack: pnpm monorepo; server = Node/TS (Hono + zod-openapi + Drizzle + Postgres); web = Vite/React; android = Kotlin/Gradle modules.
+- OTP auth (`server/src/auth/routes.ts`): request/verify, hash with server secret, 10-min TTL, 5 attempts, 5 codes/email/hr, IP rate limits, access + rotating refresh tokens (web refresh in HttpOnly cookie).
+- Mailer (`server/src/mailer.ts`): SMTP STARTTLS to `smtp-relay.brevo.com:587`; env `SMTP_HOST/PORT/USER/PASS/FROM/FROM_NAME`; sign-in code + generic alert; logs codes when SMTP unset (dev).
+- Unraid deploy (`deploy/unraid/`): appdata dir + `.env`, port 8086→8080, tunnel hostname pattern.
+- APK pipeline (`deploy/publish-downloads.ps1`): build release, read versionCode/Name, sha256 + size, scp APK + JSON manifest to releases dir.
+- App update (`android/app-parent/.../ParentUpdater.kt`): check on launch → offer → download → sha256 verify → install.
+- Do not modify ScreenTime. Do not copy verbatim — reimplement in our stack (D18).
+
+## Conventions
+
+- Server: Python 3.12, FastAPI, SQLAlchemy + aiosqlite, APScheduler (`Australia/Melbourne`), pytest.
+- App: Kotlin, Jetpack Compose, Retrofit/OkHttp, Room, DataStore; package `io.github.jamesgallagher.wordgames`; minSdk 26.
+- Time: all puzzle dates are **Melbourne calendar dates**. Never use server local time for the app's "today".
+- Scraping: realistic browser User-Agent, ~2–3 requests per day, retries with backoff, never parallel hammering.
+
+## Testing, mocks & review gate (mandatory for every change)
+
+1. **All code is testable.** Every change ships with tests proving the behaviour it claims. Server: `pytest`. App: `./gradlew test`. Time-sensitive code takes an injectable clock/timezone so the 3 AM roll and DST are testable.
+2. **Mock only external boundaries** — NYT HTTP responses, companion-page HTML, Brevo SMTP, image downloads, clock/scheduler triggers. **Never mock our own** parsers, SQLite access, game rules, or API handlers: use a real temp SQLite file and recorded fixtures (`server/tests/fixtures/`). Tests never hit live NYT endpoints.
+3. **Every change is validated by the reviewer.** No work is "done" without a `card-reviewer` verdict of PASS. FAIL or UNVERIFIED reopens the card. The reviewer runs the tests itself.
+4. Verification is evidence, not assertion: paste real command output. Never claim a check passed unless it ran.
+5. **Build loop**: a card is only "done" on a `card-reviewer` **PASS**. On FAIL/UNVERIFIED, send the findings back to `fixer` (scoped) or `builder-heavy` (cross-cutting) to fix, then re-review — the reviewer must re-run the tests, not trust the claim. After **two failed review cycles** on the same card, stop and escalate to the user with the blocking findings instead of retrying a third time.
+
+## Persona routing (project config: `.opencode/`)
+
+| Work | Persona |
+|---|---|
+| Scrape pipeline, FastAPI endpoints, scheduler, OTP auth, SQLite schema, Docker/Unraid template | `fixer` (one scoped card) · `builder-heavy` (cross-cutting/ambiguous) |
+| Codebase scouting, NYT endpoint research, dependency questions | `explorer` |
+| Architecture, debugging, simplification | `oracle` |
+| Compose UI: games menu, board, hint screen, icon/layout | `designer` |
+| Acceptance review of any completed card | `card-reviewer` (project agent, read-only) |
+
+Model assignments live in `.opencode/oh-my-opencode-slim.json` (preset `wordgames`) and `opencode.jsonc`; routing and test rules in `.opencode/oh-my-opencode-slim/wordgames/*_append.md`.
+
+
+## File map
+
+- `AGENTS.md` — this file (project memory)
+- `PLAN.md` — implementation plan (ordered stages)
+- `research/connections-research.md` — findings, decisions, verified endpoints, sources
+- `opencode.jsonc` — project OpenCode config (build/plan/builder-heavy models)
+- `.opencode/oh-my-opencode-slim.json` — project persona preset `wordgames`
+- `.opencode/oh-my-opencode-slim/wordgames/{orchestrator,fixer}_append.md` — routing + test rules
+- `.opencode/agents/card-reviewer.md` — project-scoped reviewer agent
+- `server/` — FastAPI app (to be built)
+- `android/` — Kotlin/Compose app (to be built)
+- `deploy/unraid/wordgames.xml` — Unraid GUI docker template (to be built)

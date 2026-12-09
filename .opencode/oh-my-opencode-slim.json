@@ -1,0 +1,41 @@
+{
+  "$schema": "https://unpkg.com/oh-my-opencode-slim@latest/oh-my-opencode-slim.schema.json",
+  "preset": "wordgames",
+  "presets": {
+    "wordgames": {
+      "orchestrator": {
+        "model": "opencode-go/minimax-m3",
+        "skills": [
+          "*"
+        ]
+      },
+      "oracle": {
+        "model": "opencode-go/kimi-k3.1-pro",
+        "variant": "max",
+        "skills": [
+          "simplify",
+          "requesting-code-review"
+        ]
+      },
+      "explorer": {
+        "model": "local-r9700/Qwen4-35B-A3B",
+        "variant": "low",
+        "skills": []
+      },
+      "designer": {
+        "model": "local-r9700/Qwen4-35B-A3B",
+        "variant": "low",
+        "skills": []
+      },
+      "fixer": {
+        "model": "local-r9700/Qwen4-35B-A3B",
+        "variant": "low",
+        "skills": []
+      },
+      "observer": {
+        "model": "opencode-go/mimo-v2.5",
+        "skills": []
+      }
+    }
+  }
+}
