@@ -59,8 +59,8 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Stage 1 — Requirements interview → decisions D1–D24
 - [x] Stage 2 — Implementation plan → `PLAN.md`
 - [~] Stage C1 (partial) — **Cloudflare tunnel ingress live**: `wordgames.example.com → http://192.0.2.10:8087` confirmed in cloudflared config (ingressRule 20, updated 2026-12-09T11:09Z). HTTPS resolves via the Cloudflare proxy; currently returns 502 / "connection refused" on 8087 because no container serves it yet. Remaining: Unraid template + first scrape.
-- [~] Stage A1 — Server: repo layout + SQLite schema — **in progress** (builder-heavy card launched 2026-12-09; card-reviewer validation to follow)
-- [ ] Stage A2 — Server: scraper (puzzle JSON + companion reveal blocks + artwork)
+- [x] Stage A1 — Server: repo layout + SQLite schema — **done** (builder-heavy build + fixer cascade fix; card-reviewer PASS, commit `a0eac3b`)
+- [~] Stage A2 — Server: scraper — **in progress** (builder-heavy card launched; companion fixture recorded at `server/tests/fixtures/companion-2026-12-09.html`)
 - [ ] Stage A3 — Server: 3 AM Melbourne scheduler + Brevo failure alerts
 - [ ] Stage A4 — Server: OTP auth (first-login admin setup) + public API + admin page
 - [ ] Stage A5 — Server: Dockerfile + CI image + Unraid template XML + APK publish script
@@ -109,6 +109,12 @@ Read this first. Keep the decision log and stage checklist current as work lands
 
 Model assignments live in `.opencode/oh-my-opencode-slim.json` (preset `wordgames`) and `opencode.jsonc`; routing and test rules in `.opencode/oh-my-opencode-slim/wordgames/*_append.md`.
 
+
+## Repo & CI
+
+- Remote: `https://github.com/jamesgallagher/wordgames.git`, branch **`main`** (pushed 2026-12-09; was `master` locally, renamed before first push).
+- CI follows ScreenTime's `.github/workflows/server-image.yml` pattern (Stage A5): push to `main` touching `server/**` → docker buildx → `ghcr.io/jamesgallagher/wordgames-server:latest` + `:<sha>`, `cache-from/to: type=gha`, `permissions: packages: write`.
+- APK publishing stays a local PowerShell step over SSH to Unraid (`publish-apk.ps1`, Stage A5) — no CI runner needed for sideloaded builds.
 
 ## File map
 
