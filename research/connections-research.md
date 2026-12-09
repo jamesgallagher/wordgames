@@ -74,7 +74,7 @@ Other endpoints: archive `/svc/games/v1/archive/connections/{start}/{end}`, late
 
 ## 5. Connections Companion — hint images (verified live)
 
-- URL pattern: `https://www.nytimes.com/{YYYY-MM-DD}/crosswords/connections-companion-{N}.html` where the URL date = **puzzle date − 1** and N = companion number.
+- URL pattern: `https://www.nytimes.com/{YYYY/MM/DD}/crosswords/connections-companion-{N}.html` where the URL date = **puzzle date − 1** and N = companion number. **Canonical form uses slashes** (live-verified 2026-12-09: slash form → 200; the hyphen form `2026-12-08` → 301 redirect). The fixture's `canonical`/`og:url`/internal `pathname` all use the slash form. (The puzzle JSON endpoint separately keeps hyphens: `/svc/connections/v2/YYYY-MM-DD.json` → 200.)
 - Verified mapping: No. **1276** (URL date 2026-12-07) ↔ puzzle **2026-12-08** (`id 1391`); No. **1277** (URL date 2026-12-08) ↔ puzzle **2026-12-09** (`id 1399`). N increments by 1 per day.
 - **Artwork image URL is derivable from the puzzle JSON** without fetching the article:
   `https://static01.nyt.com/images/{pubDate}/crosswords/{DD}connections-art-{id}/{DD}connections-art-{id}-{rendition}.jpg`

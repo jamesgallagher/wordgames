@@ -42,6 +42,8 @@ Read this first. Keep the decision log and stage checklist current as work lands
 | D24 | Deployment: **Unraid GUI docker template XML** (e.g. `wordgames.xml`), not compose. Env vars (Brevo SMTP, ADMIN_EMAIL, JWT_SECRET) as template EnvVariable entries; port 8087→8080. |
 | D25 | **Project-scoped agent setup**: `.opencode/oh-my-opencode-slim.json` (preset `wordgames` — explorer/designer/fixer on `local-r9700/Qwen4-35B-A3B#low`; others unchanged), `opencode.jsonc` (build/plan/builder-heavy on the same local model), `.opencode/agents/card-reviewer.md` (project reviewer), `.opencode/oh-my-opencode-slim/wordgames/*_append.md` (routing + test rules). Global config untouched. |
 | D26 | **Testing & review gate**: all code testable; mock only external boundaries (NYT HTTP, companion HTML, Brevo SMTP, image downloads, clock); never mock parsers/SQLite/game rules/API handlers; every change validated by `card-reviewer` (PASS required; FAIL/UNVERIFIED reopens the card). |
+| D27 | **Companion URL uses NYT's canonical slash form** `/YYYY/MM/DD/crosswords/connections-companion-{N}.html` (live-verified: slash → 200, hyphen → 301). Puzzle JSON endpoint keeps hyphens `/svc/connections/v2/YYYY-MM-DD.json`. Research doc §5 corrected. |
+| D28 | **`__preloadedData` is a JS object literal, not strict JSON**: value-position `undefined`/`NaN`/`Infinity` → `null`, parsed with `json.JSONDecoder().raw_decode` (tolerates the trailing `;`). Reveal blocks found by document-order tree walk on `dataType == "ExperimentalBlock_Reveal"`; fewer than 4 → error. |
 
 ## Verified technical facts (live-checked 2026-12-09)
 
