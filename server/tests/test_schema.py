@@ -94,25 +94,43 @@ async def test_duplicate_hint_word_category_raises(engine, session_factory):
             await session.commit()
 
 
-async def test_cascade_puzzle_categories_words(engine, session_factory):
+async def test_cascade_puzzle_deletes_all_children(engine, session_factory):
     async with session_factory() as session:
         puzzle = await _make_puzzle(session)
         category = models.Category(puzzle_id=puzzle.id, colour_index=0, title="GLIMPSE")
-        session.add(category)
+        other_category = models.Category(puzzle_id=puzzle.id, colour_index=1, title="STARE")
+        session.add_all([category, other_category])
         await session.commit()
         for i, word in enumerate(["GANDER", "GLANCE", "LOOK", "PEEP"]):
             session.add(models.Word(category_id=category.id, content=word, board_position=i))
+        session.add_all(
+            [
+                models.HintWord(category_id=category.id, word="GLANCE"),
+                models.HintWord(category_id=other_category.id, word="GAZE"),
+                models.Image(
+                    puzzle_id=puzzle.id,
+                    path="images/2026-12-09-art.jpg",
+                    rendition="mediumSquareAt3X",
+                ),
+            ]
+        )
         await session.commit()
 
         result = await session.execute(select(models.Word))
         assert len(result.scalars().all()) == 4
+        assert len((await session.execute(select(models.HintWord))).scalars().all()) == 2
+        assert len((await session.execute(select(models.Image))).scalars().all()) == 1
 
         await session.delete(puzzle)
         await session.commit()
 
         words = (await session.execute(select(models.Word))).scalars().all()
         categories = (await session.execute(select(models.Category))).scalars().all()
+        hint_words = (await session.execute(select(models.HintWord))).scalars().all()
+        images = (await session.execute(select(models.Image))).scalars().all()
         puzzles = (await session.execute(select(models.Puzzle))).scalars().all()
         assert words == []
         assert categories == []
+        assert hint_words == []
+        assert images == []
         assert puzzles == []
