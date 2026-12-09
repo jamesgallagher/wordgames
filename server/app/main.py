@@ -10,6 +10,11 @@ public open API router (D20), and exposes the shared seams both routers
 read from ``app.state``: settings, session factory, clock, mailer and the
 in-memory rate limiters.
 
+Stage A4b: the OTP-gated admin router (``app/admin.py``) is wired here too;
+the lifespan additionally exposes the outbound client factory on
+``app.state.client_factory`` so the admin manual scrape trigger can build
+its own client through the injected seam.
+
 Testability seams: ``create_app`` accepts a settings factory, an outbound
 HTTP-client factory, a scheduler factory, a mailer factory and a clock
 factory; production uses the real ones by default. Tests inject
@@ -27,7 +32,7 @@ from typing import Any
 import httpx
 from fastapi import FastAPI
 
-from app import api, auth, db, http as http_module, jobs
+from app import admin, api, auth, db, http as http_module, jobs
 from app.config import Settings, get_settings
 from app.mailer import Mailer, create_mailer
 from app.ratelimit import SlidingWindowLimiter
@@ -64,6 +69,9 @@ def create_app(
         app.state.session_factory = db.make_session_factory(engine)
         app.state.settings = settings
         app.state.clock = clock_factory  # callable seam (melbourne_today, TTLs)
+        # Stage A4b: the outbound client factory seam, so the admin manual
+        # scrape trigger builds its own client (and closes it afterwards).
+        app.state.client_factory = client_factory
 
         client = client_factory()
         mailer = mailer_factory(settings)
@@ -113,5 +121,6 @@ def create_app(
 
     app.include_router(auth.create_auth_router())
     app.include_router(api.create_api_router())
+    app.include_router(admin.create_admin_router())
 
     return app

@@ -64,6 +64,13 @@ REFRESH_COOKIE_NAME = "wg_refresh"
 REFRESH_COOKIE_PATH = "/v1/auth"
 REFRESH_COOKIE_MAX_AGE_SECONDS = 90 * 24 * 60 * 60
 
+# Stage A4b: browser admin-session cookie — set at OTP verify so the
+# server-rendered admin pages (app/admin.py) work without JS token plumbing.
+# Carries the same access token; dies with it (ACCESS_TOKEN_TTL_SECONDS).
+ADMIN_COOKIE_NAME = "wg_admin"
+ADMIN_COOKIE_PATH = "/admin"
+ADMIN_COOKIE_MAX_AGE_SECONDS = ACCESS_TOKEN_TTL_SECONDS
+
 _JWT_ALGORITHM = "HS256"
 
 
@@ -324,6 +331,16 @@ def create_auth_router() -> APIRouter:
             refresh,
             max_age=REFRESH_COOKIE_MAX_AGE_SECONDS,
             path=REFRESH_COOKIE_PATH,
+            httponly=True,
+            samesite="strict",
+        )
+        # Stage A4b: the same access token in a path-scoped cookie so the
+        # browser admin pages (app/admin.py) authenticate without JS.
+        response.set_cookie(
+            ADMIN_COOKIE_NAME,
+            access,
+            max_age=ADMIN_COOKIE_MAX_AGE_SECONDS,
+            path=ADMIN_COOKIE_PATH,
             httponly=True,
             samesite="strict",
         )
