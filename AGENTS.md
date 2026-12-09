@@ -62,8 +62,8 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Stage 2 — Implementation plan → `PLAN.md`
 - [~] Stage C1 (partial) — **Cloudflare tunnel ingress live**: `wordgames.example.com → http://192.0.2.10:8087` confirmed in cloudflared config (ingressRule 20, updated 2026-12-09T11:09Z). HTTPS resolves via the Cloudflare proxy; currently returns 502 / "connection refused" on 8087 because no container serves it yet. Remaining: Unraid template + first scrape.
 - [x] Stage A1 — Server: repo layout + SQLite schema — **done** (builder-heavy build + fixer cascade fix; card-reviewer PASS, commit `a0eac3b`)
-- [~] Stage A2 — Server: scraper — **in progress** (builder-heavy card launched; companion fixture recorded at `server/tests/fixtures/companion-2026-12-09.html`)
-- [ ] Stage A3 — Server: 3 AM Melbourne scheduler + Brevo failure alerts
+- [x] Stage A2 — Server: scraper — **done** (builder-heavy build + fixer string-scanner fix; card-reviewer PASS after one fix cycle; 47 tests)
+- [~] Stage A3 — Server: scheduler + Brevo alerts + retry/spotlight fallback — **in progress** (builder-heavy card launched)
 - [ ] Stage A4 — Server: OTP auth (first-login admin setup) + public API + admin page
 - [ ] Stage A5 — Server: Dockerfile + CI image + Unraid template XML + APK publish script
 - [ ] Stage B1 — Android: project setup + games menu (registry-ready) + offline cache
