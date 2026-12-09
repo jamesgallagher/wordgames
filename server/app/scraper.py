@@ -530,8 +530,12 @@ async def scrape_date(
     payload = await fetch_puzzle_json(client, date)
     puzzle = parse_puzzle(payload)
 
-    html = await fetch_companion_html(client, date)
-    verify_companion(html, date)
+    # Stage A3 (research §5c step 4): companion fetch/verify now falls back
+    # to the spotlight collection page when the canonical URL is stale or the
+    # title mismatches. Imported locally: companion_lookup imports this module.
+    from app.companion_lookup import fetch_companion_verified
+
+    html = await fetch_companion_verified(client, date)
     companion = parse_companion(html)
 
     images = Path(images_dir)

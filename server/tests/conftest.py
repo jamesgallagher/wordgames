@@ -25,6 +25,40 @@ def session_factory(engine):
 
 
 @pytest.fixture
+def make_settings():
+    """Build a ``Settings`` directly (deterministic, env-independent).
+
+    Stage A3 tests pass this to job/mailer/scheduler code; overrides patch
+    individual fields (temp images dir, admin email, retry policy, …).
+    """
+    from app.config import Settings
+
+    def _make(**overrides):
+        base = dict(
+            database_url="sqlite+aiosqlite:///:memory:",
+            data_dir="./data",
+            images_dir="./data/images",
+            releases_dir="./data/releases",
+            smtp_host="",
+            smtp_port=587,
+            smtp_user="",
+            smtp_pass="",
+            smtp_from="",
+            smtp_from_name="",
+            admin_email="",
+            jwt_secret="",
+            puzzle_timezone="Australia/Melbourne",
+            scheduler_enabled=False,
+            scrape_max_attempts=5,
+            scrape_retry_delays=(60, 120, 300, 600),
+        )
+        base.update(overrides)
+        return Settings(**base)
+
+    return _make
+
+
+@pytest.fixture
 async def client(tmp_path, monkeypatch) -> AsyncIterator[httpx.AsyncClient]:
     """App client over httpx.ASGITransport, with the DB pointed at a temp file."""
     db_url = f"sqlite+aiosqlite:///{tmp_path / 'wordgames-health.db'}"
