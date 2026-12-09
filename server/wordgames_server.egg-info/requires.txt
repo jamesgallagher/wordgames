@@ -1,8 +1,0 @@
-fastapi
-uvicorn[standard]
-sqlalchemy[asyncio]
-aiosqlite
-apscheduler
-httpx
-pytest
-pytest-asyncio
