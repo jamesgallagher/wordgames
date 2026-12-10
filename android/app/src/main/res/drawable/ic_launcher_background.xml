@@ -4,7 +4,9 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- WordGames app icon background: solid navy #1E2A4A (D23 concept
+         A), converted verbatim from design/icon/icon-background.svg. -->
     <path
-        android:fillColor="#1B2A4A"
-        android:pathData="M0,0h108v108h-108z" />
+        android:fillColor="#1E2A4A"
+        android:pathData="M0 0H108V108H0Z" />
 </vector>

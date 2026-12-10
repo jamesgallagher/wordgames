@@ -1,0 +1,8 @@
+{
+  "version_code": 2,
+  "version_name": "0.2.0",
+  "file": "app-release.apk",
+  "sha256": "b8ad4f146e93fb54a06189192c8490da0d87ab303bd5973727482c98d3ed37b6",
+  "size_bytes": 1234567,
+  "extra_field": "ignored-by-the-app"
+}

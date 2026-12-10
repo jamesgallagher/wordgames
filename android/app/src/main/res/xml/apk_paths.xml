@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider paths for the downloaded update APKs (Stage B4 / D17).
+     cache-path "downloads/" maps to context.cacheDir/downloads, where
+     UpdateDownloader writes the verified APK. -->
+<paths>
+    <cache-path
+        name="update_apks"
+        path="downloads/" />
+</paths>

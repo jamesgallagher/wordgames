@@ -58,6 +58,14 @@ ENV_VARS = (
 
 IMAGE = "ghcr.io/jamesgallagher/wordgames-server"
 
+# The Unraid GUI template icon (Stage B4 icon card, D23): the public raw URL of
+# the committed 512px artwork. The repo is public, so a raw.githubusercontent.com
+# URL is privacy-safe and resolvable by anyone installing the template.
+ICON_URL = (
+    "https://raw.githubusercontent.com/jamesgallagher/wordgames/main/"
+    "design/icon/png/unraid-512.png"
+)
+
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -197,6 +205,18 @@ def test_template_unprivileged_bridge_with_restart_policy():
     assert root.findtext("Privileged") == "false"
     assert root.findtext("Network") == "bridge"
     assert "--restart" in (root.findtext("ExtraParams") or "")
+
+
+def test_template_icon_points_at_the_public_raw_artwork_url():
+    """Stage B4 icon card (D23): the Unraid GUI shows the app-icon artwork.
+
+    The <Icon> must be the public raw.githubusercontent.com URL of the
+    committed 512px design (design/icon/png/unraid-512.png): the repo is
+    public, so the URL is privacy-safe and resolves for anyone installing
+    the template. A local path or a private host would not.
+    """
+    root = _template()
+    assert root.findtext("Icon") == ICON_URL
 
 
 # --- .env.example ---------------------------------------------------------------

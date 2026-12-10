@@ -15,6 +15,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/jamesgallagher/wordgames</Support>
   <Project>https://github.com/jamesgallagher/wordgames</Project>
+  <Icon>https://raw.githubusercontent.com/jamesgallagher/wordgames/main/design/icon/png/unraid-512.png</Icon>
   <Overview>Daily NYT Connections server: one FastAPI + SQLite container, scraped at 03:00 Melbourne and served to the Word Games Android app, its admin page and the /download APK page.</Overview>
   <Category>Other:</Category>
   <WebUI>http://[IP]:[PORT:8087]/</WebUI>

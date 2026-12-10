@@ -1,7 +1,7 @@
 <!--
-  Simple light-bulb hint icon (Stage B3 card: "a simple vector icon is fine;
-  final icon artwork is B4"). Tinted at the call site with the theme's
-  onSurface colour.
+  Simple light-bulb hint icon for the in-app hint button (Stage B3); tinted at
+  the call site with the theme's onSurface colour. This is the hint-button
+  glyph, separate from the launcher icon (Stage B4).
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Placeholder launcher icon (final artwork is Stage B4). Concept A from D23:
-     a 2x2 grid of connected coloured tiles. -->
+<!-- WordGames launcher icon (Stage B4, D23 concept A): cream letter tiles W
+     and G on navy, drawn on the 108x108 adaptive-icon grid. Artwork supplied
+     by the user in design/icon/ (see design/icon/README.md). -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
 </adaptive-icon>

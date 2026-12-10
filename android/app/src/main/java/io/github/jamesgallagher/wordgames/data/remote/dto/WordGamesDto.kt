@@ -5,6 +5,7 @@ import io.github.jamesgallagher.wordgames.domain.Game
 import io.github.jamesgallagher.wordgames.domain.Hint
 import io.github.jamesgallagher.wordgames.domain.HintEntry
 import io.github.jamesgallagher.wordgames.domain.Puzzle
+import io.github.jamesgallagher.wordgames.domain.ReleaseInfo
 import io.github.jamesgallagher.wordgames.domain.Word
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -71,6 +72,20 @@ data class HintEntryResponse(
     val word: String? = null,
 )
 
+/**
+ * Latest release manifest (``GET /api/app/version``). The server answers 404
+ * until a release is published — the launch update check treats that as
+ * "no release yet" and skips silently (Stage B4 / D17).
+ */
+@Serializable
+data class VersionResponse(
+    @SerialName("version_code") val versionCode: Int,
+    @SerialName("version_name") val versionName: String,
+    val file: String,
+    val sha256: String,
+    @SerialName("size_bytes") val sizeBytes: Long,
+)
+
 // ---------------------------------------------------------------------------
 // DTO → domain mapping (defensive ordering: colour index, then board position)
 // ---------------------------------------------------------------------------
@@ -117,4 +132,12 @@ fun HintResponse.toDomain(): Hint = Hint(
 fun HintEntryResponse.toDomain(): HintEntry = HintEntry(
     colourIndex = colourIndex,
     word = word,
+)
+
+fun VersionResponse.toDomain(): ReleaseInfo = ReleaseInfo(
+    versionCode = versionCode,
+    versionName = versionName,
+    file = file,
+    sha256 = sha256,
+    sizeBytes = sizeBytes,
 )

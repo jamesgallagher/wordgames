@@ -4,6 +4,8 @@ import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
 import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
+import kotlinx.coroutines.CompletableDeferred
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -25,11 +27,18 @@ class FakeWordGamesApi : WordGamesApi {
     var hintFailure: Exception? = null
     var imageResponse: ResponseBody? = null
     var imageFailure: Exception? = null
+    var versionResponse: VersionResponse? = null
+    var versionFailure: Exception? = null
+    /** Optional gate held on the version-check call — lets a test make the
+     *  response arrive LATE (e.g. during gameplay), exercising the deferral
+     *  gate (rule-6 bug class: modal offer over active gameplay). */
+    var versionGate: CompletableDeferred<Unit>? = null
 
     var gamesCalls = 0
     var puzzleCalls = 0
     var hintCalls = 0
     var imageCalls = 0
+    var versionCalls = 0
 
     override suspend fun games(): GamesResponse {
         gamesCalls++
@@ -59,6 +68,13 @@ class FakeWordGamesApi : WordGamesApi {
         imageCalls++
         imageFailure?.let { throw it }
         return imageResponse ?: error("FakeWordGamesApi: no image response configured")
+    }
+
+    override suspend fun appVersion(): VersionResponse {
+        versionCalls++
+        versionGate?.await()
+        versionFailure?.let { throw it }
+        return versionResponse ?: error("FakeWordGamesApi: no version response configured")
     }
 
     companion object {

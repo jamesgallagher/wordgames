@@ -6,6 +6,12 @@ build/
 # Local configuration (contains machine-specific SDK path — never commit)
 local.properties
 
+# Release signing (decision D17): keystore + passwords are local-only and
+# must never be committed; backups live outside this repo (see README).
+keystore/
+# Signing backup-location notes (local-only; never commit — see README backup policy).
+LOCAL-NOTES.md
+
 # IDE
 .idea/
 *.iml

@@ -49,3 +49,17 @@ data class HintEntry(
     val colourIndex: Int,
     val word: String?,
 )
+
+/**
+ * The latest published release (``GET /api/app/version``; Stage B4 / D17).
+ * ``versionCode`` is what the launch update check compares against
+ * [io.github.jamesgallagher.wordgames.BuildConfig.VERSION_CODE]; ``sha256``
+ * and ``sizeBytes`` verify the downloaded APK before installing it.
+ */
+data class ReleaseInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val file: String,
+    val sha256: String,
+    val sizeBytes: Long,
+)

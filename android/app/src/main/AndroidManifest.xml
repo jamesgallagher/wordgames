@@ -4,11 +4,17 @@
     <!-- The app talks to the WordGames server and WorkManager fetches in the
          background (decisions D7/D13/D20). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app update flow (decision D17 / Stage B4): offering a downloaded
+         release APK to the system installer needs this; the UI additionally
+         checks canRequestPackageInstalls() and guides the user to the
+         "install unknown apps" settings page when it is off. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".WordGamesApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.WordGames">
@@ -21,6 +27,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Shares the downloaded update APK with the system installer via a
+             content:// URI (androidx.core FileProvider; exported=false, the
+             read grant travels on the install intent — Stage B4 / D17). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/apk_paths" />
+        </provider>
     </application>
 
 </manifest>

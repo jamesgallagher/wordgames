@@ -3,6 +3,7 @@ package io.github.jamesgallagher.wordgames.data.remote
 import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import okhttp3.ResponseBody
 import retrofit2.http.GET
 import retrofit2.http.Path
@@ -40,4 +41,16 @@ interface WordGamesApi {
      */
     @GET("api/hint/{date}/image")
     suspend fun hintImage(@Path("date") date: String): ResponseBody
+
+    /**
+     * Latest release manifest (server contract: ``GET /api/app/version`` →
+     * ``{version_code, version_name, file, sha256, size_bytes}``). 404 when
+     * no release has been published yet — the launch update check treats
+     * that (and a 429 rate-limit) as "skip silently", never as an error
+     * (Stage B4 / decision D17). Kept on this interface so the single
+     * [io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi] boundary
+     * covers every HTTP call the app makes (AGENTS.md D26).
+     */
+    @GET("api/app/version")
+    suspend fun appVersion(): VersionResponse
 }

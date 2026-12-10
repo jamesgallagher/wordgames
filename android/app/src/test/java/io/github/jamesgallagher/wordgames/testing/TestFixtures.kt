@@ -4,6 +4,7 @@ import io.github.jamesgallagher.wordgames.data.WordGamesJson
 import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import kotlinx.serialization.SerializationException
 
 /**
@@ -41,6 +42,10 @@ object TestFixtures {
 
     /** Raw hint JSON text, for cache round-trip assertions. */
     fun hintRaw(): String = json("hint-2026-12-09.json")
+
+    /** Latest release manifest (``GET /api/app/version``; Stage B4). */
+    fun appVersion(): VersionResponse =
+        WordGamesJson.json.decodeFromString(json("app-version.json"))
 
     /** Raw puzzle JSON text, for cache round-trip assertions. */
     fun puzzleRaw(): String = json("puzzle-2026-12-09.json")

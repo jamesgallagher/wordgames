@@ -115,4 +115,26 @@ class SerializationTest {
         assertEquals("SCALES", hint.hints[2].word)
         assertEquals("STRING", hint.hints[3].word)
     }
+
+    /**
+     * Stage B4: the release manifest wire shape (server/app/api.py
+     * ``GET /api/app/version``) parses with snake_case keys and unknown
+     * fields ignored — the real parser runs (AGENTS.md D26).
+     */
+    @Test
+    fun `version fixture parses snake_case keys and ignores unknown fields`() {
+        val version = TestFixtures.appVersion()
+        assertEquals(2, version.versionCode)
+        assertEquals("0.2.0", version.versionName)
+        assertEquals("app-release.apk", version.file)
+        assertEquals(
+            "b8ad4f146e93fb54a06189192c8490da0d87ab303bd5973727482c98d3ed37b6",
+            version.sha256,
+        )
+        assertEquals(1234567L, version.sizeBytes)
+        val domain = version.toDomain()
+        assertEquals(2, domain.versionCode)
+        assertEquals("app-release.apk", domain.file)
+        assertEquals(1234567L, domain.sizeBytes)
+    }
 }

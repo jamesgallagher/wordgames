@@ -46,8 +46,8 @@ import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
  * Connections game screen (Stage B2), per research §2: solved banners stacked
  * **above** the 4×4 grid, mistake dots, a transient "One away…" flash, and
  * Shuffle / Deselect All / Submit controls. The light-bulb **hint button**
- * (Stage B3, PLAN §6) opens the hint screen; final icon artwork is B4. No
- * timer — no countdown anywhere (card requirement 5).
+ * (Stage B3, PLAN §6) opens the hint screen; the hint glyph is separate from
+ * the launcher icon (Stage B4). No timer — no countdown anywhere (card requirement 5).
  *
  * Documented UI choices:
  * - **Banner stacking**: solved banners render newest-first (top of the stack
@@ -86,8 +86,8 @@ fun ConnectionsScreen(
                     }
                 },
                 actions = {
-                    // Light-bulb hint button (Stage B3 / PLAN §6); the simple
-                    // vector is a placeholder — final icon artwork is B4.
+                    // Light-bulb hint button (Stage B3 / PLAN §6); the hint glyph
+                    // is separate from the launcher icon (Stage B4).
                     IconButton(onClick = onHint) {
                         Icon(
                             painter = painterResource(R.drawable.ic_hint),

@@ -9,6 +9,9 @@ import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.prefs.AppPreferences
 import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
+import io.github.jamesgallagher.wordgames.data.update.ApkInstaller
+import io.github.jamesgallagher.wordgames.data.update.SystemApkInstaller
+import io.github.jamesgallagher.wordgames.data.update.UpdateDownloader
 import io.github.jamesgallagher.wordgames.domain.AppClock
 import io.github.jamesgallagher.wordgames.domain.SystemAppClock
 import io.github.jamesgallagher.wordgames.work.WorkEnqueuer
@@ -19,6 +22,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import androidx.room.Room
+import java.io.File
 
 /**
  * Manual dependency graph (decision D29: no Hilt). Everything is constructed
@@ -60,6 +64,20 @@ class AppContainer(
 
     /** Real file cache for the daily hint artwork (D7; boundary injected). */
     val artworkCache: FileArtworkCache = FileArtworkCache(appContext.filesDir)
+
+    /**
+     * Update flow (Stage B4 / D17): downloads release APKs into the app's
+     * cache directory (``cacheDir/downloads`` — UpdateDownloader appends the
+     * ``downloads`` subfolder; the FileProvider path in ``apk_paths.xml``
+     * matches it) and hands verified files to the system installer boundary.
+     */
+    val updateDownloader: UpdateDownloader = UpdateDownloader(
+        client = okHttpClient,
+        baseUrl = BuildConfig.SERVER_BASE_URL,
+        downloadDir = appContext.cacheDir,
+    )
+
+    val apkInstaller: ApkInstaller = SystemApkInstaller(appContext)
 
     val repository: WordGamesRepository = WordGamesRepository(
         api = api,
