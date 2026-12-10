@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import io.github.jamesgallagher.wordgames.data.repo.PuzzleLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
+import io.github.jamesgallagher.wordgames.data.repo.toEngineState
 import io.github.jamesgallagher.wordgames.domain.Puzzle
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGameState
@@ -79,9 +80,12 @@ sealed interface ConnectionsUiState {
  * snapshot is the single source of truth, so this ViewModel only maps it (no
  * suppression flags, no parallel display list) — see AGENTS.md rule 6.
  *
- * In-progress game state lives in this ViewModel only; it is deliberately
- * **not** persisted across app restarts (out of scope for B2 — flagged in
- * the card report; persistence is scheduled for B3/B4 per D30).
+ * **In-progress state persistence (D30, Stage B3):** every player action
+ * saves the engine snapshot asynchronously (never blocking the UI thread)
+ * into the per-date `game_states` Room row; when the screen loads today's
+ * puzzle the saved state is restored before the first publish. Feedback is
+ * transient and is never persisted; a date roll-over finds no row for the
+ * new date and starts a fresh game (per-date rows are kept, no cleanup).
  */
 class ConnectionsViewModel(
     private val repository: WordGamesRepository,
@@ -110,8 +114,15 @@ class ConnectionsViewModel(
         }
     }
 
-    private fun startGame(puzzle: Puzzle) {
-        game = ConnectionsGame(puzzle)
+    private suspend fun startGame(puzzle: Puzzle) {
+        val engine = ConnectionsGame(puzzle)
+        // D30: restore the in-progress state saved for this date, if any.
+        // A different Melbourne date has no row → a fresh game (date
+        // roll-over); the restore is validated against the fresh puzzle.
+        repository.loadSavedGame(puzzle.date)?.let { saved ->
+            saved.toEngineState(puzzle)?.let { engine.restore(it) }
+        }
+        game = engine
         publish()
     }
 
@@ -122,28 +133,47 @@ class ConnectionsViewModel(
     fun onTileTap(boardPosition: Int) {
         game?.toggle(boardPosition)
         publish()
+        persist()
     }
 
     /**
      * Shuffle — the engine permutes the display order of the unsolved tiles
      * and clears any feedback flash (both are snapshot state, so this only
-     * delegates and republishes).
+     * delegates and republishes). Shuffle is presentational and is NOT part
+     * of the persisted state (documented in [SavedGameState]).
      */
     fun onShuffle() {
         game?.shuffle()
         publish()
+        persist()
     }
 
     /** Deselect All. */
     fun onDeselectAll() {
         game?.deselectAll()
         publish()
+        persist()
     }
 
     /** Submit routes through the engine (card requirement 3). */
     fun onSubmit() {
         game?.submit()
         publish()
+        persist()
+    }
+
+    /**
+     * D30: save the current snapshot for today's date. Async on the
+     * ViewModel scope — never blocks the UI thread. The snapshot carries
+     * selection, mistakes, solved categories and outcome; feedback is
+     * excluded by [io.github.jamesgallagher.wordgames.data.repo.toSaved].
+     */
+    private fun persist() {
+        val engine = game ?: return
+        val snapshot = engine.state
+        viewModelScope.launch {
+            repository.saveGame(snapshot.puzzle.date, snapshot)
+        }
     }
 
     /** Map the engine snapshot onto UI state (the only place the two meet). */

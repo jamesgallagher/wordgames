@@ -236,6 +236,18 @@ class ConnectionsGame(val puzzle: Puzzle) {
         return if (oneAway) SubmitResult.OneAway else SubmitResult.Miss
     }
 
+    /**
+     * Restores a persisted snapshot (D30, Stage B3). Additive for
+     * persistence only: the engine's rules are unchanged — the restored
+     * snapshot replaces the current one wholesale (feedback is always null
+     * in a persisted snapshot, so no flash can be resurrected by a restore;
+     * AGENTS.md rule 6). The ViewModel validates the payload against the
+     * freshly loaded puzzle before calling this.
+     */
+    fun restore(snapshot: ConnectionsGameState) {
+        state = snapshot
+    }
+
     companion object {
         /** NYT parity: four mistakes ends the game (research §2). */
         const val MAX_MISTAKES = 4

@@ -3,6 +3,8 @@ package io.github.jamesgallagher.wordgames.di
 import android.content.Context
 import io.github.jamesgallagher.wordgames.BuildConfig
 import io.github.jamesgallagher.wordgames.data.WordGamesJson
+import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
+import io.github.jamesgallagher.wordgames.data.db.MIGRATION_1_2
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.prefs.AppPreferences
 import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
@@ -48,15 +50,25 @@ class AppContainer(
         .create(WordGamesApi::class.java)
 
     val database: WordGamesDatabase =
-        Room.databaseBuilder(appContext, WordGamesDatabase::class.java, "wordgames.db").build()
+        Room.databaseBuilder(appContext, WordGamesDatabase::class.java, "wordgames.db")
+            // v1 → v2 (Stage B3): hint cache + hint reveals + game states (D30).
+            .addMigrations(MIGRATION_1_2)
+            .build()
 
     /** Lazily created: DataStore allows one instance per file per JVM. */
     val preferences: AppPreferences by lazy { AppPreferences(appContext) }
+
+    /** Real file cache for the daily hint artwork (D7; boundary injected). */
+    val artworkCache: FileArtworkCache = FileArtworkCache(appContext.filesDir)
 
     val repository: WordGamesRepository = WordGamesRepository(
         api = api,
         gameDao = database.gameDao(),
         puzzleDao = database.puzzleDao(),
+        hintDao = database.hintDao(),
+        hintRevealDao = database.hintRevealDao(),
+        gameStateDao = database.gameStateDao(),
+        artworkCache = artworkCache,
         clock = clock,
     )
 

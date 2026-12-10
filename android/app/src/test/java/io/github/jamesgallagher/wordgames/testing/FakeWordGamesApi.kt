@@ -5,6 +5,7 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.HttpException
 import retrofit2.Response
@@ -21,10 +22,14 @@ class FakeWordGamesApi : WordGamesApi {
     var puzzleResponse: PuzzleResponse? = null
     var puzzleFailure: Exception? = null
     var hintResponse: HintResponse? = null
+    var hintFailure: Exception? = null
+    var imageResponse: ResponseBody? = null
+    var imageFailure: Exception? = null
 
     var gamesCalls = 0
     var puzzleCalls = 0
     var hintCalls = 0
+    var imageCalls = 0
 
     override suspend fun games(): GamesResponse {
         gamesCalls++
@@ -46,7 +51,14 @@ class FakeWordGamesApi : WordGamesApi {
 
     override suspend fun hint(date: String): HintResponse {
         hintCalls++
+        hintFailure?.let { throw it }
         return hintResponse ?: error("FakeWordGamesApi: no hint response configured")
+    }
+
+    override suspend fun hintImage(date: String): ResponseBody {
+        imageCalls++
+        imageFailure?.let { throw it }
+        return imageResponse ?: error("FakeWordGamesApi: no image response configured")
     }
 
     companion object {
@@ -60,5 +72,9 @@ class FakeWordGamesApi : WordGamesApi {
 
         /** Transport-level failure, e.g. device offline. */
         fun offline(): IOException = IOException("unable to resolve host")
+
+        /** Artwork bytes as a genuine OkHttp ResponseBody (the image boundary). */
+        fun imageBytes(bytes: ByteArray = byteArrayOf(0xFF.toByte(), 0xD8.toByte())): ResponseBody =
+            bytes.toResponseBody("image/jpeg".toMediaType())
     }
 }

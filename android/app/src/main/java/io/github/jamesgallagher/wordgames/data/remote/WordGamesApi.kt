@@ -3,6 +3,7 @@ package io.github.jamesgallagher.wordgames.data.remote
 import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import okhttp3.ResponseBody
 import retrofit2.http.GET
 import retrofit2.http.Path
 
@@ -29,4 +30,14 @@ interface WordGamesApi {
     /** Hint reveal words + artwork URL for a date; UI lands in Stage B3. */
     @GET("api/hint/{date}")
     suspend fun hint(@Path("date") date: String): HintResponse
+
+    /**
+     * The daily hint artwork bytes for a date (server contract:
+     * ``GET /api/hint/{date}/image`` → FileResponse, 404 when no artwork).
+     * Returned as a raw [ResponseBody] — Retrofit handles it natively, no
+     * JSON converter involved. The repository caches the bytes into the
+     * [io.github.jamesgallagher.wordgames.data.artwork.ArtworkCache].
+     */
+    @GET("api/hint/{date}/image")
+    suspend fun hintImage(@Path("date") date: String): ResponseBody
 }

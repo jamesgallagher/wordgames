@@ -17,6 +17,9 @@ sealed interface AppScreen {
     /** The real Connections board (Stage B2). */
     data object Connections : AppScreen
 
+    /** The hint screen (Stage B3 / D9): artwork + 4 colour-reveal rows. */
+    data object Hint : AppScreen
+
     /**
      * Placeholder for games whose board lands in a later stage (Wordle,
      * Strands, …). [gameKey]/[gameName] come straight from the server registry,

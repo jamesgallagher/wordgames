@@ -2,6 +2,7 @@ package io.github.jamesgallagher.wordgames.data.repo
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
 import io.github.jamesgallagher.wordgames.data.db.PuzzleEntity
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
@@ -46,7 +47,16 @@ class RepositoryTest {
             gamesResponse = TestFixtures.games()
             puzzleResponse = TestFixtures.puzzle()
         }
-        repository = WordGamesRepository(api, db.gameDao(), db.puzzleDao(), clock)
+        repository = WordGamesRepository(
+            api,
+            db.gameDao(),
+            db.puzzleDao(),
+            db.hintDao(),
+            db.hintRevealDao(),
+            db.gameStateDao(),
+            FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
+            clock,
+        )
     }
 
     @After
@@ -150,7 +160,16 @@ class RepositoryTest {
         // date — the cache lookup must follow the clock, not the payload.
         val nextDayClock = FixedAppClock(Instant.parse("2026-12-09T13:30:00Z")) // 2026-12-10 AEDT
         val nextDayRepo =
-            WordGamesRepository(api, db.gameDao(), db.puzzleDao(), nextDayClock)
+            WordGamesRepository(
+                api,
+                db.gameDao(),
+                db.puzzleDao(),
+                db.hintDao(),
+                db.hintRevealDao(),
+                db.gameStateDao(),
+                FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
+                nextDayClock,
+            )
         db.puzzleDao().upsert(
             PuzzleEntity(date = "2026-12-10", rawJson = TestFixtures.puzzleRaw(), fetchedAt = 0L),
         )

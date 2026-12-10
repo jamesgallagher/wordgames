@@ -1,0 +1,23 @@
+<!--
+  Simple light-bulb hint icon (Stage B3 card: "a simple vector icon is fine;
+  final icon artwork is B4"). Tinted at the call site with the theme's
+  onSurface colour.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Bulb -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M12,2C8.42,2 5.5,4.92 5.5,8.5c0,2.25 1.14,4.24 2.88,5.43C8.95,14.3 9.3,14.98 9.3,15.7v0.8c0,0.55 0.45,1 1,1h3.4c0.55,0 1,-0.45 1,-1v-0.8c0,-0.72 0.35,-1.4 0.92,-1.77C17.36,12.74 18.5,10.75 18.5,8.5C18.5,4.92 15.58,2 12,2z" />
+    <!-- Screw base, upper ring -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M9.8,18.5h4.4c0.44,0 0.8,0.36 0.8,0.8s-0.36,0.8 -0.8,0.8L9.8,20.1c-0.44,0 -0.8,-0.36 -0.8,-0.8S9.36,18.5 9.8,18.5z" />
+    <!-- Screw base, lower ring -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M10.4,21.1h3.2c0.44,0 0.8,0.36 0.8,0.8s-0.36,0.8 -0.8,0.8h-3.2c-0.44,0 -0.8,-0.36 -0.8,-0.8S9.96,21.1 10.4,21.1z" />
+</vector>

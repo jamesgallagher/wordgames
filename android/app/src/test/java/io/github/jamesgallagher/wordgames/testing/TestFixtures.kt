@@ -38,6 +38,9 @@ object TestFixtures {
     fun hint(): HintResponse =
         WordGamesJson.json.decodeFromString(json("hint-2026-12-09.json"))
 
+    /** Raw hint JSON text, for cache round-trip assertions. */
+    fun hintRaw(): String = json("hint-2026-12-09.json")
+
     /** Raw puzzle JSON text, for cache round-trip assertions. */
     fun puzzleRaw(): String = json("puzzle-2026-12-09.json")
 }

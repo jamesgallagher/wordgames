@@ -3,8 +3,11 @@ package io.github.jamesgallagher.wordgames.ui.game
 import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
 import io.github.jamesgallagher.wordgames.data.db.PuzzleEntity
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
+import io.github.jamesgallagher.wordgames.data.repo.SavedGameState
+import io.github.jamesgallagher.wordgames.data.repo.SavedOutcome
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.domain.game.GameFeedback
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
@@ -19,6 +22,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -55,7 +59,16 @@ class ConnectionsViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         db = WordGamesDatabase.inMemory(ApplicationProvider.getApplicationContext())
         api = FakeWordGamesApi().apply { puzzleResponse = TestFixtures.puzzle() }
-        repository = WordGamesRepository(api, db.gameDao(), db.puzzleDao(), clock)
+        repository = WordGamesRepository(
+            api,
+            db.gameDao(),
+            db.puzzleDao(),
+            db.hintDao(),
+            db.hintRevealDao(),
+            db.gameStateDao(),
+            FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
+            clock,
+        )
     }
 
     @After
@@ -371,5 +384,178 @@ class ConnectionsViewModelTest {
         val unsolved = state.reveal.filterNot { it.solved }
         assertEquals(4, unsolved.size) // nothing was solved — all four revealed
         assertEquals(listOf(0, 1, 2, 3), unsolved.map { it.colourIndex })
+    }
+
+    // ------------------------------------------------------------------
+    // D30 persistence: in-progress state survives process death
+    // ------------------------------------------------------------------
+
+    /**
+     * Waits for the ViewModel's async persist() coroutines to land, until the
+     * saved snapshot satisfies [predicate] (Room's executor applies saves in
+     * action order, so the final save always wins eventually).
+     */
+    private fun awaitSavedGame(
+        date: String,
+        predicate: (SavedGameState) -> Boolean,
+    ): SavedGameState {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        var saved: SavedGameState? = null
+        while (System.nanoTime() < deadline) {
+            saved = runBlocking { repository.loadSavedGame(date) }
+            if (saved != null && predicate(saved)) {
+                return saved
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(2)
+        }
+        error("saved game for $date did not reach the expected state (last: $saved)")
+    }
+
+    /**
+     * The card's process-death proof: play a game with selection, mistakes
+     * and a solved category, tear the ViewModel down, construct a NEW
+     * ViewModel from the same container/repository (real Room, no mocks) and
+     * assert everything is restored exactly — including that the transient
+     * "One away…" flash is NOT resurrected (AGENTS.md rule 6).
+     */
+    @Test
+    fun `in-progress state survives ViewModel recreation — mistakes, selection, solved, outcome`() {
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+
+        // Solve GLIMPSE, then make one wrong submission ("One away…" flash).
+        listOf(0, 10, 12, 15).forEach(vm1::onTileTap)
+        vm1.onSubmit()
+        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
+        vm1.onSubmit()
+        var game = gameOf(vm1.state.value)
+        assertEquals(GameFeedback.OneAway, game.feedback)
+        assertEquals(1, game.mistakes)
+        assertEquals(listOf(3, 6, 9, 2), game.selected)
+
+        // Wait for the async persist of that exact snapshot to land.
+        val saved = awaitSavedGame(melbourneToday) {
+            it.mistakes == 1 &&
+                it.selected == listOf(3, 6, 9, 2) &&
+                it.solvedColourIndices == listOf(0) &&
+                it.outcome == SavedOutcome.Ongoing
+        }
+        // Feedback is deliberately not part of the persisted payload.
+        // (SavedGameState has no feedback field — asserted structurally here.)
+
+        // Process death: tear vm1 down, build a NEW ViewModel from the same
+        // repository/Room. Everything must come back exactly.
+        val vm2 = ConnectionsViewModel(repository)
+        val restored = gameOf(vm2.awaitSettled())
+        assertEquals(1, restored.mistakes)
+        assertEquals(listOf(3, 6, 9, 2), restored.selected)
+        assertEquals(
+            listOf(SolvedBanner(0, "GLIMPSE", listOf("GANDER", "LOOK", "PEEP", "GLANCE"))),
+            restored.solvedBanners,
+        )
+        assertNull(restored.feedback) // never resurrect a flash across a restore
+        assertEquals(12, restored.tiles.size) // solved tiles stayed off the board
+        // Documented choice: displayOrder resets to board-position order on
+        // restore (shuffle is presentational and not persisted).
+        assertEquals(
+            listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14),
+            restored.tiles.map { it.position },
+        )
+        // The state is Playing (outcome Ongoing), not Ended.
+        check(vm2.state.value is ConnectionsUiState.Playing) {
+            "expected Playing after restore, got ${vm2.state.value}"
+        }
+    }
+
+    @Test
+    fun `a won game is restored as won after recreation`() {
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+
+        // Solve all four categories → Won.
+        val groups = listOf(
+            listOf(1, 5, 7, 11), // SILLY ___
+            listOf(2, 4, 8, 13), // ZODIAC SYMBOLS
+            listOf(3, 6, 9, 14), // SCUBA GEAR
+            listOf(0, 10, 12, 15), // GLIMPSE
+        )
+        groups.forEach { positions ->
+            positions.forEach(vm1::onTileTap)
+            vm1.onSubmit()
+        }
+        check(vm1.state.value is ConnectionsUiState.Ended)
+
+        awaitSavedGame(melbourneToday) { it.outcome == SavedOutcome.Won }
+
+        val vm2 = ConnectionsViewModel(repository)
+        val state = vm2.awaitSettled()
+        check(state is ConnectionsUiState.Ended) { "expected Ended after restore, got $state" }
+        assertEquals(GameOutcome.Won, state.outcome)
+        assertEquals(4, state.reveal.size)
+        assertTrue(state.reveal.all { it.solved })
+        assertEquals(0, state.game.mistakes)
+        assertTrue(state.game.tiles.isEmpty())
+    }
+
+    @Test
+    fun `a lost game is restored as lost after recreation`() {
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+
+        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
+        repeat(4) { vm1.onSubmit() } // same wrong guess four times → Lost
+        check(vm1.state.value is ConnectionsUiState.Ended)
+
+        awaitSavedGame(melbourneToday) { it.outcome == SavedOutcome.Lost }
+
+        val vm2 = ConnectionsViewModel(repository)
+        val state = vm2.awaitSettled()
+        check(state is ConnectionsUiState.Ended) { "expected Ended after restore, got $state" }
+        assertEquals(GameOutcome.Lost, state.outcome)
+        assertEquals(4, state.game.mistakes)
+        assertEquals(listOf(3, 6, 9, 2), state.game.selected)
+        assertEquals(4, state.reveal.filterNot { it.solved }.size)
+    }
+
+    @Test
+    fun `date roll-over starts a fresh game for the new date and keeps per-date rows`() {
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+
+        // Make progress on 2026-12-09 (Melbourne date at the pinned instant).
+        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
+        vm1.onSubmit() // one mistake
+        awaitSavedGame(melbourneToday) { it.mistakes == 1 }
+
+        // Roll the clock past Melbourne midnight → "today" = 2026-12-10.
+        val nextDayClock = FixedAppClock(Instant.parse("2026-12-09T13:30:00Z")) // 2026-12-10 AEDT
+        val nextDayRepo = WordGamesRepository(
+            api,
+            db.gameDao(),
+            db.puzzleDao(),
+            db.hintDao(),
+            db.hintRevealDao(),
+            db.gameStateDao(),
+            FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
+            nextDayClock,
+        )
+        // The server serves the payload for the requested (new) date.
+        api.puzzleResponse = TestFixtures.puzzle().copy(date = "2026-12-10")
+
+        val vm2 = ConnectionsViewModel(nextDayRepo)
+        val game = gameOf(vm2.awaitSettled())
+        // A fresh game: no saved row exists for the new date yet.
+        assertEquals("2026-12-10", game.puzzleDate)
+        assertEquals(0, game.mistakes)
+        assertEquals(16, game.tiles.size)
+        assertTrue(game.solvedBanners.isEmpty())
+        assertTrue(game.selected.isEmpty())
+        assertNull(game.feedback)
+
+        // Per-date rows are kept — no aggressive cleanup (card).
+        val oldRow = runBlocking { repository.loadSavedGame(melbourneToday) }
+        assertNotNull(oldRow)
+        assertEquals(1, oldRow!!.mistakes)
     }
 }

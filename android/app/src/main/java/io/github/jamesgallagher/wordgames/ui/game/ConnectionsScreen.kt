@@ -33,8 +33,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.jamesgallagher.wordgames.R
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.GameColours
 import io.github.jamesgallagher.wordgames.domain.game.GameFeedback
@@ -43,7 +45,8 @@ import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 /**
  * Connections game screen (Stage B2), per research §2: solved banners stacked
  * **above** the 4×4 grid, mistake dots, a transient "One away…" flash, and
- * Shuffle / Deselect All / Submit controls. No hint button (B3 adds it) and no
+ * Shuffle / Deselect All / Submit controls. The light-bulb **hint button**
+ * (Stage B3, PLAN §6) opens the hint screen; final icon artwork is B4. No
  * timer — no countdown anywhere (card requirement 5).
  *
  * Documented UI choices:
@@ -63,6 +66,7 @@ import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 fun ConnectionsScreen(
     state: ConnectionsUiState,
     onBack: () -> Unit,
+    onHint: () -> Unit,
     onTileTap: (Int) -> Unit,
     onShuffle: () -> Unit,
     onDeselectAll: () -> Unit,
@@ -78,6 +82,17 @@ fun ConnectionsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back to games menu",
+                        )
+                    }
+                },
+                actions = {
+                    // Light-bulb hint button (Stage B3 / PLAN §6); the simple
+                    // vector is a placeholder — final icon artwork is B4.
+                    IconButton(onClick = onHint) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_hint),
+                            contentDescription = "Hint",
+                            tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 },

@@ -8,6 +8,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -116,5 +117,89 @@ class RoomCacheTest {
             assertEquals(fetchedAt + 1, refreshed.fetchedAt)
             assertEquals(1, dao.count())
             assertNotNull(dao.getByDate("2026-12-09"))
+        }
+
+    @Test
+    fun `hints are keyed by date and re-fetch overwrites the payload`() =
+        runBlocking {
+            val dao = db.hintDao()
+            val fetchedAt = 1_760_000_000_000L
+            dao.upsert(
+                HintEntity(
+                    date = "2026-12-09",
+                    rawJson = TestFixtures.hintRaw(),
+                    fetchedAt = fetchedAt,
+                ),
+            )
+
+            val stored = requireNotNull(dao.getByDate("2026-12-09"))
+            assertEquals(TestFixtures.hintRaw(), stored.rawJson)
+            assertEquals(fetchedAt, stored.fetchedAt)
+            assertNull(dao.getByDate("2026-12-10"))
+
+            // Overwrite on re-fetch: same key, newer payload + timestamp.
+            dao.upsert(
+                HintEntity(
+                    date = "2026-12-09",
+                    rawJson = """{"date":"2026-12-09","hints":[]}""",
+                    fetchedAt = fetchedAt + 1,
+                ),
+            )
+            val refreshed = requireNotNull(dao.getByDate("2026-12-09"))
+            assertEquals("""{"date":"2026-12-09","hints":[]}""", refreshed.rawJson)
+            assertEquals(fetchedAt + 1, refreshed.fetchedAt)
+            assertEquals(1, dao.count())
+        }
+
+    @Test
+    fun `hint reveals persist per date and re-save overwrites the set`() =
+        runBlocking {
+            val dao = db.hintRevealDao()
+            val savedAt = 1_760_000_000_000L
+            dao.upsert(HintRevealEntity(date = "2026-12-09", colourIndicesJson = "[0,2]", savedAt = savedAt))
+
+            val stored = requireNotNull(dao.getByDate("2026-12-09"))
+            assertEquals("[0,2]", stored.colourIndicesJson)
+            assertEquals(savedAt, stored.savedAt)
+            assertNull(dao.getByDate("2026-12-10")) // per-date rows
+
+            // Re-save replaces the previous set for the date.
+            dao.upsert(HintRevealEntity(date = "2026-12-09", colourIndicesJson = "[1]", savedAt = savedAt + 1))
+            assertEquals("[1]", requireNotNull(dao.getByDate("2026-12-09")).colourIndicesJson)
+            assertEquals(1, dao.count())
+        }
+
+    @Test
+    fun `game states persist per date and re-save overwrites the snapshot`() =
+        runBlocking {
+            val dao = db.gameStateDao()
+            val savedAt = 1_760_000_000_000L
+            dao.upsert(
+                GameStateEntity(
+                    date = "2026-12-09",
+                    stateJson = """{"selected":[0,10],"mistakes":1,"solvedColourIndices":[],"outcome":"Ongoing"}""",
+                    savedAt = savedAt,
+                ),
+            )
+
+            val stored = requireNotNull(dao.getByDate("2026-12-09"))
+            assertTrue(stored.stateJson.contains("\"mistakes\":1"))
+            assertEquals(savedAt, stored.savedAt)
+            assertNull(dao.getByDate("2026-12-10")) // per-date rows
+
+            // Re-save replaces the previous snapshot for the date.
+            dao.upsert(
+                GameStateEntity(
+                    date = "2026-12-09",
+                    stateJson = """{"selected":[],"mistakes":4,"solvedColourIndices":[0,1,2,3],"outcome":"Won"}""",
+                    savedAt = savedAt + 1,
+                ),
+            )
+            val refreshed = requireNotNull(dao.getByDate("2026-12-09"))
+            assertEquals(
+                """{"selected":[],"mistakes":4,"solvedColourIndices":[0,1,2,3],"outcome":"Won"}""",
+                refreshed.stateJson,
+            )
+            assertEquals(1, dao.count())
         }
 }

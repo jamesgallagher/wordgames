@@ -3,6 +3,7 @@ package io.github.jamesgallagher.wordgames.ui.menu
 import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
@@ -50,7 +51,16 @@ class GameMenuViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         db = WordGamesDatabase.inMemory(ApplicationProvider.getApplicationContext())
         api = FakeWordGamesApi().apply { gamesResponse = TestFixtures.games() }
-        repository = WordGamesRepository(api, db.gameDao(), db.puzzleDao(), clock)
+        repository = WordGamesRepository(
+            api,
+            db.gameDao(),
+            db.puzzleDao(),
+            db.hintDao(),
+            db.hintRevealDao(),
+            db.gameStateDao(),
+            FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
+            clock,
+        )
     }
 
     @After
