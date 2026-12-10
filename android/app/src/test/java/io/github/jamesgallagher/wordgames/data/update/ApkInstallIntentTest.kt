@@ -116,7 +116,22 @@ class ApkInstallIntentTest {
         val uri = ApkInstallIntents.apkUri(context, apk)
         assertEquals("content", uri.scheme)
         assertEquals("${context.packageName}.fileprovider", uri.authority)
-        assertTrue(uri.path!!.contains("downloads"))
+        // FileProvider maps the file under the configured cache-path root, but
+        // builds the URI path from the configured NAME segment, NOT the real
+        // subdirectory: androidx SimplePathStrategy.getUriForFile does
+        //   path = Uri.encode(name) + '/' + Uri.encode(fileName)
+        // so the path is /update_apks/app-release.apk. The real "downloads/"
+        // directory is deliberately hidden behind the name segment — that is the
+        // security purpose of <cache-path name="..."> (the docs: "this value
+        // hides the name of the subdirectory you're sharing"). Uri.Builder then
+        // prepends the leading '/' because the URI has a scheme + authority
+        // (PathPart.makeAbsolute in Uri.Builder.build). Asserting the path
+        // contains "downloads" would assert a property FileProvider
+        // intentionally does NOT have; the correct, platform-independent
+        // contract is the name-segment path asserted below. It is deterministic
+        // from apk_paths.xml (name="update_apks") + the file name, so it holds
+        // whatever cacheDir resolves to under Robolectric.
+        assertEquals("/update_apks/app-release.apk", uri.path)
 
         val intent = ApkInstallIntents.buildInstallIntent(context, apk)
         assertEquals(Intent.ACTION_VIEW, intent.action)

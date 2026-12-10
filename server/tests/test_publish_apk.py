@@ -23,7 +23,11 @@ gradle-mode test + version-fallback test).
 
 The stub ``gradlew.bat`` mocks the EXTERNAL gradle build tool (allowed under
 D26 - it is not our own code); the publish logic under test is the real,
-unmodified script bytes (``shutil.copyfile``).
+unmodified script bytes (``shutil.copyfile``). The gradle-mode build test is
+Windows-only (``sys.platform == "win32"``): publish-apk.ps1 hardcodes
+``.\\gradlew.bat`` and publishing runs from a Windows build box by design
+(D24/C2), so Linux pwsh cannot execute the stub wrapper. The remaining tests
+exercise platform-independent publish logic and run everywhere.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -216,6 +221,14 @@ def test_version_required_when_gradle_file_absent(tmp_path, pwsh):
 # --- gradle mode, android present: the build path and the version fallback ----
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason=(
+        "gradle build mode invokes gradlew.bat (a Windows batch file); Linux "
+        "pwsh cannot execute .bat (xdg-open), and publishing runs from a "
+        "Windows build box by design (D24/C2)"
+    ),
+)
 def test_gradle_mode_builds_and_publishes_when_android_present(tmp_path, pwsh):
     """Gradle mode with android/ present: build (stubbed external tool), then
     publish the APK + manifest with the version read from the gradle file.
@@ -223,6 +236,14 @@ def test_gradle_mode_builds_and_publishes_when_android_present(tmp_path, pwsh):
     Proves the "current gradle mode" behaviour the two android-absent tests
     could no longer cover against the live repo: the script runs gradlew, finds
     the built APK, and publishes it correctly.
+
+    Windows-only: the script hardcodes ``.\\gradlew.bat`` (publish-apk.ps1 is a
+    Windows publishing step by design, D24/C2), and the stub build tool is a
+    Windows batch file. Linux pwsh cannot execute ``.bat`` (it tries xdg-open
+    and the script then throws "The Android app did not build."), so this test
+    is skipped off Windows. The other publish tests (manifest logic, failure
+    modes, gradle-mode guard, version fallback) do not invoke the wrapper and
+    run on every platform.
     """
     tree = _project_tree(tmp_path, android=True, stub_gradle=True)
     dest = tmp_path / "dest"
