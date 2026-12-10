@@ -70,7 +70,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Stage A4b — Server: admin page (OTP-gated: scrape status/log, manual trigger, puzzle browser, release upload) — **done** (2 review cycles; PASS; 151 tests)
 - [x] Stage A5 — Server: Dockerfile + CI image + Unraid template XML + APK publish script — **done** (4 review cycles; final PASS; 244 tests)
 - [x] Stage B1 — Android: project setup + games menu (registry-ready) + offline cache — **done** (2 review cycles; final PASS; commit `bb1b1be`; 41 tests; D29 toolchain: Gradle 9.1.0 + AGP 9.0.1 + Kotlin 2.2.21, compileSdk/targetSdk 34)
-- [ ] Stage B2 — Android: Connections game screen (NYT-parity mechanics)
+- [x] Stage B2 — Android: Connections game screen (NYT-parity mechanics) — **done** (3 review cycles; final PASS; commit `c9b1e42`; 73 tests; engine owns feedback lifecycle + shuffle per user-directed design; D30 persistence deferred to B3/B4)
 - [ ] Stage B3 — Android: hint screen (image + 4 colour-reveal words)
 - [ ] Stage B4 — Android: version check + in-app update + app icon asset
 - [ ] Stage C1 — Deploy: Unraid template, Cloudflare hostname, first scrape
@@ -132,7 +132,7 @@ Model assignments live in `.opencode/oh-my-opencode-slim.json` (preset `wordgame
 - `.opencode/oh-my-opencode-slim/wordgames/{orchestrator,fixer}_append.md` — routing + test rules
 - `.opencode/agents/card-reviewer.md` — project-scoped reviewer agent
 - `server/` — FastAPI app (built — Stages A1–A5)
-- `android/` — Kotlin/Compose app (Stage B1 built: project + games menu + offline cache; B2–B4 pending)
+- `android/` — Kotlin/Compose app (Stages B1–B2 built: project + games menu + offline cache + Connections game screen; B3–B4 pending)
 - `deploy/unraid/wordgames.xml` — Unraid GUI docker template (built — Stage A5)
 
 ## Privacy rules (this repository is public)
