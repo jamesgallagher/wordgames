@@ -1,0 +1,37 @@
+{
+  "registry_version": 1,
+  "generated_at": "2026-12-09T00:00:00Z",
+  "games": [
+    {
+      "key": "connections",
+      "name": "Connections",
+      "description": "Group 16 words into four themed categories",
+      "available": true,
+      "endpoints": {
+        "puzzle": "/api/puzzle/{date}",
+        "hint": "/api/hint/{date}"
+      }
+    },
+    {
+      "key": "wordle",
+      "name": "Wordle",
+      "description": "Guess the word in six tries",
+      "available": false,
+      "endpoints": {
+        "puzzle": "/api/puzzle/{date}"
+      }
+    },
+    {
+      "key": "strands",
+      "name": "Strands",
+      "description": "Find the hidden theme words",
+      "available": true,
+      "endpoints": {
+        "puzzle": "/api/puzzle/{date}",
+        "hint": "/api/hint/{date}"
+      },
+      "release_date": "2027-03-01",
+      "extra_field": 42
+    }
+  ]
+}

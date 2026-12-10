@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-09",
+  "nyt_id": 1399,
+  "editor": "Alex",
+  "categories": [
+    {
+      "colour_index": 0,
+      "title": "GLIMPSE",
+      "words": [
+        {"content": "GANDER", "board_position": 0},
+        {"content": "LOOK", "board_position": 10},
+        {"content": "PEEP", "board_position": 12},
+        {"content": "GLANCE", "board_position": 15}
+      ]
+    },
+    {
+      "colour_index": 1,
+      "title": "SCUBA GEAR",
+      "words": [
+        {"content": "FINS", "board_position": 3},
+        {"content": "MASK", "board_position": 6},
+        {"content": "TANK", "board_position": 9},
+        {"content": "REGULATOR", "board_position": 14}
+      ]
+    },
+    {
+      "colour_index": 2,
+      "title": "ZODIAC SYMBOLS",
+      "words": [
+        {"content": "SCALES", "board_position": 2},
+        {"content": "BULL", "board_position": 4},
+        {"content": "RAM", "board_position": 8},
+        {"content": "LION", "board_position": 13}
+      ]
+    },
+    {
+      "colour_index": 3,
+      "title": "SILLY ___",
+      "words": [
+        {"content": "STRING", "board_position": 1},
+        {"content": "GOOSE", "board_position": 5},
+        {"content": "BILLY", "board_position": 7},
+        {"content": "PUTTY", "board_position": 11}
+      ]
+    }
+  ]
+}

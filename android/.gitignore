@@ -1,0 +1,18 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local configuration (contains machine-specific SDK path — never commit)
+local.properties
+
+# IDE
+.idea/
+*.iml
+.kotlin/
+
+# Misc
+captures/
+.externalNativeBuild
+.cxx
+*.log

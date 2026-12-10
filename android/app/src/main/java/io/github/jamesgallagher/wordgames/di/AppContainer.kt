@@ -1,0 +1,72 @@
+package io.github.jamesgallagher.wordgames.di
+
+import android.content.Context
+import io.github.jamesgallagher.wordgames.BuildConfig
+import io.github.jamesgallagher.wordgames.data.WordGamesJson
+import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
+import io.github.jamesgallagher.wordgames.data.prefs.AppPreferences
+import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
+import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
+import io.github.jamesgallagher.wordgames.domain.AppClock
+import io.github.jamesgallagher.wordgames.domain.SystemAppClock
+import io.github.jamesgallagher.wordgames.work.WorkEnqueuer
+import io.github.jamesgallagher.wordgames.work.WorkManagerEnqueuer
+import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import retrofit2.Retrofit
+import androidx.room.Room
+
+/**
+ * Manual dependency graph (decision D29: no Hilt). Everything is constructed
+ * here and injected by constructor; tests swap the clock and the WorkManager
+ * enqueue boundary for fakes and keep the real Room/JSON/API stack.
+ */
+class AppContainer(
+    context: Context,
+    val clock: AppClock = SystemAppClock(),
+    private val enqueuer: WorkEnqueuer = WorkManagerEnqueuer(context),
+) {
+
+    private val appContext: Context = context.applicationContext
+
+    val json: Json = WordGamesJson.json
+
+    private val okHttpClient: OkHttpClient = OkHttpClient.Builder().build()
+
+    /**
+     * Base URL comes from the Gradle property ``wordgames.serverBaseUrl``
+     * (committed default: the ``example.com`` placeholder — the real value
+     * belongs in git-ignored local config per the privacy rules).
+     */
+    val api: WordGamesApi = Retrofit.Builder()
+        .baseUrl(BuildConfig.SERVER_BASE_URL)
+        .client(okHttpClient)
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+        .create(WordGamesApi::class.java)
+
+    val database: WordGamesDatabase =
+        Room.databaseBuilder(appContext, WordGamesDatabase::class.java, "wordgames.db").build()
+
+    /** Lazily created: DataStore allows one instance per file per JVM. */
+    val preferences: AppPreferences by lazy { AppPreferences(appContext) }
+
+    val repository: WordGamesRepository = WordGamesRepository(
+        api = api,
+        gameDao = database.gameDao(),
+        puzzleDao = database.puzzleDao(),
+        clock = clock,
+    )
+
+    /** Called from [io.github.jamesgallagher.wordgames.WordGamesApp]. */
+    fun schedulePeriodicRefresh() {
+        enqueuer.enqueuePeriodicRefresh()
+    }
+
+    /** Called from [io.github.jamesgallagher.wordgames.MainActivity]. */
+    fun triggerLaunchRefresh() {
+        enqueuer.enqueueLaunchRefresh()
+    }
+}

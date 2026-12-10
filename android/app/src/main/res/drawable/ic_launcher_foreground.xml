@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 2x2 connected coloured tiles (Connections difficulty colours, D5). -->
+    <path
+        android:fillColor="#FDCB58"
+        android:pathData="M30,30h22v22h-22z" />
+    <path
+        android:fillColor="#8CF38D"
+        android:pathData="M56,30h22v22h-22z" />
+    <path
+        android:fillColor="#63BBFF"
+        android:pathData="M30,56h22v22h-22z" />
+    <path
+        android:fillColor="#CE9CFF"
+        android:pathData="M56,56h22v22h-22z" />
+</vector>

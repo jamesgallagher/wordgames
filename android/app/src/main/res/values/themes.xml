@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compose draws its own Material3 chrome; the platform NoActionBar theme
+         keeps the window decor from duplicating it (no appcompat dependency). -->
+    <style name="Theme.WordGames" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

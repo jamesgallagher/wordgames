@@ -1,0 +1,120 @@
+package io.github.jamesgallagher.wordgames.data.remote.dto
+
+import io.github.jamesgallagher.wordgames.domain.Category
+import io.github.jamesgallagher.wordgames.domain.Game
+import io.github.jamesgallagher.wordgames.domain.Hint
+import io.github.jamesgallagher.wordgames.domain.HintEntry
+import io.github.jamesgallagher.wordgames.domain.Puzzle
+import io.github.jamesgallagher.wordgames.domain.Word
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/**
+ * Wire DTOs for the public API (server/app/api.py). ``ignoreUnknownKeys`` in
+ * [io.github.jamesgallagher.wordgames.data.WordGamesJson] means fields the app
+ * does not know about — new registry entries, new endpoint keys — never crash
+ * parsing (decision D13: server-driven registry).
+ */
+
+@Serializable
+data class GamesResponse(
+    @SerialName("registry_version") val registryVersion: Int = 0,
+    val games: List<GameResponse> = emptyList(),
+)
+
+@Serializable
+data class GameResponse(
+    val key: String,
+    val name: String,
+    val description: String = "",
+    val available: Boolean = true,
+    val endpoints: EndpointsResponse? = null,
+)
+
+@Serializable
+data class EndpointsResponse(
+    val puzzle: String? = null,
+    val hint: String? = null,
+)
+
+@Serializable
+data class PuzzleResponse(
+    val date: String,
+    @SerialName("nyt_id") val nytId: Int? = null,
+    val editor: String? = null,
+    val categories: List<CategoryResponse> = emptyList(),
+)
+
+@Serializable
+data class CategoryResponse(
+    @SerialName("colour_index") val colourIndex: Int,
+    val title: String,
+    val words: List<WordResponse> = emptyList(),
+)
+
+@Serializable
+data class WordResponse(
+    val content: String,
+    @SerialName("board_position") val boardPosition: Int,
+)
+
+@Serializable
+data class HintResponse(
+    val date: String,
+    val hints: List<HintEntryResponse> = emptyList(),
+    @SerialName("image_url") val imageUrl: String? = null,
+)
+
+@Serializable
+data class HintEntryResponse(
+    @SerialName("colour_index") val colourIndex: Int,
+    val word: String? = null,
+)
+
+// ---------------------------------------------------------------------------
+// DTO → domain mapping (defensive ordering: colour index, then board position)
+// ---------------------------------------------------------------------------
+
+fun GameResponse.toDomain(): Game = Game(
+    key = key,
+    name = name,
+    description = description,
+    available = available,
+    puzzleEndpoint = endpoints?.puzzle,
+    hintEndpoint = endpoints?.hint,
+)
+
+fun GamesResponse.toDomain(): List<Game> = games.map { it.toDomain() }
+
+fun PuzzleResponse.toDomain(): Puzzle = Puzzle(
+    date = date,
+    nytId = nytId,
+    editor = editor,
+    categories = categories
+        .sortedBy { it.colourIndex }
+        .map { it.toDomain() },
+)
+
+fun CategoryResponse.toDomain(): Category = Category(
+    colourIndex = colourIndex,
+    title = title,
+    words = words.sortedBy { it.boardPosition }.map { it.toDomain() },
+)
+
+fun WordResponse.toDomain(): Word = Word(
+    content = content,
+    boardPosition = boardPosition,
+)
+
+fun HintResponse.toDomain(): Hint = Hint(
+    date = date,
+    hints = hints
+        .sortedBy { it.colourIndex }
+        .map { it.toDomain() },
+    imageUrl = imageUrl,
+)
+
+fun HintEntryResponse.toDomain(): HintEntry = HintEntry(
+    colourIndex = colourIndex,
+    word = word,
+)
