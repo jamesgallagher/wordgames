@@ -5,16 +5,16 @@ Created: 2026-12-09 · Context: `AGENTS.md`, `research/connections-research.md`
 
 ## Steps
 
-- [ ] Stage A1 — Server: repo layout + SQLite schema
-- [ ] Stage A2 — Server: scraper (puzzle JSON + companion reveal blocks + artwork)
-- [ ] Stage A3 — Server: 3 AM Melbourne scheduler + Brevo failure alerts
-- [ ] Stage A4 — Server: OTP auth (first-login admin setup) + public API + admin page
-- [ ] Stage A5 — Server: Dockerfile + CI image + Unraid GUI template XML + APK publish script
-- [ ] Stage B1 — Android: project setup + games menu (registry-ready) + offline cache
-- [ ] Stage B2 — Android: Connections game screen (full NYT-parity mechanics)
-- [ ] Stage B3 — Android: hint screen (image + 4 colour-reveal words)
-- [ ] Stage B4 — Android: launch version check + in-app update + app icon asset
-- [ ] Stage C1 — Deploy: install Unraid template, Cloudflare hostname, first scrape
+- [x] Stage A1 — Server: repo layout + SQLite schema
+- [x] Stage A2 — Server: scraper (puzzle JSON + companion reveal blocks + artwork)
+- [x] Stage A3 — Server: 3 AM Melbourne scheduler + Brevo failure alerts
+- [x] Stage A4 — Server: OTP auth (first-login admin setup) + public API + admin page
+- [x] Stage A5 — Server: Dockerfile + CI image + Unraid GUI template XML + APK publish script
+- [x] Stage B1 — Android: project setup + games menu (registry-ready) + offline cache
+- [x] Stage B2 — Android: Connections game screen (full NYT-parity mechanics)
+- [x] Stage B3 — Android: hint screen (image + 4 colour-reveal words)
+- [x] Stage B4 — Android: launch version check + in-app update + app icon asset
+- [~] Stage C1 — Deploy: install Unraid template, Cloudflare hostname, first scrape (tunnel ingress live; container + template pending)
 - [ ] Stage C2 — Deploy: publish first APK, verify /download + update flow
 - [ ] Stage D — Verify: tests + end-to-end manual pass
 
@@ -57,7 +57,7 @@ Full detail in `AGENTS.md` / `research/connections-research.md`. Summary: D1 per
 ### Stage B — Android app (Kotlin + Compose)
 
 1. **Project**: single app module, `io.github.jamesgallagher.wordgames`, minSdk 26, Compose + Retrofit/OkHttp + Room + DataStore.
-2. **Icon**: generate square PNG (concepts A/B, D23), adaptive-icon layers + mipmaps, reuse PNG for Unraid Docker GUI.
+2. **Icon**: letter-tile design (user-supplied, `design/icon/`; D23) → vector drawables (`ic_launcher_{foreground,background,monochrome}.xml`) + adaptive-icon layers + mipmap PNGs; `unraid-512.png` for the Unraid Docker GUI.
 3. **Games menu**: `GameEntry` registry (Connections first), server-driven so future games appear without an app update.
 4. **Connections**: 16-word board, select ≤4, submit, 4 mistakes, one-away feedback, shuffle, deselect-all, coloured solved banners, results screen; puzzle identity = Melbourne date; Room cache + background refresh (offline playable).
 5. **Hint screen**: "Hint" + artwork + 4 colour rows; tap reveals that category's stored daily word (persistent per day, all 4, no penalty).

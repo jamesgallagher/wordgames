@@ -38,7 +38,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 | D20 | **App API open, no login**; backend admin page = OTP, first login sets up admin. |
 | D21 | Unraid **port 8087** (verified free on 192.0.2.10); **Cloudflare tunnel routes the hostname directly — no reverse proxy** (dashboard public-hostname = deploy step). |
 | D22 | **SQLite, single container** (puzzles/hints/auth/releases + image & APK files on volumes under `/mnt/user/appdata/wordgames/`). |
-| D23 | Branding: package **`io.github.jamesgallagher.wordgames`**, min Android **8.0 (API 26)**; icon = designed square PNG for app adaptive icon + Unraid Docker GUI. Concepts: (A) 2×2 connected coloured tiles, (B) four-quadrant light bulb. |
+| D23 | Branding: package **`io.github.jamesgallagher.wordgames`**, min Android **8.0 (API 26)**; icon = **letter-tile design** (user-supplied, `design/icon/`): two cream W/G tiles on navy `#1E2A4A`, tile `#F4E4C1`, shadow `#C9B07E`. Three SVG layers → vector drawables (`ic_launcher_{foreground,background,monochrome}.xml`, monochrome mask-free evenodd) + adaptive icons + legacy PNGs; Unraid `<Icon>` = `design/icon/png/unraid-512.png`. Replaces the earlier Concept B (four-quadrant light bulb). |
 | D24 | Deployment: **Unraid GUI docker template XML** (e.g. `wordgames.xml`), not compose. Env vars (Brevo SMTP, ADMIN_EMAIL, JWT_SECRET) as template EnvVariable entries; port 8087→8080. |
 | D25 | **Project-scoped agent setup**: `.opencode/oh-my-opencode-slim.json` (preset `wordgames` — explorer/designer/fixer on `local-r9700/Qwen4-35B-A3B#low`; others unchanged), `opencode.jsonc` (build/plan/builder-heavy on the same local model), `.opencode/agents/card-reviewer.md` (project reviewer), `.opencode/oh-my-opencode-slim/wordgames/*_append.md` (routing + test rules). Global config untouched. |
 | D26 | **Testing & review gate**: all code testable; mock only external boundaries (NYT HTTP, companion HTML, Brevo SMTP, image downloads, clock); never mock parsers/SQLite/game rules/API handlers; every change validated by `card-reviewer` (PASS required; FAIL/UNVERIFIED reopens the card). |
@@ -72,7 +72,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Stage B1 — Android: project setup + games menu (registry-ready) + offline cache — **done** (2 review cycles; final PASS; commit `bb1b1be`; 41 tests; D29 toolchain: Gradle 9.1.0 + AGP 9.0.1 + Kotlin 2.2.21, compileSdk/targetSdk 34)
 - [x] Stage B2 — Android: Connections game screen (NYT-parity mechanics) — **done** (3 review cycles; final PASS; commit `c9b1e42`; 73 tests; engine owns feedback lifecycle + shuffle per user-directed design; D30 persistence deferred to B3/B4)
 - [x] Stage B3 — Android: hint screen (image + 4 colour-reveal words) — **done** (2 review cycles; final PASS; commit `8e5f36c`; 113 tests; includes D30 in-progress persistence per user scheduling; follow-up card done: LoadGuard error states + structure-fingerprint puzzle integrity — review PASS, 147 tests, commit `5fc5fbe`)
-- [ ] Stage B4 — Android: version check + in-app update + app icon asset
+- [x] Stage B4 — Android: version check + in-app update + app icon asset — **done** (card-reviewer PASS on engineering, icon/test-isolation, and CI-fix cards; commits `19b4f41` + `cb12ddb` + `901071a`; server 248 tests, android 183 tests; letter-tile icon per D23; launch version-check updater + sha256-verified in-app update + release signing CN=WordGames; CI tests workflow green)
 - [ ] Stage C1 — Deploy: Unraid template, Cloudflare hostname, first scrape
 - [ ] Stage C2 — Deploy: publish first APK, verify /download + update flow
 - [ ] Stage D — Verify: tests + end-to-end manual pass
@@ -120,6 +120,7 @@ Model assignments live in `.opencode/oh-my-opencode-slim.json` (preset `wordgame
 
 - Remote: `https://github.com/jamesgallagher/wordgames.git`, branch **`main`** (pushed 2026-12-09; was `master` locally, renamed before first push).
 - CI follows ScreenTime's `.github/workflows/server-image.yml` pattern (Stage A5): push to `main` touching `server/**` → docker buildx → `ghcr.io/jamesgallagher/wordgames-server:latest` + `:<sha>`, `cache-from/to: type=gha`, `permissions: packages: write`.
+- **Tests CI** (`.github/workflows/tests.yml`, added B4): every push/PR runs server `pytest` (Python 3.12, `pip install -e ".[test]"`) + Android `./gradlew test` (temurin 21, android-34 + build-tools 36.0.0 via `android-actions/setup-android@v4`, gradle cache) — catches Windows-vs-Linux environment gaps (sqlite3 on PATH, `.bat` execution, Robolectric FileProvider paths) that Windows-only local runs miss.
 - APK publishing stays a local PowerShell step over SSH to Unraid (`publish-apk.ps1`, Stage A5) — no CI runner needed for sideloaded builds.
 
 ## File map
@@ -132,7 +133,8 @@ Model assignments live in `.opencode/oh-my-opencode-slim.json` (preset `wordgame
 - `.opencode/oh-my-opencode-slim/wordgames/{orchestrator,fixer}_append.md` — routing + test rules
 - `.opencode/agents/card-reviewer.md` — project-scoped reviewer agent
 - `server/` — FastAPI app (built — Stages A1–A5)
-- `android/` — Kotlin/Compose app (Stages B1–B3 built: project + games menu + offline cache + Connections game screen + hint screen + in-progress persistence; B4 pending)
+- `android/` — Kotlin/Compose app (Stages B1–B4 built: project + games menu + offline cache + Connections game screen + hint screen + in-progress persistence + launcher icon + version-check updater + release signing)
+- `design/icon/` — user-supplied launcher icon artwork (SVG layers + PNG exports; B4)
 - `deploy/unraid/wordgames.xml` — Unraid GUI docker template (built — Stage A5)
 
 ## Privacy rules (this repository is public)
