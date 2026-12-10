@@ -53,6 +53,33 @@ jobs:
         working-directory: server
         run: python -m pytest -q
 
+  # Windows leg of the server suite (mirrors server-tests above). The publish
+  # script's gradle-mode test is Windows-only (skipif sys.platform != "win32"),
+  # so it only ever runs here: publishing is a Windows build-box step by design
+  # (D24/C2), and this proves the suite is green on the platform it ships from.
+  server-tests-windows:
+    name: server pytest (windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install server dependencies (incl. test extras)
+        working-directory: server
+        run: python -m pip install -e ".[test]"
+
+      - name: Run server tests
+        working-directory: server
+        run: python -m pytest -q
+
   android-tests:
     name: android gradlew test
     runs-on: ubuntu-latest

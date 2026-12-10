@@ -149,3 +149,5 @@ Never write any of the following into code, tests, fixtures, docs, commit messag
 Use placeholders instead: people **Alex, Sam, Jordan, Riley**; domain **`example.com`** (for example `app.example.com`); IP addresses **`192.0.2.x`**; paths **`C:\Users\dev`**. Real values belong in local, git-ignored settings (`.env`, `~/.gradle/gradle.properties`), never in the repository.
 
 A CI check (`privacy-check`) rejects pushes that add known private terms. If it fails, remove the detail and rewrite the commit. Don't work around the check, and don't add the terms to any file.
+
+**Never bypass the pre-push privacy hook.** Do not use `git push --no-verify`, do not delete or rename `.githooks/pre-push`, and do not set `core.hooksPath` to a directory without the hook. The hook is the local enforcement of the privacy rules above; bypassing it defeats the purpose. If the hook blocks a legitimate push (e.g. a false positive), fix the commit or adjust the terms file — do not skip the hook.

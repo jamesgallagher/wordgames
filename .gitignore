@@ -1,0 +1,34 @@
+# --- Local secrets & private config — never commit (AGENTS.md privacy rules) ---
+# Privacy-hook terms file: you fill this in locally; it must never be committed.
+.privacy-terms
+
+# Local environment / machine-specific config
+.env
+.env.*
+# ...but keep the committed documentation example trackable
+# (deploy/unraid/.env.example documents the env vars with placeholders).
+!.env.example
+local.properties
+
+# Signing keys — never commit
+*.jks
+*.keystore
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# --- Android / Gradle ---
+.gradle/
+build/
+
+# --- Editors / OS ---
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/

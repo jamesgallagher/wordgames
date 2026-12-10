@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+#
+# pre-push hook — block pushes that would add a private term to the public repo.
+#
+# Runs the SAME detector CI uses (.github/privacy-check.py) against a LOCAL,
+# git-ignored terms file, so a push carrying a private term is stopped HERE,
+# before it goes public — not flagged by CI after the fact.
+#
+# Terms file (default: <repo-root>/.privacy-terms, git-ignored — never commit):
+#   one case-insensitive regex per line; blank lines and lines starting with #
+#   are ignored. Fill in your own private patterns (your domain, LAN IP range,
+#   personal/family names, ...). See README "Pre-push privacy hook".
+#   The path can be overridden with WG_PRIVACY_TERMS_FILE (tests / alt location).
+#
+# Range checked = the commits being pushed (remote..local), so only NEW commits
+# are scanned; already-pushed history is not re-scanned. Matched text is never
+# printed — findings name only the commit, file, line and the term's number.
+
+set -uo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+CHECK="$REPO_ROOT/.github/privacy-check.py"
+TERMS_FILE="${WG_PRIVACY_TERMS_FILE:-$REPO_ROOT/.privacy-terms}"
+
+# privacy-check.py needs Python 3 (stdlib only). Locate a REAL interpreter and
+# skip the Microsoft Store / WSL stubs: python3.exe under WindowsApps opens the
+# Store instead of running (the same trap as the System32 bash relay), so we
+# check the resolved path and verify --version before using a candidate.
+PY=""
+for cand in python3 python py; do
+  resolved="$(command -v "$cand" 2>/dev/null || true)"
+  [ -n "$resolved" ] || continue
+  case "$resolved" in
+    *WindowsApps*|*System32*) continue ;;
+  esac
+  if "$cand" --version >/dev/null 2>&1; then
+    PY="$cand"
+    break
+  fi
+done
+
+# FAIL CLOSED on missing or empty terms file. A privacy gate must never
+# silently allow a push it could not check. Set WG_ALLOW_NO_PRIVACY_TERMS=1
+# to explicitly skip the check (e.g. fresh clone before the user fills the file).
+if [ ! -f "$TERMS_FILE" ]; then
+  if [ "${WG_ALLOW_NO_PRIVACY_TERMS:-}" = "1" ]; then
+    echo "pre-push privacy hook: no terms file at '$TERMS_FILE' (WG_ALLOW_NO_PRIVACY_TERMS=1); skipping." >&2
+    exit 0
+  fi
+  echo "pre-push privacy hook: no terms file at '$TERMS_FILE'; blocking push." >&2
+  echo "  Create it (one regex per line) and fill in your private patterns," >&2
+  echo "  or set WG_ALLOW_NO_PRIVACY_TERMS=1 to skip the check." >&2
+  exit 1
+fi
+
+# Terms file present: confirm it has at least one active (non-blank, non-#)
+# line. grep -qvE exits 0 when an active line exists, 1 when there are none,
+# and 2+ on an I/O error (e.g. an unreadable file). An unreadable file ALWAYS
+# blocks (read error — cannot be overridden). A comments-only file blocks
+# unless WG_ALLOW_NO_PRIVACY_TERMS=1 (same fail-closed policy as missing).
+grep -qvE '^[[:space:]]*(#|$)' "$TERMS_FILE"
+grep_rc=$?
+if [ "$grep_rc" -gt 1 ]; then
+  echo "pre-push privacy hook: cannot read terms file '$TERMS_FILE' (grep exit $grep_rc); blocking push." >&2
+  exit 1
+fi
+if [ "$grep_rc" -eq 1 ]; then
+  if [ "${WG_ALLOW_NO_PRIVACY_TERMS:-}" = "1" ]; then
+    echo "pre-push privacy hook: terms file has no active terms (WG_ALLOW_NO_PRIVACY_TERMS=1); skipping." >&2
+    exit 0
+  fi
+  echo "pre-push privacy hook: terms file has no active terms; blocking push." >&2
+  echo "  Add at least one regex, or set WG_ALLOW_NO_PRIVACY_TERMS=1 to skip." >&2
+  exit 1
+fi
+# grep_rc == 0: active terms present -> fall through to the push check below.
+
+if [ -z "$PY" ]; then
+  echo "pre-push privacy hook: no python3/python on PATH; cannot run the check." >&2
+  exit 1
+fi
+
+# git passes the refs being pushed on stdin, one per line:
+#   <local_ref> <local_sha> <remote_ref> <remote_sha>
+# Scan each pushed ref; block if ANY introduces a private term.
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -n "${local_ref:-}" ] || continue
+  # Skip branch deletions (local_sha is all zeros).
+  stripped="${local_sha//0/}"
+  if [ -z "$stripped" ]; then
+    continue
+  fi
+
+  PRIVACY_TERMS="$(cat "$TERMS_FILE")"
+  export PRIVACY_TERMS
+  AFTER="$local_sha"
+  BEFORE="$remote_sha"   # all-zeros -> privacy-check falls back to merge-base
+  DEFAULT_BRANCH="main"
+  export AFTER BEFORE DEFAULT_BRANCH
+
+  if ! "$PY" "$CHECK"; then
+    status=1
+  fi
+done
+exit "$status"

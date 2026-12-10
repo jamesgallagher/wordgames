@@ -1,0 +1,9 @@
+# Line endings: git hooks and shell scripts must stay LF.
+#
+# CRLF breaks them under bash — a stray \r lands in the shebang line
+# (#!/usr/bin/env bash\r -> "bad interpreter") and in command parsing. Windows
+# dev boxes run git with core.autocrlf=true, which checks text files out as
+# CRLF, so these patterns force LF for the files that must not be converted.
+# (Python and YAML tolerate CRLF in the working tree, so they are not listed.)
+.githooks/** text eol=lf
+*.sh text eol=lf

@@ -6,7 +6,9 @@
     { "action": "edit", "resource": "android/keystore/**", "effect": "deny" },
     { "action": "edit", "resource": "android/local.properties", "effect": "deny" },
     { "action": "shell", "resource": "*local.properties*", "effect": "deny" },
-    { "action": "shell", "resource": "*keystore*", "effect": "deny" }
+    { "action": "shell", "resource": "*keystore*", "effect": "deny" },
+    { "action": "read", "resource": ".privacy-terms", "effect": "deny" },
+    { "action": "shell", "resource": "*--no-verify*", "effect": "deny" }
   ],
   "agents": {
     "build": {
