@@ -23,8 +23,9 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Navigation stub so tapping an available game is not a dead end (B1 card).
- * Connections' real board arrives in Stage B2; any other registry key gets
- * the same placeholder — the menu stays server-driven without crashes (D13).
+ * Connections got its real board in Stage B2 and no longer routes here; any
+ * other registry key gets this placeholder — the menu stays server-driven
+ * without crashes (D13).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,11 +58,7 @@ fun GameStubScreen(
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                text = if (gameKey == "connections") {
-                    "Connections game screen arrives in Stage B2"
-                } else {
-                    "The $gameName game screen arrives in a later stage."
-                },
+                text = "The $gameName game screen arrives in a later stage.",
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center,
             )

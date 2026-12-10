@@ -1,0 +1,434 @@
+package io.github.jamesgallagher.wordgames.domain.game
+
+import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
+import io.github.jamesgallagher.wordgames.domain.Category
+import io.github.jamesgallagher.wordgames.domain.Puzzle
+import io.github.jamesgallagher.wordgames.domain.Word
+import io.github.jamesgallagher.wordgames.testing.TestFixtures
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Engine tests — pure JUnit, zero mocks (AGENTS.md D26): the engine is pure
+ * Kotlin, so these tests construct domain puzzles directly in the recorded
+ * fixture's real shape (`fixtures/puzzle-2026-12-09.json`), plus one test that
+ * drives the engine from the decoded fixture payload itself.
+ */
+class ConnectionsGameTest {
+
+    /** Mirrors `fixtures/puzzle-2026-12-09.json` (editor placeholder "Alex"). */
+    private fun puzzle(): Puzzle = Puzzle(
+        date = "2026-12-09",
+        nytId = 1399,
+        editor = "Alex",
+        categories = listOf(
+            Category(
+                colourIndex = 0,
+                title = "GLIMPSE",
+                words = listOf(
+                    Word("GANDER", 0), Word("LOOK", 10), Word("PEEP", 12), Word("GLANCE", 15),
+                ),
+            ),
+            Category(
+                colourIndex = 1,
+                title = "SCUBA GEAR",
+                words = listOf(
+                    Word("FINS", 3), Word("MASK", 6), Word("TANK", 9), Word("REGULATOR", 14),
+                ),
+            ),
+            Category(
+                colourIndex = 2,
+                title = "ZODIAC SYMBOLS",
+                words = listOf(
+                    Word("SCALES", 2), Word("BULL", 4), Word("RAM", 8), Word("LION", 13),
+                ),
+            ),
+            Category(
+                colourIndex = 3,
+                title = "SILLY ___",
+                words = listOf(
+                    Word("STRING", 1), Word("GOOSE", 5), Word("BILLY", 7), Word("PUTTY", 11),
+                ),
+            ),
+        ),
+    )
+
+    private fun newGame(): ConnectionsGame = ConnectionsGame(puzzle())
+
+    private fun select(game: ConnectionsGame, vararg positions: Int) {
+        positions.forEach { game.toggle(it) }
+    }
+
+    // ------------------------------------------------------------------
+    // Correct submissions, colour mapping, win
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `correct submission solves the category and reports its colour index`() {
+        val game = newGame()
+        select(game, 0, 10, 12, 15) // GLIMPSE
+        val result = game.submit()
+
+        assertEquals(SubmitResult.Solved(0), result)
+        assertEquals(listOf("GLIMPSE"), game.state.solved.map { it.title })
+        assertTrue(game.state.selected.isEmpty())
+        assertEquals(GameOutcome.Ongoing, game.state.outcome)
+        assertNull(game.state.feedback)
+        assertEquals(0, game.state.mistakes)
+    }
+
+    @Test
+    fun `solving all four categories wins — colour indices map through in any order`() {
+        val game = newGame()
+        // Purple → blue → green → yellow: order must not matter.
+        val groups = listOf(
+            listOf(1, 5, 7, 11) to 3, // SILLY ___
+            listOf(2, 4, 8, 13) to 2, // ZODIAC SYMBOLS
+            listOf(3, 6, 9, 14) to 1, // SCUBA GEAR
+            listOf(0, 10, 12, 15) to 0, // GLIMPSE
+        )
+        groups.forEachIndexed { index, (positions, colourIndex) ->
+            select(game, *positions.toIntArray())
+            assertEquals(SubmitResult.Solved(colourIndex), game.submit())
+            if (index < groups.lastIndex) {
+                assertEquals(GameOutcome.Ongoing, game.state.outcome)
+            }
+        }
+
+        assertEquals(GameOutcome.Won, game.state.outcome)
+        assertEquals(
+            listOf("SILLY ___", "ZODIAC SYMBOLS", "SCUBA GEAR", "GLIMPSE"),
+            game.state.solved.map { it.title },
+        )
+        assertTrue(game.state.unsolvedCategories.isEmpty())
+    }
+
+    // ------------------------------------------------------------------
+    // Wrong submissions: one away vs plain miss
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `one away when exactly three of four belong to one unsolved category`() {
+        val game = newGame()
+        select(game, 3, 6, 9, 2) // three SCUBA GEAR + one ZODIAC SYMBOLS
+        val result = game.submit()
+
+        assertEquals(SubmitResult.OneAway, result)
+        assertEquals(GameFeedback.OneAway, game.state.feedback)
+        assertEquals(1, game.state.mistakes)
+        assertEquals(GameOutcome.Ongoing, game.state.outcome)
+        // NYT parity: the selection survives a wrong guess so the player can
+        // tweak it (that is the whole point of "One away…").
+        assertEquals(listOf(3, 6, 9, 2), game.state.selected)
+    }
+
+    @Test
+    fun `plain miss when every selected word comes from a different category`() {
+        val game = newGame()
+        select(game, 0, 3, 2, 1) // one word from each of the four categories
+        val result = game.submit()
+
+        assertEquals(SubmitResult.Miss, result)
+        assertEquals(GameFeedback.Miss, game.state.feedback)
+        assertEquals(1, game.state.mistakes)
+        assertEquals(GameOutcome.Ongoing, game.state.outcome)
+    }
+
+    @Test
+    fun `two-and-two split is a miss, not one away`() {
+        val game = newGame()
+        select(game, 3, 6, 2, 4) // two SCUBA GEAR + two ZODIAC SYMBOLS
+        val result = game.submit()
+
+        assertEquals(SubmitResult.Miss, result)
+        assertEquals(GameFeedback.Miss, game.state.feedback)
+        assertEquals(1, game.state.mistakes)
+    }
+
+    // ------------------------------------------------------------------
+    // Mistake cap and loss
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `fourth mistake loses the game and further input is rejected`() {
+        val game = newGame()
+        select(game, 3, 6, 9, 2) // wrong: three SCUBA + one ZODIAC
+
+        repeat(3) { game.submit() } // mistakes 1–3
+        assertEquals(3, game.state.mistakes)
+        assertEquals(GameOutcome.Ongoing, game.state.outcome)
+
+        val fourth = game.submit()
+        assertTrue(fourth is SubmitResult.OneAway || fourth is SubmitResult.Miss)
+        assertEquals(4, game.state.mistakes)
+        assertEquals(GameOutcome.Lost, game.state.outcome)
+
+        // Game over: no more selection or submission.
+        assertFalse(game.toggle(0))
+        assertEquals(SubmitResult.Invalid, game.submit())
+    }
+
+    // ------------------------------------------------------------------
+    // Selection rules
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `selection rejects a fifth word and tap-to-remove deselects`() {
+        val game = newGame()
+        select(game, 0, 3, 2, 1)
+        assertFalse(game.toggle(5)) // fifth word rejected
+        assertEquals(4, game.state.selected.size)
+
+        assertTrue(game.toggle(0)) // tap-to-remove
+        assertEquals(3, game.state.selected.size)
+        assertFalse(game.state.selected.contains(0))
+    }
+
+    @Test
+    fun `deselect all clears the selection`() {
+        val game = newGame()
+        select(game, 0, 3, 2)
+        game.deselectAll()
+        assertTrue(game.state.selected.isEmpty())
+    }
+
+    @Test
+    fun `submission with fewer than four selected is invalid and changes nothing`() {
+        val game = newGame()
+        select(game, 0, 3, 2)
+        val result = game.submit()
+
+        assertEquals(SubmitResult.Invalid, result)
+        assertEquals(0, game.state.mistakes)
+        assertNull(game.state.feedback)
+        assertEquals(listOf(0, 3, 2), game.state.selected)
+        assertEquals(GameOutcome.Ongoing, game.state.outcome)
+    }
+
+    @Test
+    fun `solved tiles are locked out of further selection`() {
+        val game = newGame()
+        select(game, 0, 10, 12, 15)
+        game.submit() // GLIMPSE solved — tiles leave the board
+
+        assertTrue(game.state.isSolved(0))
+        assertFalse(game.toggle(0))
+        assertFalse(game.toggle(10))
+        assertFalse(game.toggle(12))
+        assertFalse(game.toggle(15))
+
+        // Unsolved tiles still select.
+        assertTrue(game.toggle(3))
+        assertEquals(listOf(3), game.state.selected)
+    }
+
+    // ------------------------------------------------------------------
+    // End-of-game reveal
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `end of game reveals the unsolved categories with colour and words`() {
+        val game = newGame()
+        select(game, 0, 10, 12, 15)
+        game.submit() // GLIMPSE solved
+        select(game, 3, 6, 9, 2)
+        repeat(4) { game.submit() } // four wrong guesses → Lost
+
+        assertEquals(GameOutcome.Lost, game.state.outcome)
+        val unsolved = game.state.unsolvedCategories
+        assertEquals(listOf("SCUBA GEAR", "ZODIAC SYMBOLS", "SILLY ___"), unsolved.map { it.title })
+        assertEquals(listOf(1, 2, 3), unsolved.map { it.colourIndex })
+        // Every revealable category keeps its full member words.
+        assertEquals(12, unsolved.sumOf { it.words.size })
+    }
+
+    // ------------------------------------------------------------------
+    // Stale-feedback class (AGENTS.md rule 6): after "One away…" every
+    // player action retires the flash unless it produced feedback itself
+    // ------------------------------------------------------------------
+
+    /** A game sitting on a fresh OneAway flash, with the selection kept. */
+    private fun oneAwayGame(): ConnectionsGame {
+        val game = newGame()
+        select(game, 3, 6, 9, 2) // three SCUBA GEAR + one ZODIAC SYMBOLS
+        assertEquals(SubmitResult.OneAway, game.submit())
+        assertEquals(GameFeedback.OneAway, game.state.feedback)
+        return game
+    }
+
+    @Test
+    fun `every action after one away leaves feedback null unless it produced new feedback`() {
+        // Accepted tap: tap-to-remove a selected tile.
+        oneAwayGame().let { game ->
+            assertTrue(game.toggle(3))
+            assertNull("accepted tap (remove)", game.state.feedback)
+        }
+
+        // Accepted tap: tap-to-add an unselected tile, once there is room.
+        oneAwayGame().let { game ->
+            assertTrue(game.toggle(3))
+            assertTrue(game.toggle(4))
+            assertNull("accepted tap (add)", game.state.feedback)
+        }
+
+        // Rejected tap: a fifth word.
+        oneAwayGame().let { game ->
+            assertFalse(game.toggle(4))
+            assertNull("rejected fifth-word tap", game.state.feedback)
+        }
+
+        // Rejected tap: a tile whose category is already solved.
+        run {
+            val game = newGame()
+            select(game, 0, 10, 12, 15)
+            assertEquals(SubmitResult.Solved(0), game.submit()) // GLIMPSE solved
+            select(game, 3, 6, 9, 2)
+            assertEquals(SubmitResult.OneAway, game.submit())
+            assertEquals(GameFeedback.OneAway, game.state.feedback)
+            assertFalse(game.toggle(0)) // solved tile is locked out
+            assertNull("rejected solved-tile tap", game.state.feedback)
+        }
+
+        // Rejected tap: the game is already over.
+        run {
+            val game = newGame()
+            select(game, 3, 6, 9, 2)
+            repeat(4) { game.submit() } // fourth mistake → Lost, flash from it
+            assertEquals(GameOutcome.Lost, game.state.outcome)
+            assertEquals(GameFeedback.OneAway, game.state.feedback)
+            assertFalse(game.toggle(0))
+            assertNull("rejected post-game-over tap", game.state.feedback)
+        }
+
+        // Deselect All.
+        oneAwayGame().let { game ->
+            game.deselectAll()
+            assertNull("deselectAll", game.state.feedback)
+        }
+
+        // Shuffle.
+        oneAwayGame().let { game ->
+            game.shuffle()
+            assertNull("shuffle", game.state.feedback)
+        }
+
+        // Submit a correct group → Solved sets no feedback.
+        oneAwayGame().let { game ->
+            assertTrue(game.toggle(2)) // make room
+            assertTrue(game.toggle(14))
+            assertEquals(SubmitResult.Solved(1), game.submit()) // SCUBA GEAR
+            assertNull("solved submit", game.state.feedback)
+        }
+
+        // Submit that is One away → new OneAway feedback belongs to it.
+        oneAwayGame().let { game ->
+            assertTrue(game.toggle(2))
+            assertTrue(game.toggle(4)) // three SCUBA + BULL
+            assertEquals(SubmitResult.OneAway, game.submit())
+            assertEquals("one-away submit", GameFeedback.OneAway, game.state.feedback)
+            assertEquals(2, game.state.mistakes)
+        }
+
+        // Submit that is a plain miss → new Miss feedback belongs to it.
+        oneAwayGame().let { game ->
+            assertTrue(game.toggle(9))
+            assertTrue(game.toggle(4)) // two SCUBA + two ZODIAC
+            assertEquals(SubmitResult.Miss, game.submit())
+            assertEquals("miss submit", GameFeedback.Miss, game.state.feedback)
+            assertEquals(2, game.state.mistakes)
+        }
+
+        // Submit while under four words → Invalid, no feedback.
+        oneAwayGame().let { game ->
+            assertTrue(game.toggle(3)) // three left
+            assertEquals(SubmitResult.Invalid, game.submit())
+            assertNull("invalid (<4) submit", game.state.feedback)
+        }
+
+        // Submit while the game is over → Invalid, and the leftover flash goes.
+        run {
+            val game = newGame()
+            select(game, 3, 6, 9, 2)
+            repeat(4) { game.submit() } // Lost, flash set by the last submission
+            assertEquals(GameFeedback.OneAway, game.state.feedback)
+            assertEquals(SubmitResult.Invalid, game.submit())
+            assertNull("invalid (game over) submit", game.state.feedback)
+        }
+    }
+
+    @Test
+    fun `one away is not sticky — a fresh wrong submission raises its own feedback again`() {
+        val game = oneAwayGame()
+        game.shuffle()
+        assertNull(game.state.feedback)
+
+        // Same selection, no action in between except the shuffle: the flash
+        // is the new submission's own result, not a survivor.
+        assertEquals(SubmitResult.OneAway, game.submit())
+        assertEquals(GameFeedback.OneAway, game.state.feedback)
+        assertEquals(2, game.state.mistakes)
+    }
+
+    // ------------------------------------------------------------------
+    // Shuffle is an engine action: display order only, logic never changes
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `initial display order is board position order`() {
+        assertEquals((0..15).toList(), newGame().state.displayOrder)
+    }
+
+    @Test
+    fun `shuffle permutes the display order only — logic state is untouched`() {
+        val game = oneAwayGame()
+        val before = game.state.displayOrder
+        val selectedBefore = game.state.selected
+        val mistakesBefore = game.state.mistakes
+
+        val orders = (1..10).map { game.shuffle(); game.state.displayOrder }
+
+        // Every draw is a permutation of the same 16 tiles, and at least one
+        // differs from the starting order (20 identical draws would be luckier
+        // than any real-world RNG). This guards that shuffle actually shuffles.
+        orders.forEach { order ->
+            assertEquals(16, order.size)
+            assertEquals(before.toSet(), order.toSet())
+            assertEquals(16, order.toSet().size)
+        }
+        assertEquals(selectedBefore, game.state.selected)
+        assertEquals(mistakesBefore, game.state.mistakes)
+        assertNull(game.state.feedback)
+        assertTrue("shuffle did not change the display order", orders.any { it != before })
+
+        // Logic invariance: after shuffling, a correct submission still solves
+        // the right category regardless of the display order.
+        game.deselectAll()
+        select(game, 0, 10, 12, 15)
+        assertEquals(SubmitResult.Solved(0), game.submit())
+        assertEquals("GLIMPSE", game.state.solved.last().title)
+        // Solved tiles leave the display order; the other twelve stay.
+        assertEquals(12, game.state.displayOrder.size)
+        assertTrue(game.state.displayOrder.none { it in setOf(0, 10, 12, 15) })
+        assertEquals(
+            (1..15).toSet() - setOf(10, 12, 15),
+            game.state.displayOrder.toSet(),
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Fixture-shape reuse
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `recorded fixture payload drives the engine end to end`() {
+        // The real recorded payload (fixtures/puzzle-2026-12-09.json) decoded
+        // through the production DTO mapping — never a mock (AGENTS.md D26).
+        val game = ConnectionsGame(TestFixtures.puzzle().toDomain())
+        select(game, 0, 10, 12, 15)
+        assertEquals(SubmitResult.Solved(0), game.submit())
+        assertEquals(listOf("GLIMPSE"), game.state.solved.map { it.title })
+    }
+}
