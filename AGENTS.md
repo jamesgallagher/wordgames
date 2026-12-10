@@ -71,7 +71,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Stage A5 — Server: Dockerfile + CI image + Unraid template XML + APK publish script — **done** (4 review cycles; final PASS; 244 tests)
 - [x] Stage B1 — Android: project setup + games menu (registry-ready) + offline cache — **done** (2 review cycles; final PASS; commit `bb1b1be`; 41 tests; D29 toolchain: Gradle 9.1.0 + AGP 9.0.1 + Kotlin 2.2.21, compileSdk/targetSdk 34)
 - [x] Stage B2 — Android: Connections game screen (NYT-parity mechanics) — **done** (3 review cycles; final PASS; commit `c9b1e42`; 73 tests; engine owns feedback lifecycle + shuffle per user-directed design; D30 persistence deferred to B3/B4)
-- [x] Stage B3 — Android: hint screen (image + 4 colour-reveal words) — **done** (2 review cycles; final PASS; commit `8e5f36c`; 113 tests; includes D30 in-progress persistence per user scheduling; reviewer deferred the unexpected-exception error-state gap to a scoped follow-up card)
+- [x] Stage B3 — Android: hint screen (image + 4 colour-reveal words) — **done** (2 review cycles; final PASS; commit `8e5f36c`; 113 tests; includes D30 in-progress persistence per user scheduling; follow-up card done: LoadGuard error states + structure-fingerprint puzzle integrity — review PASS, 147 tests, commit `5fc5fbe`)
 - [ ] Stage B4 — Android: version check + in-app update + app icon asset
 - [ ] Stage C1 — Deploy: Unraid template, Cloudflare hostname, first scrape
 - [ ] Stage C2 — Deploy: publish first APK, verify /download + update flow
