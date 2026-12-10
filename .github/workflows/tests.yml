@@ -51,7 +51,7 @@ jobs:
 
       - name: Run server tests
         working-directory: server
-        run: python -m pytest -q
+        run: python -m pytest -q -rs
 
   # Windows leg of the server suite (mirrors server-tests above). The publish
   # script's gradle-mode test is Windows-only (skipif sys.platform != "win32"),
@@ -78,7 +78,7 @@ jobs:
 
       - name: Run server tests
         working-directory: server
-        run: python -m pytest -q
+        run: python -m pytest -q -rs
 
   android-tests:
     name: android gradlew test

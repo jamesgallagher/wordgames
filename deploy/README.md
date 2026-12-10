@@ -80,6 +80,33 @@ Unraid GUI and the Cloudflare dashboard only; never commit them.
 - **Cloudflare dashboard**: public hostname (your real domain) → `http://192.0.2.x:8087` (your Unraid LAN IP).
 - **`setup-permissions.sh`** run once as root (step 1).
 
+### Recommended: Cloudflare Access on `/admin*` (optional)
+
+The `/admin` page is already protected by OTP + JWT + CSRF (see `deploy/README.md` §6 and `server/app/auth.py`). However, you can add a **second layer** with Cloudflare Access for defense-in-depth:
+
+1. **Cloudflare dashboard → Access → Applications → Add an application**
+2. **Application domain**: `app.example.com` (your real domain)
+3. **Application path**: `/admin*` (protects only `/admin` and `/admin/*`)
+4. **Policies → Add a policy**
+   - **Include → Email**: your email address (one-time PIN authentication)
+   - **Exclude**: none (the `/admin*` path is the only protected route)
+
+**What this does:**
+- `/admin/*` → requires Cloudflare Access (email one-time PIN) **before** reaching the server's OTP login
+- `/api/*` and `/download` → **unaffected** (the Android app uses these freely, no auth)
+
+**What the app needs:**
+- `/api/*` — puzzle data, games registry (no auth)
+- `/download` — APK download (no auth)
+- `/v1/auth/*` — OTP auth endpoints (used by the admin UI, not the app)
+
+**Nothing the Android app needs lives under `/admin`**, so Cloudflare Access on `/admin*` does not interfere with the app.
+
+**Why optional:**
+- The server's OTP + JWT + CSRF already provide strong authentication for `/admin`
+- Cloudflare Access adds a second layer (defense-in-depth) but is not required
+- If you prefer SSO (Google/GitHub/etc.) or IP-based allowlisting, Cloudflare Access is the way to do it
+
 > Secrets (`JWT_SECRET`, `SMTP_PASS`, and the SMTP/admin values) belong in the
 > Unraid GUI only — never in this repository. The placeholders above follow the
 > AGENTS.md privacy conventions (`example.com`, `192.0.2.x`).
