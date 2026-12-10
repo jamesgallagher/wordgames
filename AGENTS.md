@@ -63,7 +63,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Stage 0 — Research (live-verified endpoints) → `research/connections-research.md`
 - [x] Stage 1 — Requirements interview → decisions D1–D24
 - [x] Stage 2 — Implementation plan → `PLAN.md`
-- [~] Stage C1 (partial) — **Cloudflare tunnel ingress live**: `wordgames.example.com → http://192.0.2.10:8087` confirmed in cloudflared config (ingressRule 20, updated 2026-12-09T11:09Z). HTTPS resolves via the Cloudflare proxy; currently returns 502 / "connection refused" on 8087 because no container serves it yet. Remaining: Unraid template + first scrape.
+- [x] Stage C1 — Deploy: Unraid template, Cloudflare hostname, first scrape — **done** (2026-12-11): container deployed on Unraid port 8087, Cloudflare Access on `/admin*` (email one-time PIN), Brevo OTP email working, admin sign-in verified, manual scrape returned today's puzzle, data persists across container restart. **Deliberate choice**: backup.sh not scheduled for now (user decision, not a pending step).
 - [x] Stage A1 — Server: repo layout + SQLite schema — **done** (builder-heavy build + fixer cascade fix; card-reviewer PASS, commit `902199c`)
 - [x] Stage A2 — Server: scraper — **done** (builder-heavy build + fixer string-scanner fix; card-reviewer PASS after one fix cycle; 47 tests)
 - [x] Stage A3 — Server: scheduler + Brevo alerts + retry/spotlight fallback — **done** (3 review cycles; final PASS; commit `64b6375`; 76 tests)

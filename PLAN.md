@@ -14,7 +14,7 @@ Created: 2026-12-09 · Context: `AGENTS.md`, `research/connections-research.md`
 - [x] Stage B2 — Android: Connections game screen (full NYT-parity mechanics)
 - [x] Stage B3 — Android: hint screen (image + 4 colour-reveal words)
 - [x] Stage B4 — Android: launch version check + in-app update + app icon asset
-- [~] Stage C1 — Deploy: install Unraid template, Cloudflare hostname, first scrape (tunnel ingress live; container + template pending)
+- [x] Stage C1 — Deploy: install Unraid template, Cloudflare hostname, first scrape — **done** (2026-12-11): template installed, Cloudflare Access on `/admin*`, Brevo OTP working, admin sign-in verified, manual scrape successful, data persists across restart. backup.sh not scheduled (deliberate choice).
 - [ ] Stage C2 — Deploy: publish first APK, verify /download + update flow
 - [ ] Stage D — Verify: tests + end-to-end manual pass
 
