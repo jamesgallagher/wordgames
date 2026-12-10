@@ -45,6 +45,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 | D27 | **Companion URL uses NYT's canonical slash form** `/YYYY/MM/DD/crosswords/connections-companion-{N}.html` (live-verified: slash → 200, hyphen → 301). Puzzle JSON endpoint keeps hyphens `/svc/connections/v2/YYYY-MM-DD.json`. Research doc §5 corrected. |
 | D28 | **`__preloadedData` is a JS object literal, not strict JSON**: value-position `undefined`/`NaN`/`Infinity` → `null`, parsed with `json.JSONDecoder().raw_decode` (tolerates the trailing `;`). Reveal blocks found by document-order tree walk on `dataType == "ExperimentalBlock_Reveal"`; fewer than 4 → error. |
 | D29 | **B1 app stack + toolchain**: manual constructor-injection DI (no Hilt); kotlinx.serialization; Room+KSP; DataStore preferences; WorkManager periodic background refresh; Robolectric for DB-backed unit tests. Build machine has only JDK 25 → Gradle wrapper 9.1.x + AGP 9.0.x; compileSdk/targetSdk 34 (SDK has only android-34 + android-37.0; AGP 9.0 caps at API 36.1; no sdkmanager to add platforms); pin library versions compatible with compileSdk 34. |
+| D30 | **In-progress game state persistence — scheduled for B3/B4, NOT B2** (user decision 2026-12-10): Connections engine state — selection, **mistakes count**, solved groups, outcome — persisted per puzzle date (Melbourne) so it survives process death. B2 ships with activity-scoped state (the deferral flagged in its build report); persistence lands in a B3/B4 card. |
 
 ## Verified technical facts (live-checked 2026-12-09)
 
@@ -100,6 +101,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 3. **Every change is validated by the reviewer.** No work is "done" without a `card-reviewer` verdict of PASS. FAIL or UNVERIFIED reopens the card. The reviewer runs the tests itself.
 4. Verification is evidence, not assertion: paste real command output. Never claim a check passed unless it ran.
 5. **Build loop**: a card is only "done" on a `card-reviewer` **PASS**. On FAIL/UNVERIFIED, send the findings back to `fixer` (scoped) or `builder-heavy` (cross-cutting) to fix, then re-review — the reviewer must re-run the tests, not trust the claim. After **two failed review cycles** on the same card, stop and escalate to the user with the blocking findings instead of retrying a third time.
+6. **Fix the class, not the instance**: when fixing a review finding, name the bug class, fix every instance of it (not just the reported one), and add a test that covers the class. (Added 2026-12-10 after B2 cycle 2: a shuffle-only feedback patch left the rejected-tap path exposing the same stale-flash class.)
 
 ## Persona routing (project config: `.opencode/`)
 
