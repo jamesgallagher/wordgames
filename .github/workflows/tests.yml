@@ -1,0 +1,103 @@
+name: tests
+
+# Runs BOTH test suites on EVERY push and pull request (no path filters on
+# purpose): the server suite was not re-run on the Android-only Stage B1-B3
+# cards, which is how two stale publish-script tests went latent until the
+# Stage B4 follow-up. Latent failures must not slip through again.
+#
+# server-tests:  pytest over the FastAPI server (tests/ in server/).
+# android-tests: ./gradlew test over the Kotlin/Compose app (Robolectric unit
+#                tests, decision D26/D29). The GitHub Actions run cannot be
+#                reproduced byte-for-byte locally, so the exact commands below
+#                were also run on the build machine (JDK 25 locally, JDK 21 in
+#                CI - both within AGP 9.0's supported range, see below).
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  # Test runs are idempotent and stateless: a superseded run can be cancelled
+  # safely. (Unlike the server image build, which sets cancel-in-progress:
+  # false because a cancelled build would never publish.)
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  server-tests:
+    name: server pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install server dependencies (incl. test extras)
+        # server/pyproject.toml documents this exact command: the [test] extra
+        # adds pyyaml, which tests/test_deploy_artifacts.py needs to parse the
+        # workflow YAML. pytest/pytest-asyncio are main dependencies.
+        working-directory: server
+        run: python -m pip install -e ".[test]"
+
+      - name: Run server tests
+        working-directory: server
+        run: python -m pytest -q
+
+  android-tests:
+    name: android gradlew test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        # AGP 9.0 compatibility (official release notes): JDK minimum 17
+        # (default 17), Gradle minimum/default 9.1.0, SDK Build Tools
+        # minimum/default 36.0.0. Gradle 9.1.0 runs on JDK 17-25 (Java 21
+        # needs Gradle 8.5+), so temurin 21 is a verified middle ground; the
+        # local build machine runs JDK 25 (decision D29) and CI runs 21.
+        # The app compiles with source/target compatibility 17.
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        # Installs/updates the command-line tools, ACCEPTS the SDK licenses and
+        # puts sdkmanager on PATH (android-actions/setup-android@v4). The repo
+        # deliberately has no committed local.properties (machine-specific SDK
+        # path, git-ignored per the privacy rules), so AGP finds the SDK via
+        # the ANDROID_HOME this action exports.
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android platform and build-tools
+        # compileSdk/targetSdk 34 (decision D29: AGP 9.0 caps at API 36.1; the
+        # project pins android-34) + the AGP 9.0 default build-tools 36.0.0.
+        run: sdkmanager "platforms;android-34" "build-tools;36.0.0"
+
+      - name: Cache Gradle
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/**/*.gradle.kts', 'android/gradle.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Run Android unit tests
+        working-directory: android
+        run: ./gradlew test --console=plain
