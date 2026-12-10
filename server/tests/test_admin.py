@@ -91,6 +91,7 @@ async def admin_env(tmp_path, monkeypatch, make_settings):
     settings = make_settings(
         database_url=db_url,
         jwt_secret=SECRET,
+        admin_email=ADMIN_EMAIL,
         images_dir=str(images_dir),
         releases_dir=str(releases_dir),
         scrape_retry_delays=(0,),

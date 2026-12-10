@@ -6,6 +6,8 @@ windows) and the **SMTP sender** (never opens a socket). No live network.
 """
 
 import re
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -19,6 +21,7 @@ from app.auth import (
     MAX_CODE_ATTEMPTS,
     MAX_CODES_PER_EMAIL_HOUR,
     MAX_OTP_REQUESTS_PER_IP_HOUR,
+    hash_sign_in_code,
 )
 from app.main import create_app
 from app.mailer import create_mailer
@@ -43,10 +46,11 @@ class FakeClock:
         self._now = self._now + timedelta(seconds=seconds)
 
 
-@pytest.fixture
-async def auth_env(tmp_path, monkeypatch, make_settings):
+@asynccontextmanager
+async def _auth_app(tmp_path, monkeypatch, make_settings, configured_admin_email: str):
     """App with temp SQLite, fake clock (based on real now so JWT exp checks
-    behave) and a capturing SMTP sender."""
+    behave) and a capturing SMTP sender. *configured_admin_email* becomes
+    ``settings.admin_email`` (the D14 bootstrap gate)."""
     db_url = f"sqlite+aiosqlite:///{tmp_path / 'auth-test.db'}"
     monkeypatch.setenv("DATABASE_URL", db_url)
     # Base on real wall-clock time: pyjwt verifies access-token exp against
@@ -57,7 +61,9 @@ async def auth_env(tmp_path, monkeypatch, make_settings):
     def sender(from_addr: str, to: str, subject: str, text: str) -> None:
         sent.append((from_addr, to, subject, text))
 
-    settings = make_settings(database_url=db_url, jwt_secret=SECRET)
+    settings = make_settings(
+        database_url=db_url, jwt_secret=SECRET, admin_email=configured_admin_email
+    )
     app = create_app(
         settings_factory=lambda: settings,
         clock_factory=clock,
@@ -76,6 +82,20 @@ async def auth_env(tmp_path, monkeypatch, make_settings):
                 app=app,
                 db_url=db_url,
             )
+
+
+@pytest.fixture
+async def auth_env(tmp_path, monkeypatch, make_settings):
+    """Auth app with ``ADMIN_EMAIL`` configured to :data:`ADMIN_EMAIL`."""
+    async with _auth_app(tmp_path, monkeypatch, make_settings, ADMIN_EMAIL) as env:
+        yield env
+
+
+@pytest.fixture
+async def no_admin_email_env(tmp_path, monkeypatch, make_settings):
+    """Auth app with a blank ``ADMIN_EMAIL``: bootstrap must fail closed."""
+    async with _auth_app(tmp_path, monkeypatch, make_settings, "") as env:
+        yield env
 
 
 async def _request_code(client: httpx.AsyncClient, email: str = ADMIN_EMAIL) -> None:
@@ -107,6 +127,24 @@ async def _admin_count(env) -> int:
         return (
             await session.execute(select(func.count()).select_from(models.Admin))
         ).scalar_one()
+
+
+async def _plant_code(env, email: str, code: str = "123456") -> str:
+    """Write a real, valid OTP row for *email*, bypassing the request endpoint.
+
+    Lets a test reach the verify-side gate even when the request endpoint
+    (correctly) refuses to issue a code — real SQLite, real code hashing.
+    """
+    async with env.state.session_factory() as session:
+        session.add(
+            models.OtpCode(
+                email=email,
+                code_hash=hash_sign_in_code(SECRET, email, code),
+                expires_at=env.clock() + timedelta(seconds=CODE_TTL_SECONDS),
+            )
+        )
+        await session.commit()
+    return code
 
 
 # --- request endpoint ---------------------------------------------------------
@@ -234,27 +272,88 @@ async def test_first_verified_otp_creates_exactly_one_admin(auth_env):
         assert admin.email == ADMIN_EMAIL
 
 
-async def test_no_admin_bootstrap_accepts_any_email(auth_env):
-    """Bootstrap is not tied to ADMIN_EMAIL: with no admin row, the first
-    verified code for *any* email creates that email as the sole admin."""
-    await _request_code(auth_env.client, OTHER_EMAIL)
-    code = _latest_code(auth_env.sent, OTHER_EMAIL)
+async def test_bootstrap_requires_admin_email(auth_env):
+    """Bootstrap is tied to ADMIN_EMAIL: with no admin row, another address is
+    neither sent a code nor able to claim admin (security hardening)."""
+    response = await auth_env.client.post(
+        "/v1/auth/otp/request", json={"email": OTHER_EMAIL}
+    )
+    assert response.status_code == 204  # no enumeration
+    assert auth_env.sent == []  # …and no code for a non-ADMIN_EMAIL address
+
+    # Even a valid code planted for that address cannot claim admin.
+    code = await _plant_code(auth_env, OTHER_EMAIL)
     response = await auth_env.client.post(
         "/v1/auth/otp/verify", json={"email": OTHER_EMAIL, "code": code}
     )
-    assert response.status_code == 200
+    assert response.status_code == 401
+    assert await _admin_count(auth_env) == 0
+
+    # ADMIN_EMAIL itself still bootstraps.
+    await _bootstrap_admin(auth_env)
     assert await _admin_count(auth_env) == 1
     async with auth_env.state.session_factory() as session:
         admin = (await session.execute(select(models.Admin))).scalar_one()
-        assert admin.email == OTHER_EMAIL  # sole admin, and it is not ADMIN_EMAIL
+        assert admin.email == ADMIN_EMAIL
 
-    # The bootstrapped email is now the only one that may sign in.
-    await _request_code(auth_env.client, ADMIN_EMAIL)  # 204, but no code is sent
+
+async def test_bootstrap_succeeds_for_admin_email(auth_env):
+    """With ADMIN_EMAIL configured, that address bootstraps and becomes the
+    sole admin (and only it may sign in afterwards)."""
+    tokens = await _bootstrap_admin(auth_env)
+    assert tokens["token_type"] == "bearer"
+    assert await _admin_count(auth_env) == 1
+    async with auth_env.state.session_factory() as session:
+        admin = (await session.execute(select(models.Admin))).scalar_one()
+        assert admin.email == ADMIN_EMAIL
+
+    # The bootstrapped admin may sign in again; another address may not.
     response = await auth_env.client.post(
-        "/v1/auth/otp/verify", json={"email": ADMIN_EMAIL, "code": "123456"}
+        "/v1/auth/otp/request", json={"email": OTHER_EMAIL}
+    )
+    assert response.status_code == 204
+    planted = await _plant_code(auth_env, OTHER_EMAIL)
+    response = await auth_env.client.post(
+        "/v1/auth/otp/verify", json={"email": OTHER_EMAIL, "code": planted}
     )
     assert response.status_code == 401
     assert await _admin_count(auth_env) == 1
+
+
+async def test_bootstrap_matches_admin_email_case_and_whitespace(auth_env):
+    """ADMIN_EMAIL is compared normalized, so casing/padding in the request
+    (or the env var) must not lock the legitimate admin out."""
+    auth_env.state.settings = replace(
+        auth_env.state.settings, admin_email="  ADMIN@Example.COM  "
+    )
+    await _request_code(auth_env.client, "Admin@Example.Com")
+    code = _latest_code(auth_env.sent, ADMIN_EMAIL)
+    response = await auth_env.client.post(
+        "/v1/auth/otp/verify", json={"email": "Admin@Example.Com", "code": code}
+    )
+    assert response.status_code == 200
+    async with auth_env.state.session_factory() as session:
+        admin = (await session.execute(select(models.Admin))).scalar_one()
+        assert admin.email == ADMIN_EMAIL  # stored normalized
+
+
+async def test_bootstrap_disabled_when_admin_email_empty(no_admin_email_env):
+    """Fail closed: with no ADMIN_EMAIL configured, no email can claim admin —
+    not even a valid code planted in the database."""
+    env = no_admin_email_env
+
+    for email in (ADMIN_EMAIL, OTHER_EMAIL):
+        response = await env.client.post("/v1/auth/otp/request", json={"email": email})
+        assert response.status_code == 204
+    assert env.sent == []  # no code is ever generated/sent
+
+    # The verify-side gate rejects even a real, unexpired, correct code.
+    code = await _plant_code(env, ADMIN_EMAIL)
+    response = await env.client.post(
+        "/v1/auth/otp/verify", json={"email": ADMIN_EMAIL, "code": code}
+    )
+    assert response.status_code == 401
+    assert await _admin_count(env) == 0
 
 
 async def test_second_email_rejected_once_admin_exists(auth_env):

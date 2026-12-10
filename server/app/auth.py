@@ -8,11 +8,15 @@ Flow:
 - ``POST /v1/auth/otp/request`` emails a 6-digit code and **always answers
   204**, whether or not the email may sign in, so the endpoint cannot be
   used to enumerate the admin address. Codes are only generated/sent for an
-  allowed email (bootstrap: any email while no admin exists; afterwards only
-  the admin's email) — an arbitrary address never receives mail.
+  allowed email (bootstrap: only the configured ``ADMIN_EMAIL`` while no
+  admin exists; afterwards only the admin's email) — an arbitrary address
+  never receives mail.
 - ``POST /v1/auth/otp/verify`` checks the newest unexpired unconsumed code.
   **First-login bootstrap**: if no admin row exists, the first verified OTP
-  creates the admin account; afterwards only that admin's email may sign in.
+  for the configured ``ADMIN_EMAIL`` creates the admin account; afterwards
+  only that admin's email may sign in. A blank ``ADMIN_EMAIL`` disables
+  bootstrap entirely (**fail closed**), so a deployment that forgets to set
+  it cannot have admin claimed by whoever signs in first.
 - Access token: short-TTL HS256 JWT — **``pyjwt``** (the card's stated
   dependency choice; the HMAC-free alternative was not needed).
 - Refresh token: opaque 32 random bytes; only its SHA-256 hash is stored;
@@ -79,6 +83,17 @@ _JWT_ALGORITHM = "HS256"
 
 def normalize_email(email: str) -> str:
     return email.strip().lower()
+
+
+def bootstrap_email_allowed(configured_admin_email: str, email: str) -> bool:
+    """D14 bootstrap gate: only the configured ``ADMIN_EMAIL`` may claim admin.
+
+    **Fail closed**: a blank/whitespace ``ADMIN_EMAIL`` disables bootstrap
+    entirely, so a misconfigured deployment cannot be taken over by whoever
+    signs in first. Both sides are compared normalized (trimmed, lowercased).
+    """
+    configured = normalize_email(configured_admin_email)
+    return bool(configured) and configured == normalize_email(email)
 
 
 def new_sign_in_code() -> str:
@@ -221,9 +236,13 @@ def create_auth_router() -> APIRouter:
         code = ""
         async with state.session_factory() as session:
             admin = (await session.execute(select(models.Admin))).scalar_one_or_none()
-            # Bootstrap: any email may sign in while no admin exists; afterwards
-            # only the admin's email. Either way the answer stays 204.
-            allowed = admin is None or admin.email == email
+            # Bootstrap: only the configured ADMIN_EMAIL may sign in while no
+            # admin exists (blank ADMIN_EMAIL disables bootstrap); afterwards
+            # only the admin's own email. Either way the answer stays 204.
+            if admin is None:
+                allowed = bootstrap_email_allowed(state.settings.admin_email, email)
+            else:
+                allowed = admin.email == email
             if allowed:
                 code = new_sign_in_code()
                 # One live code per email: consume any previous live codes.
@@ -298,8 +317,11 @@ def create_auth_router() -> APIRouter:
 
             admin = (await session.execute(select(models.Admin))).scalar_one_or_none()
             if admin is None:
-                # First-login bootstrap (D14): the first verified OTP creates
-                # the admin account.
+                # First-login bootstrap (D14): only the configured ADMIN_EMAIL
+                # may claim admin, and a blank ADMIN_EMAIL disables bootstrap
+                # altogether (fail closed).
+                if not bootstrap_email_allowed(state.settings.admin_email, email):
+                    raise _unauthorized()
                 admin = models.Admin(email=email)
                 session.add(admin)
                 await session.flush()
