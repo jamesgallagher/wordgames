@@ -61,9 +61,9 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Stage 1 — Requirements interview → decisions D1–D24
 - [x] Stage 2 — Implementation plan → `PLAN.md`
 - [~] Stage C1 (partial) — **Cloudflare tunnel ingress live**: `wordgames.example.com → http://192.0.2.10:8087` confirmed in cloudflared config (ingressRule 20, updated 2026-12-09T11:09Z). HTTPS resolves via the Cloudflare proxy; currently returns 502 / "connection refused" on 8087 because no container serves it yet. Remaining: Unraid template + first scrape.
-- [x] Stage A1 — Server: repo layout + SQLite schema — **done** (builder-heavy build + fixer cascade fix; card-reviewer PASS, commit `a0eac3b`)
+- [x] Stage A1 — Server: repo layout + SQLite schema — **done** (builder-heavy build + fixer cascade fix; card-reviewer PASS, commit `902199c`)
 - [x] Stage A2 — Server: scraper — **done** (builder-heavy build + fixer string-scanner fix; card-reviewer PASS after one fix cycle; 47 tests)
-- [x] Stage A3 — Server: scheduler + Brevo alerts + retry/spotlight fallback — **done** (3 review cycles; final PASS; commit `faf9fc6`; 76 tests)
+- [x] Stage A3 — Server: scheduler + Brevo alerts + retry/spotlight fallback — **done** (3 review cycles; final PASS; commit `64b6375`; 76 tests)
 - [x] Stage A4 — Server: OTP auth (first-login admin) + public API + games registry — **done** (2 review cycles; PASS; 118 tests)
 - [x] Stage A4b — Server: admin page (OTP-gated: scrape status/log, manual trigger, puzzle browser, release upload) — **done** (2 review cycles; PASS; 151 tests)
 - [x] Stage A5 — Server: Dockerfile + CI image + Unraid template XML + APK publish script — **done** (4 review cycles; final PASS; 244 tests)
