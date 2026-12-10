@@ -246,6 +246,11 @@ class HintRepositoryTest {
         assertEquals(2, saved.mistakes)
         assertEquals(listOf(1), saved.solvedColourIndices)
         assertEquals(SavedOutcome.Ongoing, saved.outcome)
+        // Puzzle identity (rule-6 robustness card, Part 2): the saved row
+        // carries the nytId and the structure fingerprint of the puzzle it was
+        // played against, so a restore can verify it still matches.
+        assertEquals(puzzle.nytId, saved.nytId)
+        assertEquals(puzzleStructureChecksum(puzzle), saved.contentChecksum)
         // The row is keyed by date; a roll-over date finds nothing.
         assertNull(repository.loadSavedGame("2026-12-10"))
     }

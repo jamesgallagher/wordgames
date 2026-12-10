@@ -6,9 +6,11 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
+import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
 import io.github.jamesgallagher.wordgames.testing.FixedAppClock
 import io.github.jamesgallagher.wordgames.testing.TestFixtures
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -145,5 +147,71 @@ class GameMenuViewModelTest {
         assertFalse(state.loading)
         assertNull(state.errorMessage)
         assertEquals(3, state.games.size)
+    }
+
+    // ------------------------------------------------------------------
+    // Rule-6 robustness card (Part 1): unexpected non-cancellation
+    // exceptions end in a terminal error state — never stranded Loading.
+    // ------------------------------------------------------------------
+
+    /**
+     * Class test: a malformed registry payload makes the **real** kotlinx
+     * parser throw the genuine SerializationException the production Retrofit
+     * converter would raise (AGENTS.md D26 — the parser runs for real; only
+     * the HTTP boundary is faked). The menu must publish its terminal error
+     * state, never strand at Loading.
+     */
+    @Test
+    fun `malformed registry payload ends in a terminal error state`() {
+        api.gamesFailure = TestFixtures.malformedPayloadFailure<GamesResponse>(
+            "games-malformed.json",
+        )
+        val vm = GameMenuViewModel(repository)
+        val state = vm.awaitSettled()
+        assertFalse(state.loading)
+        assertNotNull(state.errorMessage)
+        assertTrue(state.games.isEmpty())
+    }
+
+    @Test
+    fun `refresh also ends in a terminal error on an unexpected exception`() {
+        api.gamesFailure = TestFixtures.malformedPayloadFailure<GamesResponse>(
+            "games-malformed.json",
+        )
+        val vm = GameMenuViewModel(repository)
+        vm.awaitSettled() // initial load reaches the terminal error state
+
+        vm.refresh()
+        val state = vm.awaitSettled()
+        assertFalse(state.refreshing)
+        assertNotNull(state.errorMessage)
+    }
+
+    @Test
+    fun `a generic runtime failure at the HTTP boundary also ends in a terminal error`() {
+        api.gamesFailure = RuntimeException("boom")
+        val vm = GameMenuViewModel(repository)
+        val state = vm.awaitSettled()
+        assertFalse(state.loading)
+        assertEquals("boom", state.errorMessage)
+    }
+
+    /**
+     * Cancellation must ALWAYS propagate: when the load coroutine is
+     * cancelled at its suspension point (here: the HTTP boundary throws the
+     * CancellationException a cancelled job produces), no error state is
+     * published and nothing crashes — the screen simply stays Loading.
+     */
+    @Test
+    fun `cancellation at the HTTP boundary leaves no error state and does not crash`() {
+        api.gamesFailure = CancellationException("scope cancelled")
+        val vm = GameMenuViewModel(repository)
+        // Let the load coroutine run to completion (as cancelled).
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(50)
+        val state = vm.state.value
+        assertTrue(state.loading) // still Loading — no terminal error published
+        assertNull(state.errorMessage)
+        assertTrue(state.games.isEmpty())
     }
 }

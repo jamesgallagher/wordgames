@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.jamesgallagher.wordgames.data.repo.ArtworkLoad
 import io.github.jamesgallagher.wordgames.data.repo.HintLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
+import io.github.jamesgallagher.wordgames.ui.loadGuarded
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -86,14 +87,30 @@ class HintViewModel(
     fun load() {
         viewModelScope.launch {
             _state.value = HintUiState.Loading
-            when (val result = repository.loadTodayHint()) {
-                HintLoad.NotFound -> _state.value = HintUiState.NoHint
+            // Uniform load guard (rule-6 robustness card): any unexpected
+            // non-cancellation exception — from the hint fetch, the artwork
+            // fetch or the reveal-flags read — ends in the terminal Error
+            // state instead of stranding the screen at Loading. Cancellation
+            // always propagates ([loadGuarded]). Documented consequence: an
+            // *unexpected* artwork failure now surfaces as the screen Error
+            // (previously it stranded at Loading); the repository's mapped
+            // artwork states (404 / HttpException / IOException → Failed)
+            // still render the "Artwork unavailable" placeholder unchanged.
+            loadGuarded(::publishUnexpected) {
+                when (val result = repository.loadTodayHint()) {
+                    HintLoad.NotFound -> _state.value = HintUiState.NoHint
 
-                is HintLoad.Failed -> _state.value = HintUiState.Error(result.message)
+                    is HintLoad.Failed -> _state.value = HintUiState.Error(result.message)
 
-                is HintLoad.Found -> ready(result)
+                    is HintLoad.Found -> ready(result)
+                }
             }
         }
+    }
+
+    /** Unexpected non-cancellation exception → terminal Error state. */
+    private fun publishUnexpected(cause: Exception) {
+        _state.value = HintUiState.Error(cause.message ?: "unexpected error")
     }
 
     private suspend fun ready(result: HintLoad.Found) {

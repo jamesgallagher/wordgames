@@ -4,6 +4,7 @@ import io.github.jamesgallagher.wordgames.data.WordGamesJson
 import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import kotlinx.serialization.SerializationException
 
 /**
  * Recorded API payloads under ``src/test/resources/fixtures``. Shapes mirror
@@ -43,4 +44,30 @@ object TestFixtures {
 
     /** Raw puzzle JSON text, for cache round-trip assertions. */
     fun puzzleRaw(): String = json("puzzle-2026-12-09.json")
+
+    /** Malformed puzzle payload — the real parser rejects it (Part 1 class tests). */
+    fun puzzleMalformedRaw(): String = json("puzzle-malformed.json")
+
+    /** Malformed registry payload — the real parser rejects it. */
+    fun gamesMalformedRaw(): String = json("games-malformed.json")
+
+    /** Malformed hint payload — the real parser rejects it. */
+    fun hintMalformedRaw(): String = json("hint-malformed.json")
+
+    /**
+     * The genuine [SerializationException] the app's **real** parser
+     * ([WordGamesJson.json]) throws for the malformed fixture [fileName] —
+     * exactly the exception the production Retrofit converter raises on a
+     * malformed payload (AGENTS.md D26: the parser runs for real; only the
+     * HTTP boundary is faked). Fails loudly if the fixture parses cleanly.
+     */
+    inline fun <reified T> malformedPayloadFailure(fileName: String): SerializationException {
+        val raw = json(fileName)
+        try {
+            WordGamesJson.json.decodeFromString<T>(raw)
+        } catch (e: SerializationException) {
+            return e
+        }
+        error("fixture $fileName parsed cleanly — expected a SerializationException")
+    }
 }

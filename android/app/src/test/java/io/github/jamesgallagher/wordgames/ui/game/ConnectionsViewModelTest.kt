@@ -4,16 +4,21 @@ import android.app.Application
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
+import io.github.jamesgallagher.wordgames.data.db.GameStateEntity
 import io.github.jamesgallagher.wordgames.data.db.PuzzleEntity
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
+import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.data.repo.SavedGameState
 import io.github.jamesgallagher.wordgames.data.repo.SavedOutcome
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
+import io.github.jamesgallagher.wordgames.data.repo.puzzleStructureChecksum
 import io.github.jamesgallagher.wordgames.domain.game.GameFeedback
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
 import io.github.jamesgallagher.wordgames.testing.FixedAppClock
 import io.github.jamesgallagher.wordgames.testing.TestFixtures
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -557,5 +562,359 @@ class ConnectionsViewModelTest {
         val oldRow = runBlocking { repository.loadSavedGame(melbourneToday) }
         assertNotNull(oldRow)
         assertEquals(1, oldRow!!.mistakes)
+    }
+
+    // ------------------------------------------------------------------
+    // Rule-6 robustness card (Part 1): unexpected non-cancellation
+    // exceptions end in a terminal Error state — never stranded Loading.
+    // ------------------------------------------------------------------
+
+    /**
+     * Class test: a malformed puzzle payload makes the **real** kotlinx
+     * parser throw the genuine SerializationException the production Retrofit
+     * converter would raise (AGENTS.md D26 — the parser runs for real; only
+     * the HTTP boundary is faked). The screen must publish its terminal
+     * Error state, never strand at Loading.
+     */
+    @Test
+    fun `malformed puzzle payload ends in a terminal error state`() {
+        api.puzzleFailure = TestFixtures.malformedPayloadFailure<PuzzleResponse>(
+            "puzzle-malformed.json",
+        )
+        val vm = ConnectionsViewModel(repository)
+        val state = vm.awaitSettled()
+        check(state is ConnectionsUiState.Error) {
+            "expected Error (malformed payload), got $state"
+        }
+    }
+
+    @Test
+    fun `a generic runtime failure at the HTTP boundary also ends in a terminal error`() {
+        api.puzzleFailure = RuntimeException("boom")
+        val vm = ConnectionsViewModel(repository)
+        val state = vm.awaitSettled()
+        check(state is ConnectionsUiState.Error) { "expected Error, got $state" }
+        assertEquals("boom", (state as ConnectionsUiState.Error).message)
+    }
+
+    /**
+     * Cancellation must ALWAYS propagate: when the load coroutine is
+     * cancelled at its suspension point (here: the HTTP boundary throws the
+     * CancellationException a cancelled job produces), no Error state is
+     * published and nothing crashes — the screen simply stays Loading.
+     */
+    @Test
+    fun `cancellation at the HTTP boundary leaves no error state and does not crash`() {
+        api.puzzleFailure = CancellationException("scope cancelled")
+        val vm = ConnectionsViewModel(repository)
+        // Let the load coroutine run to completion (as cancelled).
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(50)
+        check(vm.state.value is ConnectionsUiState.Loading) {
+            "expected Loading (cancelled load, no error), got ${vm.state.value}"
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Rule-6 robustness card (Part 2): puzzle-integrity check — a saved
+    // game is restored only when it matches the served puzzle's identity.
+    // Real Room + real codec, no mocks (AGENTS.md D26).
+    //
+    // Cycle 2 (incomplete-fingerprint class): the identity fingerprint covers
+    // the whole game-relevant structure and is validated on EVERY restore —
+    // the tests below prove same-id edits, regrouped boards and title edits
+    // cannot restore stale state.
+    // ------------------------------------------------------------------
+
+    /**
+     * Fixture edit helper (real payload objects, no mocks): moves two words
+     * into each other's categories while keeping their board positions — the
+     * "same 16 words, regrouped" server-side edit.
+     */
+    private fun PuzzleResponse.swapWordsBetweenCategories(
+        contentA: String,
+        contentB: String,
+    ): PuzzleResponse {
+        val wordA = categories.flatMap { it.words }.first { it.content == contentA }
+        val wordB = categories.flatMap { it.words }.first { it.content == contentB }
+        val swapped = categories.map { category ->
+            val words = category.words.map { word ->
+                when (word.content) {
+                    contentA -> wordB
+                    contentB -> wordA
+                    else -> word
+                }
+            }
+            category.copy(words = words)
+        }
+        return copy(categories = swapped)
+    }
+
+    /** Fixture edit helper: renames one category, leaving every word untouched. */
+    private fun PuzzleResponse.withTitle(colourIndex: Int, title: String): PuzzleResponse {
+        val retitled = categories.map { category ->
+            if (category.colourIndex == colourIndex) category.copy(title = title) else category
+        }
+        return copy(categories = retitled)
+    }
+
+    /**
+     * The user's check, fixed: the server replaces the puzzle for the same
+     * date (NYT correction/rescue puzzle, scraper re-run) → the saved row's
+     * nytId no longer matches → a NEW ViewModel starts a FRESH game instead
+     * of restoring state that references a different board.
+     */
+    @Test
+    fun `a replaced puzzle for the same date starts a fresh game — saved identity no longer matches`() {
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+
+        // Make progress: one mistake + a kept selection.
+        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
+        vm1.onSubmit()
+        val saved = awaitSavedGame(melbourneToday) { it.mistakes == 1 }
+        // The saved row carries the puzzle identity (nytId 1399 from the fixture).
+        assertEquals(1399, saved.nytId)
+
+        // The server now serves a DIFFERENT puzzle for the same date.
+        api.puzzleResponse = TestFixtures.puzzle().copy(nytId = 4242)
+
+        // Process death: a NEW ViewModel must NOT restore the stale state.
+        val vm2 = ConnectionsViewModel(repository)
+        val game = gameOf(vm2.awaitSettled())
+        assertEquals(0, game.mistakes)
+        assertTrue(game.selected.isEmpty())
+        assertTrue(game.solvedBanners.isEmpty())
+        assertEquals(16, game.tiles.size) // full fresh board
+        check(vm2.state.value is ConnectionsUiState.Playing) {
+            "expected Playing (fresh game), got ${vm2.state.value}"
+        }
+    }
+
+    /**
+     * Rule-6 robustness card, cycle 2 — **incomplete fingerprint class,
+     * instance 1**: the same puzzle id with an edited board. `matchesPuzzle`
+     * used to return on nytId equality without validating content, so a
+     * same-date edit that kept the id (NYT correction in place, scraper
+     * re-run, server-side edit) restored selections/mistakes that reference a
+     * different board. The fingerprint must be validated ALWAYS.
+     */
+    @Test
+    fun `a same-nytId content edit for the same date starts a fresh game`() {
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+
+        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
+        vm1.onSubmit()
+        val saved = awaitSavedGame(melbourneToday) { it.mistakes == 1 }
+        assertEquals(1399, saved.nytId)
+
+        // The server keeps the SAME date and the SAME nyt_id (1399) but edits
+        // one word: the saved row now references a board that no longer exists.
+        api.puzzleResponse = TestFixtures.puzzle().let { puzzle ->
+            puzzle.copy(
+                categories = puzzle.categories.map { category ->
+                    if (category.colourIndex == 1) {
+                        category.copy(
+                            words = category.words.map { word ->
+                                if (word.content == "FINS") {
+                                    word.copy(content = "FLIPPERS")
+                                } else {
+                                    word
+                                }
+                            },
+                        )
+                    } else {
+                        category
+                    }
+                },
+            )
+        }
+
+        // Process death: a NEW ViewModel must NOT restore the stale state.
+        val vm2 = ConnectionsViewModel(repository)
+        val game = gameOf(vm2.awaitSettled())
+        assertEquals(0, game.mistakes)
+        assertTrue(game.selected.isEmpty())
+        assertTrue(game.solvedBanners.isEmpty())
+        assertEquals(16, game.tiles.size)
+        // … and the board is the newly served one, not the saved one.
+        assertEquals("FLIPPERS", game.tiles.first { it.position == 3 }.content)
+        check(vm2.state.value is ConnectionsUiState.Playing) {
+            "expected Playing (fresh game), got ${vm2.state.value}"
+        }
+    }
+
+    /**
+     * Rule-6 robustness card, cycle 2 — **incomplete fingerprint class,
+     * instance 2**: same sixteen words and the same board positions, but
+     * different category membership. The old sorted-word-text checksum was
+     * identical for both boards, so this edit matched and restored stale
+     * solved categories/selection. No nyt_id on either side: the fingerprint
+     * alone must decide.
+     */
+    @Test
+    fun `same words regrouped into different categories starts a fresh game`() {
+        val noIdPuzzle = TestFixtures.puzzle().copy(nytId = null)
+        api.puzzleResponse = noIdPuzzle
+
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
+        vm1.onSubmit()
+        awaitSavedGame(melbourneToday) { it.mistakes == 1 && it.nytId == null }
+
+        // GLANCE (15) and REGULATOR (14) trade categories; the sixteen word
+        // contents and all sixteen board positions are unchanged.
+        api.puzzleResponse = noIdPuzzle.swapWordsBetweenCategories("GLANCE", "REGULATOR")
+
+        val vm2 = ConnectionsViewModel(repository)
+        val game = gameOf(vm2.awaitSettled())
+        assertEquals(0, game.mistakes)
+        assertTrue(game.selected.isEmpty())
+        assertTrue(game.solvedBanners.isEmpty())
+        assertEquals(16, game.tiles.size)
+        check(vm2.state.value is ConnectionsUiState.Playing) {
+            "expected Playing (fresh game), got ${vm2.state.value}"
+        }
+    }
+
+    /**
+     * Rule-6 robustness card, cycle 2 — **incomplete fingerprint class,
+     * instance 3**: a title-only edit. Every word, position and grouping is
+     * identical and the nyt_id is unchanged; only the category title changed.
+     * The documented choice is that ANY content edit invalidates the saved
+     * row: the board the player was looking at is not the board being served.
+     */
+    @Test
+    fun `a title-only edit starts a fresh game`() {
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
+        vm1.onSubmit()
+        awaitSavedGame(melbourneToday) { it.mistakes == 1 }
+
+        api.puzzleResponse = TestFixtures.puzzle().withTitle(2, "ZODIAC SIGNS")
+
+        val vm2 = ConnectionsViewModel(repository)
+        val game = gameOf(vm2.awaitSettled())
+        assertEquals(0, game.mistakes)
+        assertTrue(game.selected.isEmpty())
+        assertTrue(game.solvedBanners.isEmpty())
+        assertEquals(16, game.tiles.size)
+    }
+
+    /**
+     * Positive control for the stronger fingerprint: the SAME puzzle re-served
+     * (same nyt_id, identical structure) must restore exactly — the integrity
+     * check must not over-invalidate normal process-death restores.
+     */
+    @Test
+    fun `an unchanged puzzle with the same nytId still restores exactly`() {
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+        listOf(0, 10, 12, 15).forEach(vm1::onTileTap)
+        vm1.onSubmit() // solves GLIMPSE
+        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
+        vm1.onSubmit() // one mistake, selection kept
+        awaitSavedGame(melbourneToday) {
+            it.mistakes == 1 && it.selected == listOf(3, 6, 9, 2)
+        }
+
+        // The server re-serves the identical payload (same date, same nyt_id).
+        api.puzzleResponse = TestFixtures.puzzle()
+
+        val vm2 = ConnectionsViewModel(repository)
+        val restored = gameOf(vm2.awaitSettled())
+        assertEquals(1, restored.mistakes)
+        assertEquals(listOf(3, 6, 9, 2), restored.selected)
+        assertEquals(
+            listOf(SolvedBanner(0, "GLIMPSE", listOf("GANDER", "LOOK", "PEEP", "GLANCE"))),
+            restored.solvedBanners,
+        )
+        assertNull(restored.feedback)
+        assertEquals(12, restored.tiles.size)
+        check(vm2.state.value is ConnectionsUiState.Playing) {
+            "expected Playing (restored game), got ${vm2.state.value}"
+        }
+    }
+
+    /**
+     * Pre-change behaviour (documented choice): a row written before the
+     * identity change carries neither identity field — it decodes with both
+     * null and is treated as unverifiable → mismatch → fresh game. Correctness
+     * first (personal app): restoring state of unverifiable identity could
+     * reference a different board.
+     */
+    @Test
+    fun `a pre-change saved row without identity starts a fresh game`() {
+        // Exactly the JSON shape SavedGameState had before the identity change.
+        runBlocking {
+            db.gameStateDao().upsert(
+                GameStateEntity(
+                    date = melbourneToday,
+                    stateJson =
+                        """{"selected":[3,6,9,2],"mistakes":1,"solvedColourIndices":[],"outcome":"Ongoing"}""",
+                    savedAt = 0L,
+                ),
+            )
+        }
+        // The real codec decodes the pre-change row with null identity fields.
+        val decoded = runBlocking { repository.loadSavedGame(melbourneToday) }
+        assertNotNull(decoded)
+        assertNull(decoded!!.nytId)
+        assertNull(decoded.contentChecksum)
+        assertEquals(1, decoded.mistakes) // the stale state IS there …
+
+        val vm = ConnectionsViewModel(repository)
+        val game = gameOf(vm.awaitSettled())
+        // … but unverifiable identity → fresh game, not the stale state.
+        assertEquals(0, game.mistakes)
+        assertTrue(game.selected.isEmpty())
+        assertEquals(16, game.tiles.size)
+    }
+
+    /**
+     * Checksum fallback (nytId null on both sides): a payload without
+     * `nyt_id` falls back to the structure fingerprint. Same board → match →
+     * restore; any structural edit → mismatch → fresh game.
+     */
+    @Test
+    fun `nytId-null puzzles fall back to the structure fingerprint`() {
+        val noIdPuzzle = TestFixtures.puzzle().copy(nytId = null)
+        api.puzzleResponse = noIdPuzzle
+
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
+        vm1.onSubmit()
+        val saved = awaitSavedGame(melbourneToday) { it.mistakes == 1 && it.nytId == null }
+        // The fallback identity is the sorted word contents of the fixture.
+        assertEquals(
+            puzzleStructureChecksum(noIdPuzzle.toDomain()),
+            saved.contentChecksum,
+        )
+
+        // Same words, still no nyt_id → checksum match → restore exactly.
+        val vm2 = ConnectionsViewModel(repository)
+        val restored = gameOf(vm2.awaitSettled())
+        assertEquals(1, restored.mistakes)
+        assertEquals(listOf(3, 6, 9, 2), restored.selected)
+
+        // Different words, still no nyt_id → checksum mismatch → fresh game.
+        api.puzzleResponse = noIdPuzzle.copy(
+            categories = noIdPuzzle.categories.mapIndexed { index, category ->
+                if (index == 0) {
+                    category.copy(words = category.words.map { it.copy(content = it.content + "X") })
+                } else {
+                    category
+                }
+            },
+        )
+        val vm3 = ConnectionsViewModel(repository)
+        val fresh = gameOf(vm3.awaitSettled())
+        assertEquals(0, fresh.mistakes)
+        assertTrue(fresh.selected.isEmpty())
+        assertEquals(16, fresh.tiles.size)
     }
 }

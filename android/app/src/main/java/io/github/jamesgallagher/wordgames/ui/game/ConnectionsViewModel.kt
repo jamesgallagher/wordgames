@@ -5,12 +5,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import io.github.jamesgallagher.wordgames.data.repo.PuzzleLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
+import io.github.jamesgallagher.wordgames.data.repo.matchesPuzzle
 import io.github.jamesgallagher.wordgames.data.repo.toEngineState
 import io.github.jamesgallagher.wordgames.domain.Puzzle
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGameState
 import io.github.jamesgallagher.wordgames.domain.game.GameFeedback
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
+import io.github.jamesgallagher.wordgames.ui.loadGuarded
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -104,23 +106,46 @@ class ConnectionsViewModel(
     fun load() {
         viewModelScope.launch {
             _state.value = ConnectionsUiState.Loading
-            when (val result = repository.loadTodayPuzzle()) {
-                is PuzzleLoad.Found -> startGame(result.puzzle)
+            // Uniform load guard (rule-6 robustness card): any unexpected
+            // non-cancellation exception — from the repository fetch, the
+            // D30 restore or the publish — ends in the terminal Error state
+            // instead of stranding the screen at Loading. Cancellation
+            // always propagates ([loadGuarded]).
+            loadGuarded(::publishUnexpected) {
+                when (val result = repository.loadTodayPuzzle()) {
+                    is PuzzleLoad.Found -> startGame(result.puzzle)
 
-                PuzzleLoad.NotFound -> _state.value = ConnectionsUiState.NoPuzzle
+                    PuzzleLoad.NotFound -> _state.value = ConnectionsUiState.NoPuzzle
 
-                is PuzzleLoad.Failed -> _state.value = ConnectionsUiState.Error(result.message)
+                    is PuzzleLoad.Failed -> _state.value = ConnectionsUiState.Error(result.message)
+                }
             }
         }
+    }
+
+    /** Unexpected non-cancellation exception → terminal Error state. */
+    private fun publishUnexpected(cause: Exception) {
+        _state.value = ConnectionsUiState.Error(cause.message ?: "unexpected error")
     }
 
     private suspend fun startGame(puzzle: Puzzle) {
         val engine = ConnectionsGame(puzzle)
         // D30: restore the in-progress state saved for this date, if any.
         // A different Melbourne date has no row → a fresh game (date
-        // roll-over); the restore is validated against the fresh puzzle.
+        // roll-over). Puzzle-integrity check (rule-6 robustness card,
+        // Part 2): the saved row is only restored when it was written for
+        // THIS puzzle — [SavedGameState.matchesPuzzle] validates the saved
+        // structure fingerprint (colour assignment, titles, group membership,
+        // word content and board positions) against the served payload on
+        // EVERY restore, and additionally requires the two nytIds to agree
+        // when both are present. A server-side replacement OR edit for the
+        // same date (NYT correction/rescue puzzle, scraper re-run) or a
+        // pre-change row without identity → the saved state is discarded and
+        // the game starts fresh.
         repository.loadSavedGame(puzzle.date)?.let { saved ->
-            saved.toEngineState(puzzle)?.let { engine.restore(it) }
+            if (saved.matchesPuzzle(puzzle)) {
+                saved.toEngineState(puzzle)?.let { engine.restore(it) }
+            }
         }
         game = engine
         publish()

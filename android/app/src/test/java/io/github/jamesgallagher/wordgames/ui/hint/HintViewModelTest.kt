@@ -6,9 +6,11 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
+import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
 import io.github.jamesgallagher.wordgames.testing.FixedAppClock
 import io.github.jamesgallagher.wordgames.testing.TestFixtures
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -263,5 +265,56 @@ class HintViewModelTest {
         assertTrue(rows[2].revealed)
         assertFalse(rows[1].revealed)
         assertFalse(rows[3].revealed)
+    }
+
+    // ------------------------------------------------------------------
+    // Rule-6 robustness card (Part 1): unexpected non-cancellation
+    // exceptions end in a terminal Error state — never stranded Loading.
+    // ------------------------------------------------------------------
+
+    /**
+     * Class test: a malformed hint payload makes the **real** kotlinx parser
+     * throw the genuine SerializationException the production Retrofit
+     * converter would raise (AGENTS.md D26 — the parser runs for real; only
+     * the HTTP boundary is faked). The screen must publish its terminal
+     * Error state, never strand at Loading.
+     */
+    @Test
+    fun `malformed hint payload ends in a terminal error state`() {
+        api.hintFailure = TestFixtures.malformedPayloadFailure<HintResponse>(
+            "hint-malformed.json",
+        )
+        val vm = HintViewModel(repository)
+        val state = vm.awaitSettled()
+        check(state is HintUiState.Error) {
+            "expected Error (malformed payload), got $state"
+        }
+    }
+
+    @Test
+    fun `a generic runtime failure at the HTTP boundary also ends in a terminal error`() {
+        api.hintFailure = RuntimeException("boom")
+        val vm = HintViewModel(repository)
+        val state = vm.awaitSettled()
+        check(state is HintUiState.Error) { "expected Error, got $state" }
+        assertEquals("boom", (state as HintUiState.Error).message)
+    }
+
+    /**
+     * Cancellation must ALWAYS propagate: when the load coroutine is
+     * cancelled at its suspension point (here: the HTTP boundary throws the
+     * CancellationException a cancelled job produces), no Error state is
+     * published and nothing crashes — the screen simply stays Loading.
+     */
+    @Test
+    fun `cancellation at the HTTP boundary leaves no error state and does not crash`() {
+        api.hintFailure = CancellationException("scope cancelled")
+        val vm = HintViewModel(repository)
+        // Let the load coroutine run to completion (as cancelled).
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(50)
+        check(vm.state.value is HintUiState.Loading) {
+            "expected Loading (cancelled load, no error), got ${vm.state.value}"
+        }
     }
 }

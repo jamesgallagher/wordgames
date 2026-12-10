@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.jamesgallagher.wordgames.data.repo.GamesLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.domain.Game
+import io.github.jamesgallagher.wordgames.ui.loadGuarded
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,7 +44,9 @@ class GameMenuViewModel(
     fun load() {
         viewModelScope.launch {
             _state.update { it.copy(loading = true, errorMessage = null) }
-            publish(runCatching { repository.loadGames() })
+            loadGuarded(::publishUnexpected) {
+                publish(repository.loadGames())
+            }
         }
     }
 
@@ -51,15 +54,31 @@ class GameMenuViewModel(
     fun refresh() {
         viewModelScope.launch {
             _state.update { it.copy(refreshing = true) }
-            publish(runCatching { repository.loadGames() })
+            loadGuarded(::publishUnexpected) {
+                publish(repository.loadGames())
+            }
         }
     }
 
-    private suspend fun publish(result: Result<GamesLoad>) {
-        // Defensive: the repository already handles HttpException/IOException,
-        // but a malformed payload must not crash the menu either.
+    /**
+     * Uniform load guard (rule-6 robustness card): any unexpected
+     * non-cancellation exception escaping the load publishes the terminal
+     * error state instead of stranding the menu at Loading. Cancellation
+     * always propagates ([loadGuarded]).
+     */
+    private fun publishUnexpected(cause: Exception) {
         _state.update { state ->
-            when (val load = result.getOrNull()) {
+            state.copy(
+                loading = false,
+                refreshing = false,
+                errorMessage = cause.message ?: "unexpected error",
+            )
+        }
+    }
+
+    private fun publish(load: GamesLoad) {
+        _state.update { state ->
+            when (load) {
                 is GamesLoad.Loaded -> state.copy(
                     loading = false,
                     refreshing = false,
@@ -72,12 +91,6 @@ class GameMenuViewModel(
                     loading = false,
                     refreshing = false,
                     errorMessage = load.message,
-                )
-
-                null -> state.copy(
-                    loading = false,
-                    refreshing = false,
-                    errorMessage = result.exceptionOrNull()?.message ?: "unexpected error",
                 )
             }
         }
