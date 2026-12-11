@@ -1,0 +1,15 @@
+# Trails data files
+
+## `words.txt.gz`
+
+The Trails dictionary: 356,482 lower-case words of 4–15 letters, one per line, sorted, LF line endings, gzip level 9 (no timestamp).
+
+- **Source**: dwyl/english-words `words_alpha.txt` (The Unlicense, public domain). This is the same source as the Wordle guess list (`android/app/src/main/assets/wordle/valid-guesses.txt`).
+- **Filter**: alphabetic words of 4–15 letters, de-duplicated.
+- **Not derived from NYT.**
+
+It is used server-side only, to build each puzzle's `valid_words` list. The app never ships a dictionary.
+
+## `blocklist.txt`
+
+Family-safe blocklist. Listed words are never accepted or counted, and a generated board that lets one be traced is rejected. Add to it freely.
