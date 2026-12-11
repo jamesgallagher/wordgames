@@ -245,4 +245,84 @@ class WordleGameStateCodecTest {
         assertNull(repository.loadWordleGame(date))
         assertEquals(0, db.wordleGameStateDao().count())
     }
+
+    // ------------------------------------------------------------------
+    // W4 puzzle identity fingerprint (restore validation — mirrors
+    // GameStateCodecTest / SavedGameState.matchesPuzzle). Real codec, no mocks.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `toSaved writes the puzzle identity the restore validation reads`() {
+        val saved = midGame().toSaved()
+        assertEquals("ZILCH", saved.solution)
+        assertEquals(2383, saved.nytId)
+        assertEquals(2001, saved.puzzleNumber)
+    }
+
+    @Test
+    fun `matchesPuzzle is true for the same puzzle`() {
+        assertTrue(midGame().toSaved().matchesPuzzle(puzzle()))
+    }
+
+    @Test
+    fun `a solution edit for the same date invalidates the saved row`() {
+        // The server replaces the puzzle (NYT correction/rescue, scraper re-run):
+        // a different word → the saved state references a board that no longer
+        // exists → fresh game.
+        val saved = midGame().toSaved()
+        assertFalse(saved.matchesPuzzle(puzzle(solution = "CRANE")))
+    }
+
+    @Test
+    fun `an nytId mismatch when both are present invalidates the saved row`() {
+        val saved = midGame().toSaved()
+        assertFalse(saved.matchesPuzzle(puzzle().copy(nytId = 4242)))
+    }
+
+    @Test
+    fun `a puzzleNumber mismatch when both are real invalidates the saved row`() {
+        val saved = midGame().toSaved()
+        assertFalse(saved.matchesPuzzle(puzzle().copy(puzzleNumber = 3002)))
+    }
+
+    @Test
+    fun `a pre-change row without identity is unverifiable — fresh game`() {
+        // Exactly the payload shape SavedWordleGameState had before the W4
+        // identity change: no solution/nytId/puzzleNumber fields.
+        val preChange = SavedWordleGameState(
+            guesses = listOf("CRIMP"),
+            currentGuess = "",
+            guessesUsed = 1,
+            solved = false,
+            outcome = SavedOutcome.Ongoing,
+            stars = 4,
+            hintUsed = false,
+        )
+        // The real codec decodes it with all three identity fields null.
+        assertNull(preChange.solution)
+        assertNull(preChange.nytId)
+        assertNull(preChange.puzzleNumber)
+        // Unverifiable identity → mismatch → the game starts fresh.
+        assertFalse(preChange.matchesPuzzle(puzzle()))
+    }
+
+    @Test
+    fun `nytId-null puzzles fall back to the solution fingerprint`() {
+        val noId = puzzle().copy(nytId = null)
+        val saved = midGame().toSaved() // saved nytId = 2383, puzzleNumber = 2001
+        // The served puzzle carries no nytId → the id check is skipped and the
+        // solution decides: same word → restore.
+        assertTrue(saved.matchesPuzzle(noId))
+        // A different word → fresh game (the solution is the fingerprint).
+        assertFalse(saved.matchesPuzzle(noId.copy(solution = "CRANE")))
+    }
+
+    @Test
+    fun `a payload that omits puzzleNumber does not over-invalidate`() {
+        // puzzleNumber defaults to 0 ("omitted"); a saved row with a real number
+        // must NOT be invalidated merely because the served payload omits it —
+        // the solution decides (mirrors the null-nytId fallback).
+        val saved = midGame().toSaved() // saved puzzleNumber = 2001
+        assertTrue(saved.matchesPuzzle(puzzle().copy(puzzleNumber = 0)))
+    }
 }

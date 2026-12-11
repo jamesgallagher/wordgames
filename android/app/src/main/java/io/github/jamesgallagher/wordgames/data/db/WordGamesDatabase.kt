@@ -362,11 +362,29 @@ abstract class WordGamesDatabase : RoomDatabase() {
     abstract fun wordleHintRevealDao(): WordleHintRevealDao
 
     companion object {
-        /** Test-only in-memory database (real SQLite, never mocked — D26). */
+        /**
+         * Test-only in-memory database (real SQLite, never mocked — D26).
+         *
+         * [queryExecutor] and [transactionExecutor] are optional test-
+         * determinism seams, not behaviour changes: tests pass a **direct
+         * executor** for queries so Room never spawns background query threads
+         * that can race the test teardown, and — if the test path uses
+         * `withTransaction` — a single-thread transaction executor the test
+         * drains at teardown. Both default to null, i.e. Room's real executors,
+         * so every existing call site (and the production database, which is
+         * built elsewhere) is unchanged.
+         */
         fun inMemory(
             context: android.content.Context,
-        ): WordGamesDatabase = Room.inMemoryDatabaseBuilder(context, WordGamesDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
+            queryExecutor: java.util.concurrent.Executor? = null,
+            transactionExecutor: java.util.concurrent.Executor? = null,
+        ): WordGamesDatabase {
+            val builder =
+                Room.inMemoryDatabaseBuilder(context, WordGamesDatabase::class.java)
+                    .allowMainThreadQueries()
+            queryExecutor?.let { builder.setQueryExecutor(it) }
+            transactionExecutor?.let { builder.setTransactionExecutor(it) }
+            return builder.build()
+        }
     }
 }

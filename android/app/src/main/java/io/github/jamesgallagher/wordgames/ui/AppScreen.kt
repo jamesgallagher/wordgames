@@ -1,16 +1,17 @@
 package io.github.jamesgallagher.wordgames.ui
 
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 
 /**
  * State-based navigation (B1: no navigation library — the card asks for a
  * menu ↔ game switch driven by simple state).
  *
- * W2 generalises the hint and leaderboard screens so they **carry the game key**
+ * W2 generalised the hint and leaderboard screens so they **carry the game key**
  * they belong to and return to that game's board (they were hard-wired to
  * [AppScreen.Connections]). [boardFor] maps a game key to its board screen, so
- * W4 can plug a real Wordle screen in without re-architecting the routing. The
- * registry key constant lives in [io.github.jamesgallagher.wordgames.domain]
+ * W4 plugged the real Wordle screen in without re-architecting the routing. The
+ * registry key constants live in [io.github.jamesgallagher.wordgames.domain]
  * (one source of truth shared with the data layer).
  */
 sealed interface AppScreen {
@@ -20,9 +21,19 @@ sealed interface AppScreen {
     data object Connections : AppScreen
 
     /**
+     * The real Wordle board (W4). [gameName] is the registry name for the
+     * TopAppBar title; coming back from a hint/leaderboard only the key is
+     * known, so it falls back to the key itself (the same convention
+     * [GameStub] follows).
+     */
+    data class Wordle(val gameName: String = "Wordle") : AppScreen
+
+    /**
      * The hint screen for [gameKey]'s board (Stage B3 / D9; W2: game-aware).
      * [gameKey] is the registry key of the game the hint belongs to, so back
-     * returns to the right board and W4's Wordle hint can reuse the structure.
+     * returns to the right board and the hint screen itself is dispatched by
+     * key (W4: Connections → [io.github.jamesgallagher.wordgames.ui.hint.HintScreen],
+     * Wordle → WordleHintScreen).
      */
     data class Hint(val gameKey: String) : AppScreen
 
@@ -33,26 +44,28 @@ sealed interface AppScreen {
     data class Leaderboard(val gameKey: String) : AppScreen
 
     /**
-     * Placeholder for games whose board lands in a later stage (Wordle until
-     * W4, Strands, …). [gameKey]/[gameName] come straight from the server
-     * registry, so unknown keys still navigate without crashing (D13).
+     * Placeholder for games whose board lands in a later stage (Strands, …).
+     * [gameKey]/[gameName] come straight from the server registry, so unknown
+     * keys still navigate without crashing (D13). Connections (B2) and Wordle
+     * (W4) have real boards and no longer route here.
      */
     data class GameStub(val gameKey: String, val gameName: String) : AppScreen
 }
 
 /**
  * The board screen a game opens to — and the screen its hint/leaderboard
- * returns to (W2 routing rule). Connections has a real board; every other key,
- * including `wordle` until W4 lands its real screen, lands on [AppScreen.GameStub].
+ * returns to (W2 routing rule). Connections (B2) and Wordle (W4) have real
+ * boards; every other key, including future games, lands on [AppScreen.GameStub].
  *
- * [gameName] is the registry name for the stub title; when the caller only knows
- * the key (coming back from a hint/leaderboard), the key itself is the fallback
- * title. **W4 changes only the `wordle` branch here** to route to the real Wordle
- * screen — the single place routing changes, so game-aware hint/leaderboard need
- * no re-architecting.
+ * [gameName] is the registry name for the board title; when the caller only
+ * knows the key (coming back from a hint/leaderboard), the key itself is the
+ * fallback title. **W4 changed only the `wordle` branch here** — the single
+ * place routing changed — so game-aware hint/leaderboard needed no
+ * re-architecting.
  */
 fun boardFor(gameKey: String, gameName: String = gameKey): AppScreen = when (gameKey) {
     GAME_KEY_CONNECTIONS -> AppScreen.Connections
+    GAME_KEY_WORDLE -> AppScreen.Wordle(gameName)
     else -> AppScreen.GameStub(gameKey, gameName)
 }
 
@@ -64,16 +77,23 @@ fun boardFor(gameKey: String, gameName: String = gameKey): AppScreen = when (gam
 fun AppScreen.backTarget(): AppScreen? = when (this) {
     AppScreen.Menu -> null
     AppScreen.Connections -> AppScreen.Menu
+    is AppScreen.Wordle -> AppScreen.Menu
     is AppScreen.Hint -> boardFor(gameKey)
     is AppScreen.Leaderboard -> boardFor(gameKey)
     is AppScreen.GameStub -> AppScreen.Menu
 }
 
 /**
- * True when this screen is a **Connections gameplay surface** — the Connections
- * board or the Connections hint (W2: keyed on the game, so a future Wordle hint
- * never toggles the Connections play clock or the update-deferral gate). Used by
- * MainActivity for the play clock (D35) and the rule-6 update-deferral gate.
+ * True when this screen is a **gameplay surface for [gameKey]** — that game's
+ * board or its hint (W4: generalised from the Connections-only
+ * `isConnectionsGameplay`, keyed on the game, so a Wordle surface never runs
+ * the Connections play clock or the update-deferral gate, and vice versa).
+ * Used by MainActivity for the play clock (D35) and the rule-6
+ * update-deferral gate (any gameplay surface defers a late update offer).
  */
-fun AppScreen.isConnectionsGameplay(): Boolean =
-    this == AppScreen.Connections || (this is AppScreen.Hint && gameKey == GAME_KEY_CONNECTIONS)
+fun AppScreen.isGameplay(gameKey: String): Boolean = when (this) {
+    is AppScreen.Hint -> this.gameKey == gameKey
+    AppScreen.Connections -> gameKey == GAME_KEY_CONNECTIONS
+    is AppScreen.Wordle -> gameKey == GAME_KEY_WORDLE
+    else -> false
+}

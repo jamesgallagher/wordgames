@@ -1,6 +1,7 @@
 package io.github.jamesgallagher.wordgames.data.artwork
 
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -43,6 +44,12 @@ interface ArtworkCache {
  */
 class FileArtworkCache(
     private val filesDir: File,
+    /**
+     * Dispatcher for the file operations — [Dispatchers.IO] in production
+     * (unchanged); tests inject a deterministic test dispatcher so the cache
+     * work runs on the test scheduler.
+     */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ArtworkCache {
 
     private val directory: File
@@ -55,12 +62,12 @@ class FileArtworkCache(
         return File(directory, name)
     }
 
-    override suspend fun path(date: String, game: String): String? = withContext(Dispatchers.IO) {
+    override suspend fun path(date: String, game: String): String? = withContext(ioDispatcher) {
         fileFor(date, game).takeIf { it.isFile }?.absolutePath
     }
 
     override suspend fun save(date: String, bytes: ByteArray, game: String): String =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val file = fileFor(date, game)
             file.writeBytes(bytes)
             file.absolutePath

@@ -1,7 +1,5 @@
 package io.github.jamesgallagher.wordgames.ui.hint
 
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -29,18 +26,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.jamesgallagher.wordgames.domain.game.GameColours
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * Hint screen (Stage B3, decision D9 — the final design): title **"Hint"**,
@@ -188,7 +179,7 @@ private fun ReadyContent(content: HintContentUi, onRevealTap: (Int) -> Unit) {
             Spacer(Modifier.size(8.dp))
         }
 
-        ArtworkSection(content.artworkPath)
+        ArtworkSection(content.artworkPath, "Today's Connections companion artwork")
 
         Spacer(Modifier.size(20.dp))
 
@@ -197,97 +188,6 @@ private fun ReadyContent(content: HintContentUi, onRevealTap: (Int) -> Unit) {
             HintRow(row = row, onRevealTap = onRevealTap)
             Spacer(Modifier.size(12.dp))
         }
-    }
-}
-
-/**
- * Artwork decoding phases. **Loading and failure are deliberately distinct**
- * states (AGENTS.md rule 6): a null bitmap used to mean both "still decoding"
- * and "these bytes are not an image", so a corrupt file left the screen
- * spinning forever instead of showing the documented placeholder.
- */
-internal sealed interface ArtworkUiState {
-
-    /** Decoding on IO — the only state that shows a spinner. */
-    data object Loading : ArtworkUiState
-
-    /** No file, or the bytes are not a decodable image — documented placeholder. */
-    data object Unavailable : ArtworkUiState
-
-    /** Decoded successfully. */
-    data class Loaded(val image: ImageBitmap) : ArtworkUiState
-}
-
-/**
- * Decode [path] with the platform decoder. Real decode only — invalid or
- * corrupt bytes return null from `BitmapFactory.decodeFile`, which is the
- * failure branch; a throw (e.g. file vanished between listing and reading)
- * lands there too. Kept pure and top-level so it is unit-testable with real
- * bytes under Robolectric (no mock of our own code, D26).
- */
-internal fun decodeArtwork(path: String): ArtworkUiState =
-    runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }
-        .getOrNull()
-        ?.let { ArtworkUiState.Loaded(it) }
-        ?: ArtworkUiState.Unavailable
-
-/**
- * The daily artwork (D3). Decoded from the local file cache on IO with no
- * new dependency (OkHttp-fetched bytes are already on disk via the
- * repository's [io.github.jamesgallagher.wordgames.data.artwork.ArtworkCache]).
- * A null path or a decode failure shows the documented "Artwork unavailable"
- * placeholder; only the in-flight decode shows a spinner.
- */
-@Composable
-private fun ArtworkSection(path: String?) {
-    if (path == null) {
-        ArtworkPlaceholder()
-        return
-    }
-
-    val state = produceState<ArtworkUiState>(initialValue = ArtworkUiState.Loading, path) {
-        value = withContext(Dispatchers.IO) { decodeArtwork(path) }
-    }.value
-
-    when (state) {
-        ArtworkUiState.Loading -> ArtworkBox { CircularProgressIndicator() }
-
-        ArtworkUiState.Unavailable -> ArtworkPlaceholder()
-
-        is ArtworkUiState.Loaded -> Image(
-            bitmap = state.image,
-            contentDescription = "Today's Connections companion artwork",
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(240.dp),
-            contentScale = ContentScale.Fit,
-        )
-    }
-}
-
-/** The documented "Artwork unavailable" placeholder (missing or undecodable). */
-@Composable
-private fun ArtworkPlaceholder() {
-    ArtworkBox {
-        Text(
-            text = "Artwork unavailable",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** Fixed-size rounded frame shared by the artwork states. */
-@Composable
-private fun ArtworkBox(content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(240.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
     }
 }
 

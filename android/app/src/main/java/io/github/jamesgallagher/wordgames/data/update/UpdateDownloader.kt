@@ -1,5 +1,6 @@
 package io.github.jamesgallagher.wordgames.data.update
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -31,6 +32,12 @@ class UpdateDownloader(
     private val client: OkHttpClient,
     private val baseUrl: String,
     private val downloadDir: File,
+    /**
+     * Dispatcher for the download — [Dispatchers.IO] in production (unchanged);
+     * tests inject a deterministic test dispatcher so the download work runs on
+     * the test scheduler.
+     */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
     sealed interface Result {
@@ -43,7 +50,7 @@ class UpdateDownloader(
         expectedSha256: String,
         expectedSizeBytes: Long,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit,
-    ): Result = withContext(Dispatchers.IO) {
+    ): Result = withContext(ioDispatcher) {
         // Defence in depth: the server serves bare filenames only, but refuse
         // traversal-ish names outright.
         require(fileName.isNotBlank() && fileName.none { it == '/' || it == '\\' }) {

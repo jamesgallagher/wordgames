@@ -25,21 +25,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import android.os.SystemClock
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -563,32 +558,6 @@ const val LEADERBOARD_AUTO_SHOW_DELAY_MS = 3_000L
 
 /** "Solved in 4:05". */
 fun solvedInLine(elapsedMs: Long): String = "Solved in ${formatPlayTime(elapsedMs / 1000)}"
-
-/**
- * The play clock under the guesses (D35): counts up once a second while
- * [running], from [elapsedMs] as last published by the ViewModel.
- */
-@Composable
-private fun PlayClock(elapsedMs: Long, running: Boolean, modifier: Modifier = Modifier) {
-    var shownMs by remember(elapsedMs, running) { mutableLongStateOf(elapsedMs) }
-    LaunchedEffect(elapsedMs, running) {
-        if (!running) return@LaunchedEffect
-        val start = SystemClock.elapsedRealtime()
-        while (true) {
-            shownMs = elapsedMs + (SystemClock.elapsedRealtime() - start)
-            kotlinx.coroutines.delay(250)
-        }
-    }
-    val text = formatPlayTime(shownMs / 1000)
-    Text(
-        text = "\u23F1 $text",
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier
-            .padding(top = 4.dp)
-            .semantics { contentDescription = "Time $text" },
-    )
-}
 
 /** Shown when the player re-submits four words they already tried. */
 const val ALREADY_TRIED_MESSAGE = "You've already tried that!"

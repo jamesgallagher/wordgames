@@ -10,9 +10,9 @@ import org.junit.Test
 
 /**
  * System Back follows the on-screen arrows, and leaves the app from the menu.
- * W2: the hint and leaderboard carry the game key, so back returns to that
- * game's board — Connections unchanged, and `wordle` lands on the stub until W4
- * gives it a real screen (see [boardFor]).
+ * W2 made the hint and leaderboard carry the game key; W4 gave `wordle` a real
+ * board, so [boardFor] routes it to [AppScreen.Wordle] (every other unmapped
+ * key still lands on the stub).
  */
 class AppScreenBackTest {
 
@@ -27,21 +27,20 @@ class AppScreenBackTest {
     }
 
     @Test
-    fun `back from a wordle hint or leaderboard lands on the wordle stub until W4`() {
-        // W2 interim: wordle has no real board yet, so boardFor routes it to the
-        // stub. W4 changes only boardFor's wordle branch — the hint/leaderboard
-        // screens keep carrying the key, so these routes stay correct. Coming
-        // back from a hint/leaderboard only the key is known, so the stub title
+    fun `back from a wordle hint or leaderboard lands on the wordle board`() {
+        // W4: wordle has a real board, so boardFor routes the key there. Coming
+        // back from a hint/leaderboard only the key is known, so the board title
         // falls back to the key itself (see boardFor's gameName default).
-        val stub = AppScreen.GameStub(GAME_KEY_WORDLE, GAME_KEY_WORDLE)
-        assertEquals(stub, AppScreen.Hint(GAME_KEY_WORDLE).backTarget())
-        assertEquals(stub, AppScreen.Leaderboard(GAME_KEY_WORDLE).backTarget())
+        val wordle = AppScreen.Wordle(GAME_KEY_WORDLE)
+        assertEquals(wordle, AppScreen.Hint(GAME_KEY_WORDLE).backTarget())
+        assertEquals(wordle, AppScreen.Leaderboard(GAME_KEY_WORDLE).backTarget())
     }
 
     @Test
     fun `back from the board or a stub returns to the menu`() {
         assertEquals(AppScreen.Menu, AppScreen.Connections.backTarget())
-        assertEquals(AppScreen.Menu, AppScreen.GameStub("wordle", "Wordle").backTarget())
+        assertEquals(AppScreen.Menu, AppScreen.Wordle("Wordle").backTarget())
+        assertEquals(AppScreen.Menu, AppScreen.GameStub("strands", "Strands").backTarget())
     }
 
     @Test
@@ -50,25 +49,41 @@ class AppScreenBackTest {
     }
 
     @Test
-    fun `boardFor routes connections to the real board and every other key to the stub`() {
+    fun `boardFor routes connections and wordle to their real boards and every other key to the stub`() {
         assertEquals(AppScreen.Connections, boardFor(GAME_KEY_CONNECTIONS, "Connections"))
-        assertEquals(
-            AppScreen.GameStub(GAME_KEY_WORDLE, "Wordle"),
-            boardFor(GAME_KEY_WORDLE, "Wordle"),
-        )
+        assertEquals(AppScreen.Wordle("Wordle"), boardFor(GAME_KEY_WORDLE, "Wordle"))
         // An unknown key still navigates without crashing (D13) — a stub titled
         // with the registry name.
         assertEquals(AppScreen.GameStub("strands", "Strands"), boardFor("strands", "Strands"))
     }
 
     @Test
-    fun `isConnectionsGameplay is true only for the connections board or its hint`() {
-        assertTrue(AppScreen.Connections.isConnectionsGameplay())
-        assertTrue(AppScreen.Hint(GAME_KEY_CONNECTIONS).isConnectionsGameplay())
-        // A wordle hint is NOT connections gameplay (W4-safe: it must not run the
-        // connections play clock or trip the update-deferral gate).
-        assertFalse(AppScreen.Hint(GAME_KEY_WORDLE).isConnectionsGameplay())
-        assertFalse(AppScreen.Leaderboard(GAME_KEY_CONNECTIONS).isConnectionsGameplay())
-        assertFalse(AppScreen.Menu.isConnectionsGameplay())
+    fun `isGameplay is true only for that game's own board or hint`() {
+        // Connections gameplay surfaces.
+        assertTrue(AppScreen.Connections.isGameplay(GAME_KEY_CONNECTIONS))
+        assertTrue(AppScreen.Hint(GAME_KEY_CONNECTIONS).isGameplay(GAME_KEY_CONNECTIONS))
+        // Wordle gameplay surfaces (W4).
+        assertTrue(AppScreen.Wordle("Wordle").isGameplay(GAME_KEY_WORDLE))
+        assertTrue(AppScreen.Hint(GAME_KEY_WORDLE).isGameplay(GAME_KEY_WORDLE))
+    }
+
+    @Test
+    fun `isGameplay never cross-trips between the two games`() {
+        // A Wordle hint is NOT connections gameplay (must not run the Connections
+        // play clock or trip the Connections update-deferral gate), and vice versa.
+        assertFalse(AppScreen.Hint(GAME_KEY_WORDLE).isGameplay(GAME_KEY_CONNECTIONS))
+        assertFalse(AppScreen.Connections.isGameplay(GAME_KEY_WORDLE))
+        assertFalse(AppScreen.Wordle("Wordle").isGameplay(GAME_KEY_CONNECTIONS))
+        assertFalse(AppScreen.Hint(GAME_KEY_CONNECTIONS).isGameplay(GAME_KEY_WORDLE))
+    }
+
+    @Test
+    fun `isGameplay is false for every non-gameplay surface`() {
+        assertFalse(AppScreen.Leaderboard(GAME_KEY_CONNECTIONS).isGameplay(GAME_KEY_CONNECTIONS))
+        assertFalse(AppScreen.Leaderboard(GAME_KEY_WORDLE).isGameplay(GAME_KEY_WORDLE))
+        assertFalse(AppScreen.Menu.isGameplay(GAME_KEY_CONNECTIONS))
+        assertFalse(AppScreen.Menu.isGameplay(GAME_KEY_WORDLE))
+        assertFalse(AppScreen.GameStub("strands", "Strands").isGameplay(GAME_KEY_CONNECTIONS))
+        assertFalse(AppScreen.GameStub("strands", "Strands").isGameplay(GAME_KEY_WORDLE))
     }
 }
