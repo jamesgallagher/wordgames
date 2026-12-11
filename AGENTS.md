@@ -90,7 +90,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Stage W2 — Android: Wordle foundation (registry entry, Room tables, migration 2→3) — **done** (commit `fded48d`)
 - [x] Stage W3 — Android: engine + guess validator + state persistence — **done** (commit `9c6a660`, rewritten from `70a58e2` by the privacy-gate word-list fix; star floor lives in `WordleGame.starsFor` per D39)
 - [x] Stage W4+W5 — Android: Wordle game + hint screens, per-game leaderboard key, deterministic tests — **done** (commit `b3b4883`; B1 leaderboard-keying fix; MainDispatcherRule conversions + CI ×5 step per D41; card-reviewer PASS over the whole card)
-- [ ] Stage W6 — Merge `feature/wordle` → `main`, bump version (recommend versionCode 3 / versionName 0.3.0), publish release — **awaiting user confirmation**
+- [x] Stage W6 — Merge `feature/wordle` → `main`, bump version — **done** (2026-12-12): fast-forward `1610f97` → `39f4e25`, versionCode 3 / versionName 0.3.0; CI green on main (tests, privacy-check, Server image `ghcr.io/jamesgallagher/wordgames-server:latest` + `:39f4e25`). Publishing 0.3.0 (DB backup, container update, release upload) is the user's step.
 - [ ] Stage C1 — Deploy: Unraid template, Cloudflare hostname, first scrape
 - [ ] Stage C2 — Deploy: publish first APK, verify /download + update flow
 - [ ] Stage D — Verify: tests + end-to-end manual pass
