@@ -6,6 +6,8 @@ app's real temp SQLite via ``httpx.MockTransport`` (the same pattern as
 no mocks of our own logic. Only the clock is injected (Melbourne date).
 """
 
+import hashlib
+import json
 import os
 import re
 from datetime import date, datetime, timezone
@@ -15,7 +17,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app import api, http as http_module, models, scraper
+from app import api, http as http_module, releases, scraper
 from app.main import create_app
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -173,40 +175,59 @@ async def test_hint_missing_date_404(api_env):
 # --- app version + download -------------------------------------------------------------
 
 
-async def _add_release(env, version_code: int, version_name: str, file: str) -> None:
-    async with env.state.session_factory() as session:
-        session.add(
-            models.Release(
-                version_code=version_code,
-                version_name=version_name,
-                file=file,
-                sha256="a" * 64,
-                size_bytes=1234,
-            )
-        )
-        await session.commit()
+def _publish(env, version_code: int, version_name: str, data: bytes = b"fake-apk-bytes") -> str:
+    """Publish like deploy/publish-apk.ps1 / the admin upload: the real
+    ``releases.publish_release`` (APK first, manifest last, older APKs gone)."""
+    sha = hashlib.sha256(data).hexdigest()
+    release = releases.publish_release(env.releases_dir, data, version_code, version_name, sha)
+    return release.file
+
+
+def _write_manifest(env, manifest: object) -> None:
+    env.releases_dir.mkdir(parents=True, exist_ok=True)
+    (env.releases_dir / releases.MANIFEST_NAME).write_text(json.dumps(manifest))
 
 
 async def test_app_version_404_then_200(api_env):
     response = await api_env.client.get("/api/app/version")
     assert response.status_code == 404
 
-    await _add_release(api_env, 1, "1.0", "wordgames-1.0.apk")
+    data = b"apk-one"
+    _publish(api_env, 1, "1.0", data)
     response = await api_env.client.get("/api/app/version")
     assert response.status_code == 200
     assert response.json() == {
         "version_code": 1,
         "version_name": "1.0",
-        "file": "wordgames-1.0.apk",
-        "sha256": "a" * 64,
-        "size_bytes": 1234,
+        "file": "wordgames-1.apk",
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size_bytes": len(data),
     }
 
-    # Latest release wins.
-    await _add_release(api_env, 2, "1.1", "wordgames-1.1.apk")
+    # A new publish replaces it — no restart, read on every request.
+    _publish(api_env, 2, "1.1", b"apk-two")
     response = await api_env.client.get("/api/app/version")
     assert response.status_code == 200
     assert response.json()["version_code"] == 2
+    assert response.json()["file"] == "wordgames-2.apk"
+
+
+async def test_publish_keeps_a_single_apk(api_env):
+    _publish(api_env, 1, "1.0", b"apk-one")
+    _publish(api_env, 2, "1.1", b"apk-two")
+    (api_env.releases_dir / "stray-old.apk").write_bytes(b"stray")
+    _publish(api_env, 3, "1.2", b"apk-three")
+    apks = sorted(p.name for p in api_env.releases_dir.glob("*.apk"))
+    assert apks == ["wordgames-3.apk"]
+    assert not list(api_env.releases_dir.glob("*.new"))
+    manifest = json.loads((api_env.releases_dir / releases.MANIFEST_NAME).read_text())
+    assert manifest == {
+        "versionCode": 3,
+        "versionName": "1.2",
+        "file": "wordgames-3.apk",
+        "sha256": hashlib.sha256(b"apk-three").hexdigest(),
+        "sizeBytes": len(b"apk-three"),
+    }
 
 
 async def test_download_page_no_release(api_env):
@@ -214,35 +235,89 @@ async def test_download_page_no_release(api_env):
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
     assert "No release yet" in response.text
+    response = await api_env.client.get("/download/apk")
+    assert response.status_code == 404
 
 
-async def test_download_page_links_latest_apk(api_env):
-    await _add_release(api_env, 3, "1.2", "wordgames-1.2.apk")
+async def test_download_page_shows_published_version(api_env):
+    data = b"x" * 3 * 1024 * 1024
+    _publish(api_env, 3, "1.2", data)
     response = await api_env.client.get("/download")
     assert response.status_code == 200
-    assert "/releases/wordgames-1.2.apk" in response.text
-    assert "1.2" in response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert 'href="/download/apk"' in response.text
+    assert "Version <strong>1.2</strong> (build 3)" in response.text
+    assert "3.0 MB" in response.text
+    assert hashlib.sha256(data).hexdigest() in response.text
+
+
+async def test_download_page_escapes_version_name(api_env):
+    _publish(api_env, 4, "<b>1.3</b>")
+    response = await api_env.client.get("/download")
+    assert "<b>1.3</b>" not in response.text
+    assert "&lt;b&gt;1.3&lt;/b&gt;" in response.text
+
+
+async def test_download_apk_serves_current_file_with_versioned_name(api_env):
+    _publish(api_env, 3, "1.2", b"apk-three")
+    response = await api_env.client.get("/download/apk")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/vnd.android")
+    assert 'filename="WordGames-1.2.apk"' in response.headers["content-disposition"]
+    assert response.content == b"apk-three"
+
+    _publish(api_env, 4, "1.3", b"apk-four")
+    response = await api_env.client.get("/download/apk")
+    assert response.content == b"apk-four"
+    assert 'filename="WordGames-1.3.apk"' in response.headers["content-disposition"]
 
 
 async def test_release_file_served(api_env):
-    releases = api_env.releases_dir
-    releases.mkdir(parents=True, exist_ok=True)
-    (releases / "wordgames-1.2.apk").write_bytes(b"fake-apk-bytes")
-    await _add_release(api_env, 3, "1.2", "wordgames-1.2.apk")
-
-    response = await api_env.client.get("/releases/wordgames-1.2.apk")
+    file = _publish(api_env, 3, "1.2", b"fake-apk-bytes")
+    response = await api_env.client.get(f"/releases/{file}")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/vnd.android")
     assert response.content == b"fake-apk-bytes"
 
-    # Missing file / traversal attempt → 404.
-    response = await api_env.client.get("/releases/nope.apk")
-    assert response.status_code == 404
+    # Anything but the published APK → 404, even a file sitting in the dir.
+    (api_env.releases_dir / "other.apk").write_bytes(b"other")
+    for name in ("nope.apk", "other.apk", releases.MANIFEST_NAME):
+        response = await api_env.client.get(f"/releases/{name}")
+        assert response.status_code == 404, name
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        "not json at all",
+        [],
+        {"versionCode": 1, "versionName": "1.0", "file": "wordgames-1.apk", "sha256": "a" * 64},
+        {"versionCode": 0, "versionName": "1.0", "file": "wordgames-1.apk", "sha256": "a" * 64, "sizeBytes": 1},
+        {"versionCode": True, "versionName": "1.0", "file": "wordgames-1.apk", "sha256": "a" * 64, "sizeBytes": 1},
+        {"versionCode": 1, "versionName": "", "file": "wordgames-1.apk", "sha256": "a" * 64, "sizeBytes": 1},
+        {"versionCode": 1, "versionName": "1.0", "file": "../outside.apk", "sha256": "a" * 64, "sizeBytes": 1},
+        {"versionCode": 1, "versionName": "1.0", "file": "wordgames-1.exe", "sha256": "a" * 64, "sizeBytes": 1},
+        {"versionCode": 1, "versionName": "1.0", "file": "wordgames-1.apk", "sha256": "XYZ", "sizeBytes": 1},
+        {"versionCode": 1, "versionName": "1.0", "file": "missing.apk", "sha256": "a" * 64, "sizeBytes": 1},
+    ],
+)
+async def test_invalid_or_dangling_manifest_means_no_release(api_env, manifest):
+    api_env.releases_dir.mkdir(parents=True, exist_ok=True)
+    (api_env.releases_dir / "wordgames-1.apk").write_bytes(b"apk")
+    if isinstance(manifest, str):
+        (api_env.releases_dir / releases.MANIFEST_NAME).write_text(manifest)
+    else:
+        _write_manifest(api_env, manifest)
+    assert (await api_env.client.get("/api/app/version")).status_code == 404
+    assert "No release yet" in (await api_env.client.get("/download")).text
+    assert (await api_env.client.get("/download/apk")).status_code == 404
+    assert (await api_env.client.get("/releases/wordgames-1.apk")).status_code == 404
 
 
 async def test_release_file_encoded_traversal_is_404(api_env):
     """Encoded traversal stays rejected even though it decodes to a basename
     that differs from the raw path parameter."""
+    _publish(api_env, 1, "1.0")
     outside = api_env.images_dir.parent / "outside.apk"
     outside.write_bytes(b"outside-secret")
     for attempt in ("..%2Foutside.apk", "%2E%2E%2Foutside.apk", "..%5Coutside.apk"):
@@ -251,28 +326,26 @@ async def test_release_file_encoded_traversal_is_404(api_env):
         assert response.content != b"outside-secret", attempt
 
 
-async def test_release_file_symlink_escape_is_404(api_env):
-    """A symlink inside the releases dir that points outside it is not served
-    (the endpoint resolves symlinks and checks containment)."""
-    releases = api_env.releases_dir
-    releases.mkdir(parents=True, exist_ok=True)
+async def test_manifest_naming_symlink_escape_is_no_release(api_env):
+    """A manifest naming a symlink in the releases dir that points outside it
+    is treated as no release (symlinks are resolved before containment)."""
+    releases_dir = api_env.releases_dir
+    releases_dir.mkdir(parents=True, exist_ok=True)
     outside = api_env.images_dir.parent / "outside-secret.apk"
     outside.write_bytes(b"outside-secret")
-    link = releases / "escape.apk"
+    link = releases_dir / "escape.apk"
     try:
         link.symlink_to(outside)
     except (OSError, NotImplementedError) as exc:  # Windows without symlink rights
         pytest.skip(f"symlinks unavailable on this platform: {exc}")
-
-    response = await api_env.client.get("/releases/escape.apk")
-    assert response.status_code == 404
-    assert response.content != b"outside-secret"
-
-    # A legitimate file in the same directory still serves.
-    (releases / "wordgames-1.3.apk").write_bytes(b"real-apk-bytes")
-    response = await api_env.client.get("/releases/wordgames-1.3.apk")
-    assert response.status_code == 200
-    assert response.content == b"real-apk-bytes"
+    _write_manifest(
+        api_env,
+        {"versionCode": 1, "versionName": "1.0", "file": "escape.apk", "sha256": "a" * 64, "sizeBytes": 14},
+    )
+    for path in ("/releases/escape.apk", "/download/apk"):
+        response = await api_env.client.get(path)
+        assert response.status_code == 404, path
+        assert response.content != b"outside-secret", path
 
 
 def test_resolve_release_file_containment(tmp_path):
@@ -283,12 +356,13 @@ def test_resolve_release_file_containment(tmp_path):
     inside.write_bytes(b"ok")
     (tmp_path / "outside.apk").write_bytes(b"outside")
 
-    assert api._resolve_release_file(root, "ok.apk") == Path(os.path.realpath(inside))
-    assert api._resolve_release_file(root, "missing.apk") is None
-    assert api._resolve_release_file(root, ".") is None
-    assert api._resolve_release_file(root, "..") is None
-    assert api._resolve_release_file(root, "../outside.apk") is None
-    assert api._resolve_release_file(root, "sub/../../outside.apk") is None
+    resolve = releases.resolve_release_file
+    assert resolve(root, "ok.apk") == Path(os.path.realpath(inside))
+    assert resolve(root, "missing.apk") is None
+    assert resolve(root, ".") is None
+    assert resolve(root, "..") is None
+    assert resolve(root, "../outside.apk") is None
+    assert resolve(root, "sub/../../outside.apk") is None
 
 
 # --- public rate limiting --------------------------------------------------------------

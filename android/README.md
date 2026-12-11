@@ -75,10 +75,12 @@ update in place.
 
 ### 4. Publish a release
 
-`deploy/publish-apk.ps1` (repo root) runs `gradlew :app:assembleRelease`,
+Raise `versionCode` and `versionName` in `app/build.gradle.kts`, then run
+`deploy/publish-apk.ps1` (repo root): it runs `gradlew :app:assembleRelease`,
 reads versionCode/versionName, computes sha256 + size, and publishes the APK
-plus its `wordgames.json` manifest to the server's releases directory over
-SSH. Publishing stays a local step (decision D24/A5) — there is no CI signing.
+as `wordgames-<versionCode>.apk` plus its `wordgames.json` manifest to the
+server's releases directory over SSH, replacing the previous APK (D32). See
+`deploy/README.md` → *Publishing a new version*. Publishing stays a local step (decision D24/A5) — there is no CI signing.
 
 ## The in-app update flow (Stage B4 / D17)
 

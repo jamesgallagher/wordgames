@@ -12,10 +12,12 @@ Stage A4 card scope:
 - ``GET /api/hint/{date}`` — the 4 reveal words mapped to their colour
   indices (0=Yellow … 3=Purple, D5) + the artwork URL; the artwork itself
   is served from ``IMAGES_DIR`` by ``GET /api/hint/{date}/image``.
-- ``GET /api/app/version`` — latest release row; 404 if none.
-- ``GET /download`` — simple HTML page linking the latest APK (or a
-  "no release yet" message). ``GET /releases/{file}`` serves the APK file
-  itself from ``RELEASES_DIR`` (the link target the app/updater needs).
+- ``GET /api/app/version`` — the published release from
+  ``RELEASES_DIR/wordgames.json`` (``app/releases.py``, D32); 404 if none.
+- ``GET /download`` — HTML page for the single published APK (or a
+  "no release yet" message); its button is ``GET /download/apk``, the APK
+  saved as ``WordGames-<versionName>.apk``. ``GET /releases/{file}`` serves
+  the same APK under its manifest name (the in-app updater's URL).
 
 Light per-IP rate limiting (in-memory, single container — ``app/ratelimit.py``).
 """
@@ -24,7 +26,6 @@ from __future__ import annotations
 
 import html
 import mimetypes
-import os
 import re
 from datetime import date
 from pathlib import Path
@@ -34,7 +35,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app import models, scraper
+from app import models, releases, scraper
 
 # Light public limit: the app polls version on launch and fetches puzzle +
 # hint once a day — generous headroom, still abuse-resistant.
@@ -134,31 +135,32 @@ async def _hint_payload(session, print_date: str) -> dict[str, object] | None:
     return {"date": print_date, "hints": hints, "image_url": image_url}
 
 
-def _resolve_release_file(releases_dir: str | Path, file: str) -> Path | None:
-    """Resolve *file* inside *releases_dir* to a real file path, or ``None``.
-
-    Both the releases root and the candidate are resolved with symlinks
-    followed (``os.path.realpath``) **before** the containment check, so a
-    symlink planted inside the releases directory that points outside it can
-    never be served. The candidate must also be a regular file, not the root.
-    """
-    root = Path(os.path.realpath(releases_dir))
-    candidate = Path(os.path.realpath(Path(releases_dir) / file))
-    if not candidate.is_relative_to(root) or candidate == root:
-        return None
-    if not candidate.is_file():
-        return None
-    return candidate
-
-
-async def _latest_release(session) -> models.Release | None:
+def _download_page(release: releases.Release | None) -> str:
+    head = (
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        "<title>Word Games download</title>"
+        "<style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:2rem auto;"
+        "padding:0 1rem;color:#1e2a4a}a.button{display:inline-block;padding:.8rem 1.4rem;"
+        "background:#1e2a4a;color:#f4e4c1;border-radius:.5rem;text-decoration:none;"
+        "font-weight:600}code{word-break:break-all;font-size:.8rem}"
+        ".muted{color:#666;font-size:.9rem}</style></head><body>"
+    )
+    if release is None:
+        return head + "<h1>Word Games</h1><p>No release yet.</p></body></html>"
+    size_mb = release.size_bytes / (1024 * 1024)
     return (
-        await session.execute(
-            select(models.Release)
-            .order_by(models.Release.published_at.desc(), models.Release.version_code.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+        head
+        + "<h1>Word Games</h1>"
+        + f"<p>Version <strong>{html.escape(release.version_name)}</strong> "
+        + f"(build {release.version_code}) &middot; {size_mb:.1f} MB</p>"
+        + '<p><a class="button" href="/download/apk">Download the APK</a></p>'
+        + '<p class="muted">Open the downloaded file on your Android phone to install it. '
+        + "Allow installs from your browser if Android asks. Once installed, the app "
+        + "offers each new version itself when you open it.</p>"
+        + f'<p class="muted">sha256: <code>{html.escape(release.sha256)}</code></p>'
+        + "</body></html>"
+    )
 
 
 def create_api_router() -> APIRouter:
@@ -221,9 +223,7 @@ def create_api_router() -> APIRouter:
 
     @router.get("/api/app/version")
     async def app_version(request: Request) -> dict[str, object]:
-        state = request.app.state
-        async with state.session_factory() as session:
-            release = await _latest_release(session)
+        release = releases.read_release(request.app.state.settings.releases_dir)
         if release is None:
             raise HTTPException(status_code=404, detail="no release yet")
         return {
@@ -236,40 +236,36 @@ def create_api_router() -> APIRouter:
 
     @router.get("/download")
     async def download(request: Request) -> HTMLResponse:
-        state = request.app.state
-        async with state.session_factory() as session:
-            release = await _latest_release(session)
+        release = releases.read_release(request.app.state.settings.releases_dir)
+        return HTMLResponse(
+            _download_page(release), headers={"Cache-Control": "no-store"}
+        )
+
+    @router.get("/download/apk")
+    async def download_apk(request: Request) -> FileResponse:
+        # The page's link: always the current APK, saved under a versioned
+        # name (``WordGames-1.2.apk``) so the phone's Downloads say which.
+        release = releases.read_release(request.app.state.settings.releases_dir)
         if release is None:
-            body = (
-                "<!doctype html><html><head><title>Word Games download</title></head>"
-                "<body><h1>Word Games</h1><p>No release yet.</p></body></html>"
-            )
-        else:
-            file_name = html.escape(release.file)
-            body = (
-                "<!doctype html><html><head><title>Word Games download</title></head>"
-                f"<body><h1>Word Games {html.escape(release.version_name)}</h1>"
-                f'<p><a href="/releases/{file_name}">Download the APK</a></p>'
-                f"<p>sha256: <code>{html.escape(release.sha256)}</code> "
-                f"({release.size_bytes} bytes)</p></body></html>"
-            )
-        return HTMLResponse(body)
+            raise HTTPException(status_code=404, detail="no release yet")
+        return FileResponse(
+            release.path,
+            media_type=releases.APK_MEDIA_TYPE,
+            filename=release.download_name,
+            headers={"Cache-Control": "no-store"},
+        )
 
     @router.get("/releases/{file}")
     async def release_file(file: str, request: Request) -> FileResponse:
-        # Serve only a bare filename out of the releases dir (no traversal)…
-        if not file or file != Path(file).name:
-            raise HTTPException(status_code=404, detail="not found")
-        state = request.app.state
-        # …and only when its *real* path (symlinks followed) stays inside the
-        # real releases dir — a link to an outside file must not be served.
-        path = _resolve_release_file(state.settings.releases_dir, file)
-        if path is None:
+        # The in-app updater's download (it gets ``file`` from
+        # /api/app/version). Only the published APK is served: the manifest
+        # names it, and read_release already resolved it inside the releases
+        # dir with symlinks followed.
+        release = releases.read_release(request.app.state.settings.releases_dir)
+        if release is None or file != release.file:
             raise HTTPException(status_code=404, detail="not found")
         return FileResponse(
-            path,
-            media_type="application/vnd.android.package-archive",
-            filename=file,
+            release.path, media_type=releases.APK_MEDIA_TYPE, filename=release.file
         )
 
     return router

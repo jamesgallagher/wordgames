@@ -2,10 +2,11 @@
 Stage B4 follow-up card).
 
 Runs the real script with pwsh against a fake APK - no mocks, no SSH: ``-To``
-mode copies locally. Proves sha256/size/file correctness, the file-then-manifest
-ordering and the clear failure modes (missing APK, missing gradle build file for
-gradle mode, unsafe filename, missing version info), plus the gradle-mode build
-path with the external build tool stubbed.
+mode copies locally. Proves sha256/size/file correctness, the single
+``wordgames-<versionCode>.apk`` naming and replacement (D32), the
+file-then-manifest ordering and the clear failure modes (missing APK, missing
+gradle build file for gradle mode, missing version info), plus the gradle-mode
+build path with the external build tool stubbed.
 
 Rule-6 fix - bug class: "a server test depends on mutable live-repo state
 instead of an isolated temp tree". Every test now runs a BYTE-IDENTICAL COPY of
@@ -40,6 +41,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from app import releases
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_SOURCE = REPO_ROOT / "deploy" / "publish-apk.ps1"
@@ -145,7 +148,8 @@ def test_publishes_fake_apk_with_correct_manifest(tmp_path, pwsh):
     assert result.returncode == 0, result.stdout + result.stderr
 
     # Both files land in the target dir; the APK is byte-identical.
-    published = dest / "fake-release.apk"
+    # Stored under its build number, whatever the input file was called.
+    published = dest / "wordgames-7.apk"
     assert published.exists()
     assert published.read_bytes() == FAKE_APK_BYTES
 
@@ -155,7 +159,7 @@ def test_publishes_fake_apk_with_correct_manifest(tmp_path, pwsh):
     ]
     assert manifest["versionCode"] == 7
     assert manifest["versionName"] == "0.7.0"
-    assert manifest["file"] == "fake-release.apk"
+    assert manifest["file"] == "wordgames-7.apk"
     assert manifest["sha256"] == hashlib.sha256(FAKE_APK_BYTES).hexdigest()
     assert manifest["sizeBytes"] == len(FAKE_APK_BYTES)
 
@@ -175,17 +179,43 @@ def test_missing_apk_fails_clearly(tmp_path, pwsh):
     assert not (tmp_path / "dest" / "wordgames.json").exists()
 
 
-def test_unsafe_apk_filename_is_rejected(tmp_path, pwsh):
+def test_any_input_name_is_published_as_wordgames_code(tmp_path, pwsh):
+    """The input filename is never used: odd names cannot reach the server."""
     tree = _project_tree(tmp_path, android=False)
     apk = _fake_apk(tmp_path, name="bad name!.apk")
+    dest = tmp_path / "dest"
     result = _run(
         pwsh,
         tree,
-        ["-ApkPath", str(apk), "-To", str(tmp_path / "dest"),
+        ["-ApkPath", str(apk), "-To", str(dest),
          "-VersionCode", "1", "-VersionName", "0.1.0"],
     )
-    assert result.returncode != 0
-    assert "unsafe" in (result.stdout + result.stderr).lower()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert sorted(p.name for p in dest.iterdir()) == ["wordgames-1.apk", "wordgames.json"]
+
+
+def test_republish_replaces_the_single_apk_and_server_reads_it(tmp_path, pwsh):
+    """Each publish replaces the APK: one APK left, and the manifest the script
+    writes is exactly what the server's reader accepts (app/releases.py)."""
+    tree = _project_tree(tmp_path, android=False)
+    apk = _fake_apk(tmp_path)
+    dest = tmp_path / "dest"
+    for code, name in (("7", "0.7.0"), ("8", "0.8.0")):
+        result = _run(
+            pwsh,
+            tree,
+            ["-ApkPath", str(apk), "-To", str(dest),
+             "-VersionCode", code, "-VersionName", name],
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    assert sorted(p.name for p in dest.iterdir()) == ["wordgames-8.apk", "wordgames.json"]
+    release = releases.read_release(dest)
+    assert release is not None
+    assert (release.version_code, release.version_name) == (8, "0.8.0")
+    assert release.file == "wordgames-8.apk"
+    assert release.sha256 == hashlib.sha256(FAKE_APK_BYTES).hexdigest()
+    assert release.size_bytes == len(FAKE_APK_BYTES)
 
 
 # --- gradle mode, android absent: the guard and the version error -------------
@@ -260,11 +290,11 @@ def test_gradle_mode_builds_and_publishes_when_android_present(tmp_path, pwsh):
     manifest = json.loads((dest / "wordgames.json").read_text(encoding="utf-8"))
     assert manifest["versionCode"] == int(TEMP_VERSION_CODE)
     assert manifest["versionName"] == TEMP_VERSION_NAME
-    assert manifest["file"] == "app-release.apk"
+    assert manifest["file"] == f"wordgames-{TEMP_VERSION_CODE}.apk"
     assert manifest["sha256"] == hashlib.sha256(built.read_bytes()).hexdigest()
     assert manifest["sizeBytes"] == built.stat().st_size
 
-    published = dest / "app-release.apk"
+    published = dest / f"wordgames-{TEMP_VERSION_CODE}.apk"
     assert published.exists()
     assert published.read_bytes() == built.read_bytes()
     # File-then-manifest ordering, same contract as -ApkPath mode.
@@ -286,4 +316,4 @@ def test_version_falls_back_to_gradle_file_when_android_present(tmp_path, pwsh):
     manifest = json.loads((dest / "wordgames.json").read_text(encoding="utf-8"))
     assert manifest["versionCode"] == int(TEMP_VERSION_CODE)
     assert manifest["versionName"] == TEMP_VERSION_NAME
-    assert (dest / "fake-release.apk").read_bytes() == FAKE_APK_BYTES
+    assert (dest / f"wordgames-{TEMP_VERSION_CODE}.apk").read_bytes() == FAKE_APK_BYTES

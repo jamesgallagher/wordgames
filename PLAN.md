@@ -44,15 +44,15 @@ Full detail in `AGENTS.md` / `research/connections-research.md`. Summary: D1 per
 ### Stage A — Server (Python/FastAPI, single container)
 
 1. **Layout**: `server/` (FastAPI app), `deploy/unraid/wordgames.xml`, `android/`, `research/`, `AGENTS.md`, `PLAN.md`, `.github/workflows/`.
-2. **SQLite schema** (SQLAlchemy/aiosqlite): `puzzles` (date, ny id, editor, raw json), `categories` (puzzle_id, title, colour index, words), `hint_words` (category_id, word), `images` (puzzle_id, path), `scrape_runs` (status, timings, error), `admins`, `otp_codes`, `sessions`, `releases` (version_code, version_name, file, sha256, size).
+2. **SQLite schema** (SQLAlchemy/aiosqlite): `puzzles` (date, ny id, editor, raw json), `categories` (puzzle_id, title, colour index, words), `hint_words` (category_id, word), `images` (puzzle_id, path), `scrape_runs` (status, timings, error), `admins`, `otp_codes`, `sessions`. (Releases are not in the DB: `RELEASES_DIR/wordgames.json`, D32.)
 3. **Scraper**: puzzle JSON for Melbourne-today → companion page → reveal blocks + artwork → download + store. Companion anchor in DB; title verification + spotlight fallback.
 4. **Scheduler**: APScheduler, `Australia/Melbourne`, cron 03:00; retry with backoff (~5 attempts over 30 min); final failure → Brevo alert to admin; every run logged. Admin-only "run scrape now" endpoint.
 5. **Mailer**: SMTP STARTTLS `smtp-relay.brevo.com:587`; env `SMTP_HOST/PORT/USER/PASS/FROM/FROM_NAME`, `ADMIN_EMAIL`; sign-in code + alert; log when unconfigured (dev).
 6. **Auth**: `POST /v1/auth/otp/request` + `/verify`; hashed codes, 10-min TTL, 5 attempts/code, 5 codes/email/hr, IP rate limits; access token + rotating refresh; **first verified OTP login creates the admin**, afterwards only that email signs in.
 7. **Public API**: `/api/puzzle/today`, `/api/puzzle/{date}`, `/api/hint/{date}`, `/api/app/version`, `/download` page, static images. Open, lightly rate-limited.
-8. **Admin page**: scrape status/log, manual trigger, puzzle browser, release list/upload.
+8. **Admin page**: scrape status/log, manual trigger, puzzle browser, published APK + upload that replaces it (D32).
 9. **Docker + Unraid template**: `Dockerfile` (python:3.12-slim) → CI → ghcr; `deploy/unraid/wordgames.xml` (Repository, 8087→8080, appdata config paths, EnvVariables for Brevo/ADMIN_EMAIL/JWT_SECRET, WebUI, restart policy); nightly SQLite backup via Unraid user script.
-10. **APK publish**: `publish-apk.ps1` → `gradlew assembleRelease`, versionCode/Name, sha256+size, scp APK + `wordgames.json` manifest to `/mnt/user/appdata/wordgames/releases` over existing root SSH.
+10. **APK publish** (D32): `publish-apk.ps1` → `gradlew assembleRelease`, versionCode/Name, sha256+size, scp `wordgames-<versionCode>.apk` then the `wordgames.json` manifest to `/mnt/user/appdata/wordgames/releases` over existing root SSH, then remove older APKs. The server reads `wordgames.json` from disk — one APK, replaced on every publish.
 
 ### Stage B — Android app (Kotlin + Compose)
 

@@ -1,10 +1,13 @@
-# Publishes the Word Games APK plus its wordgames.json manifest for the
-# /download page (D17). From the repo root, with pwsh:
+# Publishes the Word Games APK plus its wordgames.json manifest (D17, D32).
+# The releases folder holds ONE APK, wordgames-<versionCode>.apk: each publish
+# replaces it, and the server's /download page, /api/app/version and in-app
+# updater all read wordgames.json. Raise versionCode and versionName in
+# android\app\build.gradle.kts first. From the repo root, with pwsh:
 #   pwsh -File deploy\publish-apk.ps1                       build with gradlew (Stage B) and publish to Unraid
 #   pwsh -File deploy\publish-apk.ps1 -ApkPath <file>       publish an already-built APK (manual / Stage C2)
 #   pwsh -File deploy\publish-apk.ps1 -To <folder>          copy to a local folder instead of the server
-# The APK goes first and its manifest last, so the page never offers a file
-# that is not there yet. Remote mode needs the Unraid SSH target, which is
+# The APK goes first, its manifest next and older APKs are removed last, so the
+# page never offers a file that is not there yet. Remote mode needs the Unraid SSH target, which is
 # deliberately never committed (repo privacy rules, AGENTS.md): pass -Ssh
 # root@<host> on the command line, or set the WORDGAMES_SSH_TARGET environment
 # variable in your local session. SshDir defaults to the releases volume.
@@ -18,14 +21,6 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-
-function Get-SafeApkName([string]$path) {
-    $name = [IO.Path]::GetFileName($path)
-    if ($name -notmatch '^[\w][\w.\-]*\.apk$' -or $name.Contains('..')) {
-        throw "Refusing to publish unsafe APK filename '$name': allowed characters are letters, digits, dot, dash and underscore."
-    }
-    return $name
-}
 
 function Resolve-Version([string]$code, [string]$name) {
     if ($code -and $name) { return @($code, $name) }
@@ -69,7 +64,8 @@ if ($ApkPath) {
     $apk = $built.FullName
 }
 
-$file = Get-SafeApkName $apk
+# One published APK, named by its build number (see app/releases.py).
+$file = "wordgames-$code.apk"
 $sha256 = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
 $sizeBytes = (Get-Item -LiteralPath $apk).Length
 $manifest = [ordered]@{
@@ -86,8 +82,11 @@ if ($To) {
     New-Item -ItemType Directory -Force -Path $To | Out-Null
     Copy-Item -LiteralPath $apk -Destination (Join-Path $To $file) -Force
     Write-Output "Copied $file to $To"
-    [IO.File]::WriteAllText((Join-Path $To 'wordgames.json'), $json)
+    $tmpManifest = Join-Path $To 'wordgames.json.new'
+    [IO.File]::WriteAllText($tmpManifest, $json)
+    Move-Item -LiteralPath $tmpManifest -Destination (Join-Path $To 'wordgames.json') -Force
     Write-Output 'Wrote manifest wordgames.json'
+    Get-ChildItem -LiteralPath $To -Filter *.apk -File | Where-Object Name -ne $file | Remove-Item -Force
 } else {
     # Remote target: -Ssh wins, else the WORDGAMES_SSH_TARGET env var (local
     # session only - never committed, per the repo privacy rules in AGENTS.md).
@@ -100,12 +99,19 @@ if ($To) {
     [IO.File]::WriteAllText($tmpJson, $json)
     & ssh $target "mkdir -p '$SshDir'"
     if ($LASTEXITCODE -ne 0) { throw 'Cannot reach the server over SSH.' }
-    & scp -q $apk "${target}:$SshDir/$file"
+    # Upload as .new then move, so re-publishing the same build never leaves
+    # a half-copied APK where the manifest points.
+    & scp -q $apk "${target}:$SshDir/$file.new"
     if ($LASTEXITCODE -ne 0) { throw "Copying $file failed." }
+    & ssh $target "mv '$SshDir/$file.new' '$SshDir/$file'"
+    if ($LASTEXITCODE -ne 0) { throw "Moving $file into place failed." }
     # Manifest lands atomically: upload as .new, then move over the live manifest.
     & scp -q $tmpJson "${target}:$SshDir/wordgames.json.new"
     if ($LASTEXITCODE -ne 0) { throw 'Uploading the manifest failed.' }
     & ssh $target "mv '$SshDir/wordgames.json.new' '$SshDir/wordgames.json'"
     if ($LASTEXITCODE -ne 0) { throw 'Publishing the manifest failed.' }
+    # Only the published APK stays: remove older ones.
+    & ssh $target "find '$SshDir' -maxdepth 1 -type f -name '*.apk' ! -name '$file' -delete"
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'Published, but removing older APKs failed.' }
     Write-Output "Published $($name) ($code): $file, $sizeBytes bytes"
 }

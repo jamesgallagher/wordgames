@@ -9,7 +9,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - **Content:** the same daily puzzle as NYT Connections.
 - **Architecture:** Kotlin + Jetpack Compose app → **one Python/FastAPI Docker container** on Unraid (SQLite, port 8087), reachable at `wordgames.example.com` through the existing Cloudflare tunnel.
 - **Hint feature:** light-bulb → "Hint" screen with the daily companion artwork + 4 colour rows; each tap reveals NYT's exact daily hint word for that category (all 4, no penalty).
-- **Distribution:** sideloaded APK at `/download`; launch-time version check with sha256-verified in-app update. Not on Play Store.
+- **Distribution:** one sideloaded APK at `/download`, replaced on each publish (D32); launch-time version check with sha256-verified in-app update. Not on Play Store.
 - **Plan:** `PLAN.md` (also saved in OpenChamber project knowledge).
 
 ## Decisions
@@ -46,6 +46,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 | D28 | **`__preloadedData` is a JS object literal, not strict JSON**: value-position `undefined`/`NaN`/`Infinity` → `null`, parsed with `json.JSONDecoder().raw_decode` (tolerates the trailing `;`). Reveal blocks found by document-order tree walk on `dataType == "ExperimentalBlock_Reveal"`; fewer than 4 → error. |
 | D29 | **B1 app stack + toolchain**: manual constructor-injection DI (no Hilt); kotlinx.serialization; Room+KSP; DataStore preferences; WorkManager periodic background refresh; Robolectric for DB-backed unit tests. Build machine has only JDK 25 → Gradle wrapper 9.1.x + AGP 9.0.x; compileSdk/targetSdk 34 (SDK has only android-34 + android-37.0; AGP 9.0 caps at API 36.1; no sdkmanager to add platforms); pin library versions compatible with compileSdk 34. |
 | D30 | **In-progress game state persistence — scheduled for B3/B4, NOT B2** (user decision 2026-12-10): Connections engine state — selection, **mistakes count**, solved groups, outcome — persisted per puzzle date (Melbourne) so it survives process death. B2 ships with activity-scoped state (the deferral flagged in its build report); persistence lands in a B3/B4 card. |
+| D32 | **Single published APK, manifest on disk** (user decision 2026-12-11, ScreenTime `kid.json` pattern): `RELEASES_DIR` holds one APK, `wordgames-<versionCode>.apk`, described by `wordgames.json` (`versionCode, versionName, file, sha256, sizeBytes`). The server reads that file on every request (`server/app/releases.py`) for `/api/app/version`, `/download`, `/download/apk` (saved as `WordGames-<versionName>.apk`) and `/releases/{file}` (only the published file). Each publish replaces it — APK first, manifest last, older APKs removed — via `deploy/publish-apk.ps1` or the admin upload (which rejects a lower versionCode). The DB `releases` table is gone (older DBs keep an unused one). |
 | D31 | **Admin bootstrap is tied to `ADMIN_EMAIL` and fails closed** (security fix, 2026-12-11): while no admin row exists, only the normalized `ADMIN_EMAIL` may request/verify a code and claim admin; a blank `ADMIN_EMAIL` disables bootstrap entirely. Previously any email could claim admin on first login. |
 
 ## Verified technical facts (live-checked 2026-12-09)
@@ -84,7 +85,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - OTP auth (`server/src/auth/routes.ts`): request/verify, hash with server secret, 10-min TTL, 5 attempts, 5 codes/email/hr, IP rate limits, access + rotating refresh tokens (web refresh in HttpOnly cookie).
 - Mailer (`server/src/mailer.ts`): SMTP STARTTLS to `smtp-relay.brevo.com:587`; env `SMTP_HOST/PORT/USER/PASS/FROM/FROM_NAME`; sign-in code + generic alert; logs codes when SMTP unset (dev).
 - Unraid deploy (`deploy/unraid/`): appdata dir + `.env`, port 8086→8080, tunnel hostname pattern.
-- APK pipeline (`deploy/publish-downloads.ps1`): build release, read versionCode/Name, sha256 + size, scp APK + JSON manifest to releases dir.
+- APK pipeline (`android/publish-kid.ps1`, `deploy/publish-downloads.ps1`): build release, read versionCode/Name, sha256 + size, scp APK + JSON manifest (`kid.json`) to releases dir; the server reads that manifest from disk (`server/src/downloads/routes.ts`, `appupdate/offer.ts`) — mirrored here by D32.
 - App update (`android/app-parent/.../ParentUpdater.kt`): check on launch → offer → download → sha256 verify → install.
 - Do not modify ScreenTime. Do not copy verbatim — reimplement in our stack (D18).
 
@@ -137,6 +138,8 @@ Model assignments live in `.opencode/oh-my-opencode-slim.json` (preset `wordgame
 - `android/` — Kotlin/Compose app (Stages B1–B4 built: project + games menu + offline cache + Connections game screen + hint screen + in-progress persistence + launcher icon + version-check updater + release signing)
 - `design/icon/` — user-supplied launcher icon artwork (SVG layers + PNG exports; B4)
 - `deploy/unraid/wordgames.xml` — Unraid GUI docker template (built — Stage A5)
+- `deploy/publish-apk.ps1` — build + publish the single APK and `wordgames.json` (D32)
+- `server/app/releases.py` — reads/writes the published release manifest (D32)
 
 ## Privacy rules (this repository is public)
 

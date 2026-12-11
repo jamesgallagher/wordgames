@@ -19,7 +19,6 @@ EXPECTED_TABLES = {
     "admins",
     "otp_codes",
     "sessions",
-    "releases",
 }
 
 

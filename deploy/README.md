@@ -33,6 +33,35 @@ Unraid GUI and the Cloudflare dashboard only; never commit them.
 
 7. **Validate**: trigger a manual scrape (admin dashboard → *Run scrape now*), or wait for the 03:00 Melbourne job (`SCHEDULER_ENABLED=true`).
 
+## Publishing a new version (the APK on `/download`)
+
+The releases volume (`/mnt/user/appdata/wordgames/releases`) holds **one** APK,
+`wordgames-<versionCode>.apk`, and the manifest `wordgames.json` that describes
+it (decision D32, the same pattern as ScreenTime's `kid.json`). The server reads
+the manifest on every request, so a publish needs no restart:
+
+- `https://app.example.com/download` shows the version and a download button
+  (`/download/apk`, saved as `WordGames-<versionName>.apk`);
+- installed apps see the new version at `/api/app/version` on their next launch
+  and offer the in-app update.
+
+To publish:
+
+1. Raise `versionCode` (must go up) and `versionName` in `android/app/build.gradle.kts`.
+2. From the repo root, with your Unraid SSH target (never committed):
+
+   ```powershell
+   pwsh -File deploy\publish-apk.ps1 -Ssh root@192.0.2.x
+   ```
+
+   Or set `WORDGAMES_SSH_TARGET` in your local session and leave out `-Ssh`.
+   The script builds the signed release APK, uploads it, then swaps in
+   `wordgames.json`, then deletes the older APK. `-ApkPath <file>` publishes an
+   APK that is already built; `-To <folder>` writes to a local folder instead.
+
+The admin page (`/admin/releases`) shows the published APK and can replace it
+by upload too — same result; it refuses a lower `versionCode`.
+
 ## Fields to fill (Unraid GUI template)
 
 ### Required

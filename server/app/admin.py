@@ -31,23 +31,18 @@ CSRF — every admin POST must carry a ``csrf_token`` form field equal to
 tied to the signed-in session, derived from the server secret, stateless to
 verify. Missing or mismatched tokens are rejected with 403.
 
-Release-upload decisions (not fixed in AGENTS.md/PLAN.md — decided +
-documented here):
+Release upload (single published APK, D32 — see ``app/releases.py``):
 
 - sha256 and size are always computed **server-side** from the uploaded
   bytes; if the form also supplies a sha256 it is validated against the
   computed value and a mismatch rejects the upload.
-- Filenames are sanitised: a bare basename only — no ``/``, ``\\``, ``..``,
-  no absolute paths — and must end in ``.apk`` (case-insensitive).
-- A duplicate ``version_code`` is **rejected**: Android versionCode semantics
-  mean one row per build number; replacing an existing row would silently
-  change what already-distributed installs point at.
-- Stored filenames are **immutable per row**: ``{version_code}_{basename}``
-  (``_release_storage_name``). Because ``version_code`` is unique, a second
-  upload that reuses a basename under a different build number writes a
-  *different* file, so the earlier row's sha256/size keep matching the bytes
-  it actually published (D17: the app verifies sha256 against the served
-  file). The row stores that name and ``/releases/{file}`` serves it.
+- The uploaded filename must be a bare ``.apk`` name (no ``/``, ``\\``,
+  ``..``); it is only checked, never used: the APK is stored as
+  ``wordgames-<versionCode>.apk``.
+- An upload **replaces** the published APK (file first, ``wordgames.json``
+  last, older APKs removed) — the same result as ``deploy/publish-apk.ps1``.
+- A ``version_code`` **lower** than the published one is rejected (installed
+  apps would never be offered it); the same code may be re-published.
 
 The sign-in page is server-rendered HTML; the login interaction itself uses
 the existing JSON OTP endpoints (``/v1/auth/otp/*``) via a few lines of
@@ -71,7 +66,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from app import auth, jobs, models, scraper
+from app import auth, jobs, models, releases, scraper
 
 logger = logging.getLogger(__name__)
 
@@ -133,17 +128,6 @@ def _safe_release_filename(name: str) -> str | None:
     if not name.lower().endswith(".apk"):
         return None
     return name
-
-
-def _release_storage_name(version_code: int, safe_name: str) -> str:
-    """Immutable per-row storage filename: ``{version_code}_{basename}``.
-
-    ``version_code`` is unique across releases (duplicates are rejected), so
-    this name can never be shared with another row's file: re-uploading the
-    same basename under a different build number writes a separate file and
-    the earlier row's sha256/size stay valid for the bytes it served (D17).
-    """
-    return f"{version_code}_{safe_name}"
 
 
 # --------------------------------------------------------------------------
@@ -608,40 +592,33 @@ creates the admin account; afterwards only that address can sign in.</p>
             return ctx
         state = request.app.state
         error = request.query_params.get("error")
-        async with state.session_factory() as session:
-            releases = (
-                await session.execute(
-                    select(models.Release).order_by(models.Release.version_code.desc())
-                )
-            ).scalars().all()
+        current = releases.read_release(state.settings.releases_dir)
 
         body: list[str] = []
         if error:
             body.append(f'<p class="banner bad">{html.escape(error)}</p>')
         if request.query_params.get("result") == "uploaded":
-            body.append('<p class="banner ok">Release uploaded.</p>')
+            body.append('<p class="banner ok">Release published.</p>')
 
-        if not releases:
-            body.append("<p>No releases yet.</p>")
+        body.append("<h2>Published APK</h2>")
+        if current is None:
+            body.append("<p>No release yet.</p>")
         else:
-            rows = "".join(
-                "<tr>"
-                f"<td>{html.escape(str(r.version_code))}</td>"
-                f"<td>{html.escape(r.version_name)}</td>"
-                f"<td>{html.escape(r.file)}</td>"
-                f"<td><code>{html.escape(r.sha256)}</code></td>"
-                f"<td>{html.escape(str(r.size_bytes))}</td>"
-                "</tr>"
-                for r in releases
-            )
             body.append(
                 '<table class="list"><thead><tr><th>version_code</th>'
                 "<th>version_name</th><th>file</th><th>sha256</th>"
-                f"<th>size_bytes</th></tr></thead><tbody>{rows}</tbody></table>"
+                "<th>size_bytes</th></tr></thead><tbody><tr>"
+                f"<td>{current.version_code}</td>"
+                f"<td>{html.escape(current.version_name)}</td>"
+                f"<td>{html.escape(current.file)}</td>"
+                f"<td><code>{html.escape(current.sha256)}</code></td>"
+                f"<td>{current.size_bytes}</td>"
+                "</tr></tbody></table>"
+                '<p><a href="/download">Open the download page</a></p>'
             )
 
         csrf = admin_csrf_token(state.settings.jwt_secret, ctx.session.id)
-        body.append("<h2>Upload release</h2>")
+        body.append("<h2>Replace with a new APK</h2>")
         body.append(
             '<form method="post" action="/admin/releases" '
             'enctype="multipart/form-data">'
@@ -651,11 +628,11 @@ creates the admin account; afterwards only that address can sign in.</p>
             '<label>version_name <input type="text" name="version_name" required></label>'
             '<label>sha256 (optional — validated against the uploaded file) '
             '<input type="text" name="sha256"></label>'
-            '<button type="submit">Upload</button>'
+            '<button type="submit">Publish</button>'
             "</form>"
-            '<p class="muted">sha256 and size are computed server-side; a '
-            "supplied sha256 must match. Filenames must be bare ``.apk`` "
-            "names; one release per version_code.</p>"
+            '<p class="muted">Replaces the published APK. sha256 and size are '
+            "computed server-side; a supplied sha256 must match. The usual way "
+            "to publish is <code>deploy/publish-apk.ps1</code>.</p>"
         )
         return _no_body_for_head(request, HTMLResponse(_page("Releases", "\n".join(body))))
 
@@ -675,8 +652,7 @@ creates the admin account; afterwards only that address can sign in.</p>
         # starlette base class (fastapi's would reject them).
         if not isinstance(file_entry, StarletteUploadFile):
             return _releases_error("an APK file is required")
-        safe_name = _safe_release_filename(file_entry.filename or "")
-        if safe_name is None:
+        if _safe_release_filename(file_entry.filename or "") is None:
             return _releases_error(
                 "filename must be a bare .apk name (no paths, no '..')"
             )
@@ -695,6 +671,8 @@ creates the admin account; afterwards only that address can sign in.</p>
         version_name = str(form.get("version_name") or "").strip()
         if not version_name:
             return _releases_error("version_name is required")
+        if len(version_name) > 50:
+            return _releases_error("version_name must be at most 50 characters")
 
         # Integrity: always computed server-side; a supplied sha256 is
         # validated against the computed value (mismatch → reject).
@@ -703,36 +681,15 @@ creates the admin account; afterwards only that address can sign in.</p>
         if supplied_sha and not hmac.compare_digest(computed_sha, supplied_sha):
             return _releases_error("sha256 does not match the uploaded file")
 
-        async with state.session_factory() as session:
-            existing = (
-                await session.execute(
-                    select(models.Release).where(
-                        models.Release.version_code == version_code
-                    )
-                )
-            ).scalar_one_or_none()
-            if existing is not None:
-                return _releases_error(
-                    f"version_code {version_code} already exists — one "
-                    "release per build number"
-                )
-            releases_dir = Path(state.settings.releases_dir)
-            releases_dir.mkdir(parents=True, exist_ok=True)
-            # Immutable per-row name (unique version_code → unique file): an
-            # upload reusing a basename under another build number must never
-            # overwrite bytes an existing row's sha256/size describe (D17).
-            storage_name = _release_storage_name(version_code, safe_name)
-            (releases_dir / storage_name).write_bytes(data)
-            session.add(
-                models.Release(
-                    version_code=version_code,
-                    version_name=version_name,
-                    file=storage_name,
-                    sha256=computed_sha,
-                    size_bytes=len(data),
-                )
+        current = releases.read_release(state.settings.releases_dir)
+        if current is not None and version_code < current.version_code:
+            return _releases_error(
+                f"version_code {version_code} is lower than the published "
+                f"{current.version_code}; installed apps would never be offered it"
             )
-            await session.commit()
+        releases.publish_release(
+            state.settings.releases_dir, data, version_code, version_name, computed_sha
+        )
         return RedirectResponse("/admin/releases?result=uploaded", status_code=303)
 
     return router

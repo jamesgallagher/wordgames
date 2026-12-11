@@ -24,7 +24,7 @@ import jwt as pyjwt
 import pytest
 from sqlalchemy import select
 
-from app import admin, auth, models, scraper
+from app import admin, auth, models, releases, scraper
 from app.main import create_app
 from app.mailer import create_mailer
 
@@ -501,40 +501,89 @@ async def _upload_release(env, *, filename, version_code="1", version_name="1.0"
     return await env.client.post("/admin/releases", data=form, files=files)
 
 
-async def _release_count(env) -> int:
-    async with env.state.session_factory() as session:
-        return len((await session.execute(select(models.Release))).scalars().all())
+def _published(env):
+    """The release the public endpoints see (``wordgames.json``), or None."""
+    return releases.read_release(env.releases_dir)
 
 
-async def test_release_upload_valid_creates_row_and_file(admin_env):
+def _apks(env) -> list[str]:
+    if not env.releases_dir.exists():
+        return []
+    return sorted(p.name for p in env.releases_dir.glob("*.apk"))
+
+
+async def test_release_upload_publishes_single_apk(admin_env):
     await _sign_in(admin_env)
     csrf = await _csrf_from_page(admin_env, "/admin/releases")
-    response = await _upload_release(admin_env, filename="wordgames-1.0.apk", csrf=csrf)
+    response = await _upload_release(admin_env, filename="app-release.apk", csrf=csrf)
     assert response.status_code == 303
     assert response.headers["location"] == "/admin/releases?result=uploaded"
 
-    # sha256 + size computed server-side from the uploaded bytes.
+    # sha256 + size computed server-side; stored under its build number.
     expected_sha = hashlib.sha256(APK_BYTES).hexdigest()
-    async with admin_env.state.session_factory() as session:
-        release = (await session.execute(select(models.Release))).scalar_one()
-    assert release.version_code == 1
-    assert release.version_name == "1.0"
-    # Immutable per-row storage name: {version_code}_{basename}.
-    assert release.file == "1_wordgames-1.0.apk"
+    release = _published(admin_env)
+    assert release is not None
+    assert (release.version_code, release.version_name) == (1, "1.0")
+    assert release.file == "wordgames-1.apk"
     assert release.sha256 == expected_sha
     assert release.size_bytes == len(APK_BYTES)
+    assert (admin_env.releases_dir / release.file).read_bytes() == APK_BYTES
 
-    # The file itself lives in RELEASES_DIR with the uploaded bytes.
-    stored = admin_env.releases_dir / release.file
-    assert stored.is_file()
-    assert stored.read_bytes() == APK_BYTES
-
-    # …and the releases page lists it.
+    # The releases page shows it…
     response = await admin_env.client.get("/admin/releases")
     assert response.status_code == 200
-    assert "1_wordgames-1.0.apk" in response.text
+    assert "wordgames-1.apk" in response.text
     assert expected_sha in response.text
-    assert str(len(APK_BYTES)) in response.text
+    # …and the public endpoints serve it.
+    response = await admin_env.client.get("/api/app/version")
+    assert response.json()["sha256"] == expected_sha
+    response = await admin_env.client.get("/download/apk")
+    assert response.content == APK_BYTES
+
+
+async def test_release_upload_replaces_previous_apk(admin_env):
+    await _sign_in(admin_env)
+    csrf = await _csrf_from_page(admin_env, "/admin/releases")
+    await _upload_release(admin_env, filename="a.apk", version_code="4",
+                          version_name="1.4", csrf=csrf, content=APK_BYTES)
+    response = await _upload_release(admin_env, filename="a.apk", version_code="5",
+                                     version_name="1.5", csrf=csrf,
+                                     content=SECOND_APK_BYTES)
+    assert response.headers["location"] == "/admin/releases?result=uploaded"
+    assert _apks(admin_env) == ["wordgames-5.apk"]
+    release = _published(admin_env)
+    assert release.version_code == 5
+    assert release.sha256 == hashlib.sha256(SECOND_APK_BYTES).hexdigest()
+    response = await admin_env.client.get("/releases/wordgames-5.apk")
+    assert response.content == SECOND_APK_BYTES
+    assert (await admin_env.client.get("/releases/wordgames-4.apk")).status_code == 404
+
+
+async def test_release_upload_same_version_code_republishes(admin_env):
+    await _sign_in(admin_env)
+    csrf = await _csrf_from_page(admin_env, "/admin/releases")
+    await _upload_release(admin_env, filename="a.apk", version_code="2", csrf=csrf)
+    response = await _upload_release(admin_env, filename="a.apk", version_code="2",
+                                     version_name="1.0.1", csrf=csrf,
+                                     content=SECOND_APK_BYTES)
+    assert response.headers["location"] == "/admin/releases?result=uploaded"
+    assert _apks(admin_env) == ["wordgames-2.apk"]
+    release = _published(admin_env)
+    assert release.version_name == "1.0.1"
+    assert release.sha256 == hashlib.sha256(SECOND_APK_BYTES).hexdigest()
+
+
+async def test_release_upload_lower_version_code_rejected(admin_env):
+    """Installed apps only update to a higher versionCode, so a downgrade would
+    strand them: rejected, and the published release is untouched."""
+    await _sign_in(admin_env)
+    csrf = await _csrf_from_page(admin_env, "/admin/releases")
+    await _upload_release(admin_env, filename="a.apk", version_code="3", csrf=csrf)
+    response = await _upload_release(admin_env, filename="a.apk", version_code="2",
+                                     csrf=csrf, content=SECOND_APK_BYTES)
+    assert response.headers["location"].startswith("/admin/releases?error=")
+    assert _apks(admin_env) == ["wordgames-3.apk"]
+    assert _published(admin_env).sha256 == hashlib.sha256(APK_BYTES).hexdigest()
 
 
 async def test_release_upload_supplied_sha256_mismatch_rejected(admin_env):
@@ -545,7 +594,7 @@ async def test_release_upload_supplied_sha256_mismatch_rejected(admin_env):
     )
     assert response.status_code == 303
     assert response.headers["location"].startswith("/admin/releases?error=")
-    assert await _release_count(admin_env) == 0
+    assert _published(admin_env) is None
     assert not admin_env.releases_dir.exists() or list(
         admin_env.releases_dir.iterdir()
     ) == []
@@ -558,8 +607,8 @@ async def test_release_upload_supplied_sha256_mismatch_rejected(admin_env):
         sha256=hashlib.sha256(APK_BYTES).hexdigest(),
     )
     assert response.status_code == 303
-    assert await _release_count(admin_env) == 1
-    assert (admin_env.releases_dir / "1_wordgames-1.0.apk").is_file()
+    assert _published(admin_env) is not None
+    assert _apks(admin_env) == ["wordgames-1.apk"]
 
 
 @pytest.mark.parametrize(
@@ -580,7 +629,7 @@ async def test_release_upload_unsafe_filenames_rejected(admin_env, filename):
     response = await _upload_release(admin_env, filename=filename, csrf=csrf)
     assert response.status_code == 303, filename
     assert response.headers["location"].startswith("/admin/releases?error="), filename
-    assert await _release_count(admin_env) == 0, filename
+    assert _published(admin_env) is None, filename
     # Nothing was written anywhere — inside or outside the releases dir.
     if admin_env.releases_dir.exists():
         assert list(admin_env.releases_dir.iterdir()) == [], filename
@@ -600,107 +649,15 @@ def test_safe_release_filename_rejects_raw_windows_paths():
 
 async def test_release_upload_windows_drive_filename_is_neutralised(admin_env):
     """``python-multipart`` normalises ``C:\\evil.apk`` to the basename
-    ``evil.apk`` during parsing (verified against the wire bytes), so the
-    upload lands as a safe basename *inside* RELEASES_DIR — no escape — and
-    the sanitizer itself rejects the raw form (unit test above)."""
+    ``evil.apk`` during parsing, so it passes the check; the uploaded name is
+    never used for storage anyway (always ``wordgames-<code>.apk``)."""
     await _sign_in(admin_env)
     csrf = await _csrf_from_page(admin_env, "/admin/releases")
     response = await _upload_release(admin_env, filename="C:\\evil.apk", csrf=csrf)
     assert response.status_code == 303
     assert response.headers["location"] == "/admin/releases?result=uploaded"
-    async with admin_env.state.session_factory() as session:
-        release = (await session.execute(select(models.Release))).scalar_one()
-    assert release.file == "1_evil.apk"  # basename only, inside the releases dir
-    assert (admin_env.releases_dir / "1_evil.apk").is_file()
+    assert _apks(admin_env) == ["wordgames-1.apk"]
     assert not (admin_env.releases_dir.parent / "evil.apk").exists()
-
-
-async def test_release_upload_duplicate_version_code_rejected(admin_env):
-    """Documented decision: one row per version_code — the second upload is
-    rejected rather than replacing the first."""
-    await _sign_in(admin_env)
-    csrf = await _csrf_from_page(admin_env, "/admin/releases")
-    response = await _upload_release(
-        admin_env, filename="wordgames-1.0.apk", version_code="2", csrf=csrf
-    )
-    assert response.status_code == 303
-    assert response.headers["location"] == "/admin/releases?result=uploaded"
-
-    response = await _upload_release(
-        admin_env,
-        filename="wordgames-1.1.apk",
-        version_code="2",
-        version_name="1.1",
-        csrf=csrf,
-    )
-    assert response.status_code == 303
-    assert response.headers["location"].startswith("/admin/releases?error=")
-    assert await _release_count(admin_env) == 1
-    async with admin_env.state.session_factory() as session:
-        release = (await session.execute(select(models.Release))).scalar_one()
-    assert release.file == "2_wordgames-1.0.apk"  # the original is untouched
-    assert (admin_env.releases_dir / "2_wordgames-1.0.apk").is_file()
-
-
-async def test_release_same_basename_different_version_codes_stay_independent(admin_env):
-    """Reusing a basename under a new version_code must not overwrite the
-    earlier release's file.
-
-    Stored names are ``{version_code}_{basename}`` (immutable per row), so
-    each row's sha256/size keep describing the bytes it actually published —
-    the integrity contract the app's download-and-verify update relies on
-    (D17). ``/releases/{file}`` serves exactly the row's stored path.
-    """
-    await _sign_in(admin_env)
-    csrf = await _csrf_from_page(admin_env, "/admin/releases")
-
-    response = await _upload_release(
-        admin_env,
-        filename="wordgames.apk",
-        version_code="4",
-        version_name="1.4",
-        csrf=csrf,
-        content=APK_BYTES,
-    )
-    assert response.headers["location"] == "/admin/releases?result=uploaded"
-    response = await _upload_release(
-        admin_env,
-        filename="wordgames.apk",
-        version_code="5",
-        version_name="1.5",
-        csrf=csrf,
-        content=SECOND_APK_BYTES,
-    )
-    assert response.headers["location"] == "/admin/releases?result=uploaded"
-
-    async with admin_env.state.session_factory() as session:
-        rows = (
-            await session.execute(
-                select(models.Release).order_by(models.Release.version_code)
-            )
-        ).scalars().all()
-    assert [row.version_code for row in rows] == [4, 5]
-    # Two distinct stored files — no shared name to overwrite.
-    assert [row.file for row in rows] == ["4_wordgames.apk", "5_wordgames.apk"]
-    assert len({row.file for row in rows}) == 2
-
-    for row, content in zip(rows, (APK_BYTES, SECOND_APK_BYTES)):
-        stored = admin_env.releases_dir / row.file
-        assert stored.is_file()
-        # Each row's metadata matches its own file's bytes …
-        assert stored.read_bytes() == content
-        assert hashlib.sha256(stored.read_bytes()).hexdigest() == row.sha256
-        assert stored.stat().st_size == row.size_bytes
-        # … and the served path is the row's stored file.
-        response = await admin_env.client.get(f"/releases/{row.file}")
-        assert response.status_code == 200
-        assert response.content == content
-
-    # The earlier row (v4) still describes its original bytes after v5 landed.
-    earlier = rows[0]
-    assert earlier.sha256 == hashlib.sha256(APK_BYTES).hexdigest()
-    assert earlier.size_bytes == len(APK_BYTES)
-    assert (admin_env.releases_dir / earlier.file).read_bytes() == APK_BYTES
 
 
 # --- CSRF on every admin POST ------------------------------------------------------
@@ -725,4 +682,4 @@ async def test_release_post_without_csrf_rejected(admin_env):
     await _sign_in(admin_env)
     response = await _upload_release(admin_env, filename="wordgames-1.0.apk")
     assert response.status_code == 403
-    assert await _release_count(admin_env) == 0
+    assert _published(admin_env) is None

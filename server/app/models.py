@@ -137,13 +137,6 @@ class Session(Base):
     admin: Mapped["Admin"] = relationship(back_populates="sessions")
 
 
-class Release(Base):
-    __tablename__ = "releases"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    version_code: Mapped[int] = mapped_column(Integer)
-    version_name: Mapped[str] = mapped_column(String(50))
-    file: Mapped[str] = mapped_column(String(500))
-    sha256: Mapped[str] = mapped_column(String(64))
-    size_bytes: Mapped[int] = mapped_column(Integer)
-    published_at: Mapped[datetime] = mapped_column(default=_utcnow)
+# Releases are not stored here: the published APK is described by
+# RELEASES_DIR/wordgames.json (app/releases.py, D32). Databases created before
+# D32 keep an unused ``releases`` table; nothing reads it.
