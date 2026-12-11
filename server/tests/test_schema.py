@@ -41,7 +41,7 @@ async def _make_puzzle(session, print_date="2026-12-09", nyt_id=1399):
     puzzle = models.Puzzle(
         print_date=print_date,
         nyt_id=nyt_id,
-        editor="Wyna Liu",
+        editor="Sam",
         raw_json="{}",
     )
     session.add(puzzle)

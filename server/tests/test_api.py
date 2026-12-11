@@ -121,7 +121,7 @@ async def test_puzzle_today_returns_fixture_puzzle(api_env):
     data = response.json()
     assert data["date"] == "2026-12-09"
     assert data["nyt_id"] == 1399
-    assert data["editor"] == "Wyna Liu"
+    assert data["editor"] == "Sam"
     categories = data["categories"]
     assert [c["colour_index"] for c in categories] == [0, 1, 2, 3]
     assert [c["title"] for c in categories] == [
