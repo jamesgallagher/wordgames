@@ -19,6 +19,8 @@ EXPECTED_TABLES = {
     "admins",
     "otp_codes",
     "sessions",
+    "leaderboard_entries",
+    "wordle_puzzles",  # W1a
 }
 
 
@@ -133,3 +135,35 @@ async def test_cascade_puzzle_deletes_all_children(engine, session_factory):
         assert hint_words == []
         assert images == []
         assert puzzles == []
+
+
+async def _columns(engine, table: str) -> set[str]:
+    async with engine.connect() as conn:
+        def _cols(sync_conn):
+            rows = sync_conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+            return {row[1] for row in rows}
+
+        return await conn.run_sync(_cols)
+
+
+async def test_wordle_puzzles_columns(engine):
+    cols = await _columns(engine, "wordle_puzzles")
+    assert cols == {
+        "id",
+        "print_date",
+        "solution",
+        "puzzle_number",
+        "nyt_id",
+        "editor",
+        "hints_json",
+        "artwork_path",
+        "artwork_rendition",
+        "artwork_credit",
+        "created_at",
+    }
+
+
+async def test_game_columns_exist(engine):
+    """W1a: ``game`` on leaderboard_entries (new unique constraint) and scrape_runs."""
+    assert "game" in await _columns(engine, "leaderboard_entries")
+    assert "game" in await _columns(engine, "scrape_runs")

@@ -92,6 +92,7 @@ class ScrapeRun(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     puzzle_date: Mapped[str] = mapped_column(String(10), index=True)
+    game: Mapped[str] = mapped_column(String(20), default="connections")  # W1a: per-game scrape runs
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending/success/failed
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     started_at: Mapped[datetime] = mapped_column(default=_utcnow)
@@ -145,15 +146,42 @@ class LeaderboardEntry(Base):
     """
 
     __tablename__ = "leaderboard_entries"
-    __table_args__ = (UniqueConstraint("puzzle_date", "player_id"),)
+    __table_args__ = (UniqueConstraint("puzzle_date", "game", "player_id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     puzzle_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD
+    game: Mapped[str] = mapped_column(String(20), default="connections")  # W1a: per-game boards
     player_id: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(40))
     stars: Mapped[int] = mapped_column(Integer)
     solved: Mapped[bool] = mapped_column()
     seconds: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+
+
+class WordlePuzzle(Base):
+    """One daily Wordle puzzle (W1a — scrape + storage layer).
+
+    ``solution`` is stored UPPERCASE (the review article's spoiler text is
+    uppercase; the svc endpoint is lowercase). ``hints_json`` holds the two
+    non-spoiler clues and the parsed spoiler:
+
+    ``{"hints": [{"clue": "...", "answer": "..."}, ...],
+       "spoiler": {"word": "ZILCH", "text": "Today's word is ..."}}``
+    """
+
+    __tablename__ = "wordle_puzzles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    print_date: Mapped[str] = mapped_column(String(10), unique=True)  # YYYY-MM-DD (Melbourne)
+    solution: Mapped[str] = mapped_column(String(5))  # UPPERCASE
+    puzzle_number: Mapped[int] = mapped_column(Integer)  # svc ``days_since_launch``
+    nyt_id: Mapped[int] = mapped_column(Integer)  # svc ``id``
+    editor: Mapped[str] = mapped_column(String(100))
+    hints_json: Mapped[str] = mapped_column(Text)  # JSON (shape in docstring above)
+    artwork_path: Mapped[str] = mapped_column(String(500))
+    artwork_rendition: Mapped[str] = mapped_column(String(100))
+    artwork_credit: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(default=_utcnow)
 
 
