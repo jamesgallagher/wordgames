@@ -61,6 +61,31 @@ fun lossQuoteFor(puzzleDate: String): String =
     LOSS_QUOTES[Math.floorMod(puzzleDate.hashCode(), LOSS_QUOTES.size)]
 
 /**
+ * Original, light-hearted lines for a lost **Wordle** game (one per day, see
+ * [wordleLossQuoteFor]). W2 keeps these separate from the Connections
+ * [LOSS_QUOTES] so each game's end screen tells its own story; the lines are
+ * original (no copyrighted text, no real people's names — privacy rules).
+ */
+val WORDLE_LOSS_QUOTES: List<String> = listOf(
+    "Six guesses, one word. The word won this time.",
+    "The letters were right there. Sort of.",
+    "Tomorrow's word is already hiding.",
+    "You had the vibe; the vowels disagreed.",
+    "Grey, grey, grey — the board stayed cold.",
+    "So close you could taste it. (Tasted nothing.)",
+    "The word slipped away like a fish on a line.",
+    "Six tries gone. The word keeps its secret.",
+)
+
+/**
+ * The Wordle loss quote for a puzzle date — the same all day, so it doesn't
+ * change on every redraw (mirrors [lossQuoteFor] for Connections). W4's Wordle
+ * end screen calls this for a lost game.
+ */
+fun wordleLossQuoteFor(puzzleDate: String): String =
+    WORDLE_LOSS_QUOTES[Math.floorMod(puzzleDate.hashCode(), WORDLE_LOSS_QUOTES.size)]
+
+/**
  * Plays [pick] over the end screen. [WinCelebration.PulsingSolved] is not an
  * overlay — it sits in the layout above the heading ([SolvedTitle]).
  */

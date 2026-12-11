@@ -5,6 +5,8 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
 import kotlinx.serialization.SerializationException
 
 /**
@@ -42,6 +44,21 @@ object TestFixtures {
 
     /** Raw hint JSON text, for cache round-trip assertions. */
     fun hintRaw(): String = json("hint-2026-12-09.json")
+
+    /** Wordle puzzle payload (W1b server shape: date, puzzle_number, editor,
+     *  solution, nyt_id). */
+    fun wordle(): WordlePuzzleResponse =
+        WordGamesJson.json.decodeFromString(json("wordle-2026-12-09.json"))
+
+    /** Raw Wordle puzzle JSON text, for cache round-trip assertions. */
+    fun wordleRaw(): String = json("wordle-2026-12-09.json")
+
+    /** Wordle hint payload: clues + spoiler + artwork URL (W1b server shape). */
+    fun wordleHint(): WordleHintResponse =
+        WordGamesJson.json.decodeFromString(json("wordle-hint-2026-12-09.json"))
+
+    /** Raw Wordle hint JSON text, for cache round-trip assertions. */
+    fun wordleHintRaw(): String = json("wordle-hint-2026-12-09.json")
 
     /** Latest release manifest (``GET /api/app/version``; Stage B4). */
     fun appVersion(): VersionResponse =

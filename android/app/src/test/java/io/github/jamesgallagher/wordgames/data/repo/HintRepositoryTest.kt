@@ -66,6 +66,9 @@ class HintRepositoryTest {
             db.hintDao(),
             db.hintRevealDao(),
             db.gameStateDao(),
+            db.wordlePuzzleDao(),
+            db.wordleHintDao(),
+            db.wordleGameStateDao(),
             FileArtworkCache(context.filesDir),
             clock,
         )

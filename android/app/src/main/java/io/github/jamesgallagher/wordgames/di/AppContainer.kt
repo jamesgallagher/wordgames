@@ -5,6 +5,7 @@ import io.github.jamesgallagher.wordgames.BuildConfig
 import io.github.jamesgallagher.wordgames.data.WordGamesJson
 import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
 import io.github.jamesgallagher.wordgames.data.db.MIGRATION_1_2
+import io.github.jamesgallagher.wordgames.data.db.MIGRATION_2_3
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.prefs.AppPreferences
 import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
@@ -12,13 +13,16 @@ import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.data.update.ApkInstaller
 import io.github.jamesgallagher.wordgames.data.update.SystemApkInstaller
 import io.github.jamesgallagher.wordgames.data.update.UpdateDownloader
+import io.github.jamesgallagher.wordgames.data.wordle.WordleWordList
 import io.github.jamesgallagher.wordgames.domain.AppClock
 import io.github.jamesgallagher.wordgames.domain.SystemAppClock
 import io.github.jamesgallagher.wordgames.work.WorkEnqueuer
 import io.github.jamesgallagher.wordgames.work.WorkManagerEnqueuer
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -58,7 +62,9 @@ class AppContainer(
     val database: WordGamesDatabase =
         Room.databaseBuilder(appContext, WordGamesDatabase::class.java, "wordgames.db")
             // v1 → v2 (Stage B3): hint cache + hint reveals + game states (D30).
-            .addMigrations(MIGRATION_1_2)
+            // v2 → v3 (W2): the four Wordle tables (puzzle/hint caches, game
+            // state, hint reveals) — Connections tables untouched (D30 discipline).
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
 
     /** Lazily created: DataStore allows one instance per file per JVM. */
@@ -88,6 +94,9 @@ class AppContainer(
         hintDao = database.hintDao(),
         hintRevealDao = database.hintRevealDao(),
         gameStateDao = database.gameStateDao(),
+        wordlePuzzleDao = database.wordlePuzzleDao(),
+        wordleHintDao = database.wordleHintDao(),
+        wordleGameStateDao = database.wordleGameStateDao(),
         artworkCache = artworkCache,
         clock = clock,
         dayRollHour = { preferences.dayRollHour() },
@@ -98,6 +107,16 @@ class AppContainer(
     suspend fun player(): PlayerIdentity? {
         val name = preferences.playerName.first() ?: return null
         return PlayerIdentity(id = preferences.playerId(), name = name)
+    }
+
+    /**
+     * The bundled Wordle guess dictionary (W4) behind an injected seam — the
+     * asset IO boundary (WordleWordList.load reads `Context.assets`). The
+     * Wordle ViewModel receives this and builds a GuessValidator per puzzle
+     * load; tests swap it for a small injected list (AGENTS.md D26).
+     */
+    val wordleWordList: suspend () -> Set<String> = {
+        withContext(Dispatchers.IO) { WordleWordList.load(appContext) }
     }
 
     /** Called from [io.github.jamesgallagher.wordgames.WordGamesApp]. */

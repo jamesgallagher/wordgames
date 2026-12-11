@@ -36,4 +36,20 @@ class EndScreenTextTest {
             assertTrue(lossQuoteFor(it) in LOSS_QUOTES)
         }
     }
+
+    @Test
+    fun `the wordle loss quote is stable for a date and always one of the wordle quotes`() {
+        // W2: Wordle has its own loss-quote list (original lines — no
+        // copyrighted text, no real people's names).
+        assertEquals(wordleLossQuoteFor("2026-12-09"), wordleLossQuoteFor("2026-12-09"))
+        listOf("2026-12-09", "2026-12-10", "2027-01-01", "").forEach {
+            assertTrue(wordleLossQuoteFor(it) in WORDLE_LOSS_QUOTES)
+        }
+    }
+
+    @Test
+    fun `the wordle and connections loss-quote lists are distinct`() {
+        // Each game's end screen tells its own story; the lists do not overlap.
+        assertTrue(WORDLE_LOSS_QUOTES.none { it in LOSS_QUOTES })
+    }
 }

@@ -24,7 +24,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -42,12 +41,39 @@ private const val CRACK_MILLIS = 900
 private const val STAGGER_MILLIS = 260L
 
 /**
- * Five stars. Lost stars crack down the middle and their two halves tumble
+ * Default total star count for [StarRow] (D34: Connections **and** Wordle both
+ * start a game with five stars). The row is no longer coupled to
+ * [io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame.MAX_STARS] —
+ * a game passes its own total, and the default keeps Connections identical.
+ */
+const val DEFAULT_TOTAL_STARS: Int = 5
+
+/**
+ * Initial crack progress per star slot, given the total slot count
+ * ([totalStars]), the stars the player still holds ([stars]) and the stars the
+ * screen last showed ([startStars]). `0` = whole star, `1` = fully fallen away.
+ *
+ * A slot is whole when its index is below **both** counts (the player still
+ * holds it); otherwise it is already fallen. Extracted from [StarRow] so the
+ * parameterised total is unit-testable without a Compose host (AGENTS.md D26 —
+ * the row's logic runs for real; only rendering is out of unit-test scope).
+ */
+internal fun starSlotProgress(totalStars: Int, stars: Int, startStars: Int): List<Float> =
+    List(totalStars) { index ->
+        if (index < startStars.coerceAtLeast(stars)) 0f else 1f
+    }
+
+/**
+ * The star row. Lost stars crack down the middle and their two halves tumble
  * away, one after another from the right.
  *
  * [startStars] is how many the player last saw (the screen may be new — e.g.
  * back from the hint screen — so this comes from the ViewModel); every star
  * between [stars] and [startStars] is animated, then [onShown] reports [stars].
+ *
+ * W2: [totalStars] parameterises the row so it is no longer coupled to
+ * Connections — a game passes its own total (D34: Connections and Wordle both
+ * start at five, so the default keeps Connections identical).
  */
 @Composable
 fun StarRow(
@@ -56,11 +82,12 @@ fun StarRow(
     onShown: (Int) -> Unit,
     modifier: Modifier = Modifier,
     starSize: Dp = 30.dp,
+    totalStars: Int = DEFAULT_TOTAL_STARS,
 ) {
-    val total = ConnectionsGame.MAX_STARS
+    val total = totalStars
     // 0 = whole star, 1 = fully fallen away. Initial values: what was last seen.
     val progress = remember {
-        List(total) { index -> Animatable(if (index < startStars.coerceAtLeast(stars)) 0f else 1f) }
+        starSlotProgress(total, stars, startStars).map { slot -> Animatable(slot) }
     }
     LaunchedEffect(stars) {
         coroutineScope {

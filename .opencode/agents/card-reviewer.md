@@ -1,7 +1,7 @@
 ---
 description: Read-only acceptance review of a completed build card; returns PASS/FAIL per criterion
 mode: subagent
-model: opencode-go/gpt-6-luna#high
+model: opencode-go/deepseek-v4.1-flash#high
 permissions:
   - action: edit
     resource: "*"

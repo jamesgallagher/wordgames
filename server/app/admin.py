@@ -339,13 +339,18 @@ creates the admin account; afterwards only that address can sign in.</p>
             return ctx
         state = request.app.state
         async with state.session_factory() as session:
-            run = (
-                await session.execute(
-                    select(models.ScrapeRun)
-                    .order_by(models.ScrapeRun.id.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            # W1b: the latest run PER GAME (Connections + Wordle), not just
+            # the single latest row.
+            runs: dict[str, models.ScrapeRun | None] = {}
+            for game in ("connections", "wordle"):
+                runs[game] = (
+                    await session.execute(
+                        select(models.ScrapeRun)
+                        .where(models.ScrapeRun.game == game)
+                        .order_by(models.ScrapeRun.id.desc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
             puzzle = (
                 await session.execute(
                     select(models.Puzzle)
@@ -362,6 +367,16 @@ creates the admin account; afterwards only that address can sign in.</p>
                         .where(models.Category.puzzle_id == puzzle.id)
                     )
                 ).scalar_one()
+            # W1b: latest Wordle puzzle summary. The solution is deliberately
+            # OMITTED — the dashboard is a shared screen and a visible
+            # solution would spoil the day's game.
+            wordle_latest = (
+                await session.execute(
+                    select(models.WordlePuzzle)
+                    .order_by(models.WordlePuzzle.print_date.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
 
         body: list[str] = []
         result = request.query_params.get("result")
@@ -381,25 +396,35 @@ creates the admin account; afterwards only that address can sign in.</p>
         if error:
             body.append(f'<p class="banner bad">{html.escape(error)}</p>')
 
-        if run is None and puzzle is None:
+        if not any(runs.values()) and puzzle is None and wordle_latest is None:
             body.append(
                 "<p>Nothing scraped yet — use the manual trigger below, or "
                 "wait for the 03:00 Melbourne job.</p>"
             )
         else:
-            if run is not None:
-                body.append("<h2>Latest scrape run</h2>")
-                body.append(
-                    _kv_table(
-                        [
-                            ("Status", run.status),
-                            ("Attempts", str(run.attempts)),
-                            ("Puzzle date", run.puzzle_date),
-                            ("Started", _fmt_dt(run.started_at)),
-                            ("Finished", _fmt_dt(run.finished_at)),
-                            ("Error", run.error or "—"),
-                        ]
+            if any(runs.values()):
+                body.append("<h2>Latest scrape run (per game)</h2>")
+                run_rows = "".join(
+                    "<tr>"
+                    f"<th>{html.escape(game)}</th>"
+                    + (
+                        f"<td>{html.escape(run.status)}</td>"
+                        f"<td>{html.escape(str(run.attempts))}</td>"
+                        f"<td>{html.escape(run.puzzle_date)}</td>"
+                        f"<td>{html.escape(_fmt_dt(run.started_at))}</td>"
+                        f"<td>{html.escape(_fmt_dt(run.finished_at))}</td>"
+                        f"<td>{html.escape(run.error or '—')}</td>"
+                        if run is not None
+                        else '<td colspan="6">no run yet</td>'
                     )
+                    + "</tr>"
+                    for game, run in runs.items()
+                )
+                body.append(
+                    '<table class="list"><thead><tr><th>Game</th><th>Status</th>'
+                    "<th>Attempts</th><th>Puzzle date</th><th>Started</th>"
+                    "<th>Finished</th><th>Error</th></tr></thead>"
+                    f"<tbody>{run_rows}</tbody></table>"
                 )
             if puzzle is not None:
                 body.append("<h2>Latest puzzle</h2>")
@@ -412,6 +437,17 @@ creates the admin account; afterwards only that address can sign in.</p>
                         ]
                     )
                 )
+            if wordle_latest is not None:
+                body.append("<h2>Latest Wordle puzzle</h2>")
+                body.append(
+                    _kv_table(
+                        [
+                            ("Date", wordle_latest.print_date),
+                            ("Puzzle number", str(wordle_latest.puzzle_number)),
+                            ("Editor", wordle_latest.editor),
+                        ]
+                    )
+                )
 
         csrf = admin_csrf_token(state.settings.jwt_secret, ctx.session.id)
         body.append("<h2>Manual trigger</h2>")
@@ -421,8 +457,9 @@ creates the admin account; afterwards only that address can sign in.</p>
             '<label>Puzzle date <input type="date" name="date"></label>'
             '<button type="submit">Run scrape now</button>'
             "</form>"
-            '<p class="muted">Leave the date empty to scrape Melbourne '
-            "today.</p>"
+            f'<p class="muted">Leave the date empty to scrape the current '
+            f"puzzle day (it rolls over at {state.settings.scrape_hour:02d}:00 "
+            f"{state.settings.puzzle_timezone}).</p>"
         )
         body.append("<h2>Session</h2>")
         body.append(
@@ -480,16 +517,23 @@ creates the admin account; afterwards only that address can sign in.</p>
             except ValueError:
                 return _admin_error("date must be YYYY-MM-DD")
         else:
-            target = scraper.melbourne_today(
-                state.clock, state.settings.puzzle_timezone
+            # D35 (W1b cycle 3 class fix): the puzzle day starts at the scrape
+            # hour, not midnight. Between 00:00 and the roll the active puzzle
+            # is YESTERDAY's, so the default target must resolve through
+            # ``puzzle_day`` — ``melbourne_today`` would scrape the wrong day
+            # in that window. An explicitly typed date is a deliberate
+            # override and stays unchanged.
+            target = scraper.puzzle_day(
+                state.clock, state.settings.puzzle_timezone, state.settings.scrape_hour
             )
 
         # Runs through the *injected* client factory (create_app seam), reuses
-        # the Stage A3 job so the ScrapeRun row + failure alert (D8) behave
-        # exactly like the scheduled run.
+        # the Stage A3 job so both games are scraped (W1b), the per-game
+        # ScrapeRun rows + failure alerts (D8) behave exactly like the
+        # scheduled run.
         client = state.client_factory()
         try:
-            result = await jobs.run_daily_scrape(
+            results = await jobs.run_daily_scrape(
                 state.session_factory,
                 client,
                 state.mailer,
@@ -503,7 +547,9 @@ creates the admin account; afterwards only that address can sign in.</p>
         finally:
             await client.aclose()
 
-        if result is not None:
+        # W1b: success only when NO game failed; the dashboard shows the
+        # per-game detail either way.
+        if results and all(result is not None for result in results.values()):
             return RedirectResponse(
                 f"/admin?result=success&date={target.isoformat()}", status_code=303
             )
@@ -533,24 +579,53 @@ creates the admin account; afterwards only that address can sign in.</p>
                     )
                 ).all()
             )
+            # W1b: minimal Wordle view (dates + puzzle numbers); the expanded
+            # Wordle admin is a follow-up card.
+            wordle_puzzles = (
+                await session.execute(
+                    select(models.WordlePuzzle)
+                    .order_by(models.WordlePuzzle.print_date.desc())
+                )
+            ).scalars().all()
 
-        if not puzzles:
+        if not puzzles and not wordle_puzzles:
             body = "<p>Nothing scraped yet.</p>"
         else:
-            rows = "".join(
-                "<tr>"
-                f'<td><a href="/admin/puzzles/{html.escape(p.print_date)}">'
-                f"{html.escape(p.print_date)}</a></td>"
-                f"<td>{html.escape(str(p.nyt_id))}</td>"
-                f"<td>{counts.get(p.id, 0)}</td>"
-                "</tr>"
-                for p in puzzles
-            )
-            body = (
-                '<table class="list"><thead><tr><th>Date</th><th>NYT id</th>'
-                "<th>Categories</th></tr></thead>"
-                f"<tbody>{rows}</tbody></table>"
-            )
+            if puzzles:
+                rows = "".join(
+                    "<tr>"
+                    f'<td><a href="/admin/puzzles/{html.escape(p.print_date)}">'
+                    f"{html.escape(p.print_date)}</a></td>"
+                    f"<td>{html.escape(str(p.nyt_id))}</td>"
+                    f"<td>{counts.get(p.id, 0)}</td>"
+                    "</tr>"
+                    for p in puzzles
+                )
+                body = (
+                    "<h2>Connections</h2>"
+                    '<table class="list"><thead><tr><th>Date</th><th>NYT id</th>'
+                    "<th>Categories</th></tr></thead>"
+                    f"<tbody>{rows}</tbody></table>"
+                )
+            else:
+                body = "<p>No Connections puzzles yet.</p>"
+            if wordle_puzzles:
+                wordle_rows = "".join(
+                    "<tr>"
+                    f"<td>{html.escape(w.print_date)}</td>"
+                    f"<td>{html.escape(str(w.puzzle_number))}</td>"
+                    f"<td>{html.escape(w.editor)}</td>"
+                    "</tr>"
+                    for w in wordle_puzzles
+                )
+                body += (
+                    "<h2>Wordle</h2>"
+                    '<table class="list"><thead><tr><th>Date</th>'
+                    "<th>Puzzle number</th><th>Editor</th></tr></thead>"
+                    f"<tbody>{wordle_rows}</tbody></table>"
+                )
+            else:
+                body += "<p>No Wordle puzzles yet.</p>"
         return _no_body_for_head(request, HTMLResponse(_page("Puzzles", body)))
 
     @router.api_route("/admin/puzzles/{date}", methods=["GET", "HEAD"])

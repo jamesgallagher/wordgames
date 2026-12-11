@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app import api, http as http_module, releases, scraper
+from app import api, http as http_module, models, releases, scraper
 from app.main import create_app
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -90,7 +90,7 @@ async def test_games_registry_shape(api_env):
     assert data["registry_version"] == api.REGISTRY_VERSION
     games = data["games"]
     assert isinstance(games, list)
-    assert [g["key"] for g in games] == ["connections", "trails"]  # Trails appended (D37)
+    assert [g["key"] for g in games] == ["connections", "wordle", "trails"]
     connections = games[0]
     assert connections["key"] == "connections"
     assert connections["name"] == "Connections"
@@ -98,8 +98,23 @@ async def test_games_registry_shape(api_env):
     # Future games are additive: each entry carries its own endpoints.
     assert connections["endpoints"]["puzzle"] == "/api/puzzle/{date}"
     assert connections["endpoints"]["hint"] == "/api/hint/{date}"
-    trails = games[1]
-    assert trails["available"] is True
+    # W1b: Wordle is appended (Connections stays first).
+    wordle = games[1]
+    assert wordle == {
+        "key": "wordle",
+        "name": "Wordle",
+        "description": "Guess the word in six tries",
+        "available": True,
+        "endpoints": {
+            "puzzle": "/api/wordle/{date}",
+            "hint": "/api/wordle/{date}/hint",
+        },
+    }
+    assert "day_roll_hour" in data
+    # D42: Trails is appended after Wordle and shows as "Coming soon"
+    # until its app screens ship.
+    trails = games[2]
+    assert trails["available"] is False
     assert trails["endpoints"] == {
         "puzzle": "/api/trails/{date}",
         "hint": "/api/trails/{date}/hint",
@@ -177,6 +192,300 @@ async def test_hint_artwork_served_from_images_dir(api_env):
 async def test_hint_missing_date_404(api_env):
     response = await api_env.client.get("/api/hint/2026-12-10")
     assert response.status_code == 404
+
+
+# --- Wordle endpoints (W1b) ------------------------------------------------------
+# WordlePuzzle rows are seeded DIRECTLY into the app's real temp SQLite (no
+# scrape needed — the endpoints only read); the artwork file is written to the
+# images dir so the image route serves a real file.
+
+WORDLE_HINTS = {
+    "hints": [
+        {"clue": "Give me a consonant", "answer": "C"},
+        {"clue": "Give me a vowel", "answer": "I"},
+    ],
+    "spoiler": {"word": "ZILCH", "text": "Today's word is ZILCH, nothing or zero."},
+}
+
+
+async def _seed_wordle(
+    env,
+    print_date: str = "2026-12-09",
+    solution: str = "ZILCH",
+    puzzle_number: int = 2001,
+    nyt_id: int = 2383,
+    editor: str = "Sam",
+    hints: dict | None = None,
+    artwork: bytes | None = JPEG_BYTES,
+    artwork_name: str = "11wordle-review-art-2001-mediumSquareAt3X.jpg",
+) -> str:
+    """Seed one WordlePuzzle row (real SQLite) + optional artwork file;
+    returns the stored ``artwork_path``."""
+    artwork_path = None
+    if artwork is not None:
+        env.images_dir.mkdir(parents=True, exist_ok=True)
+        path = env.images_dir / artwork_name
+        path.write_bytes(artwork)
+        artwork_path = str(path)
+    async with env.state.session_factory() as session:
+        session.add(
+            models.WordlePuzzle(
+                print_date=print_date,
+                solution=solution,
+                puzzle_number=puzzle_number,
+                nyt_id=nyt_id,
+                editor=editor,
+                hints_json=json.dumps(hints if hints is not None else WORDLE_HINTS),
+                artwork_path=artwork_path or "",
+                artwork_rendition="mediumSquareAt3X",
+                artwork_credit="Jordan",
+            )
+        )
+        await session.commit()
+    return artwork_path or ""
+
+
+async def test_wordle_today_returns_seeded_puzzle(api_env):
+    await _seed_wordle(api_env)
+    response = await api_env.client.get("/api/wordle/today")
+    assert response.status_code == 200
+    assert response.json() == {
+        "date": "2026-12-09",
+        "puzzle_number": 2001,
+        "editor": "Sam",
+        "solution": "ZILCH",
+        "nyt_id": 2383,
+    }
+
+
+async def test_wordle_by_date_matches_today(api_env):
+    await _seed_wordle(api_env)
+    today = await api_env.client.get("/api/wordle/today")
+    explicit = await api_env.client.get("/api/wordle/2026-12-09")
+    assert explicit.status_code == 200
+    assert explicit.json() == today.json()
+
+
+async def test_wordle_missing_date_is_404(api_env):
+    response = await api_env.client.get("/api/wordle/2026-12-10")
+    assert response.status_code == 404
+    response = await api_env.client.get("/api/wordle/today")
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("bad", ["not-a-date", "2026-12-9", "2026-13-40", "20261209"])
+async def test_wordle_malformed_dates_are_422(api_env, bad):
+    for path in (f"/api/wordle/{bad}", f"/api/wordle/{bad}/hint", f"/api/wordle/{bad}/image"):
+        response = await api_env.client.get(path)
+        assert response.status_code == 422, path
+
+
+async def test_wordle_hint_returns_clues_spoiler_and_image_url(api_env):
+    await _seed_wordle(api_env)
+    response = await api_env.client.get("/api/wordle/2026-12-09/hint")
+    assert response.status_code == 200
+    assert response.json() == {
+        "date": "2026-12-09",
+        "hints": WORDLE_HINTS["hints"],
+        "spoiler": WORDLE_HINTS["spoiler"],
+        "image_url": "/api/wordle/2026-12-09/image",
+    }
+
+
+async def test_wordle_hint_image_url_none_when_artwork_file_missing(api_env):
+    # Row present but the artwork file was never downloaded (or is gone).
+    await _seed_wordle(api_env, artwork=None)
+    response = await api_env.client.get("/api/wordle/2026-12-09/hint")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["image_url"] is None
+    assert data["hints"] == WORDLE_HINTS["hints"]
+
+
+async def test_wordle_hint_missing_date_404(api_env):
+    response = await api_env.client.get("/api/wordle/2026-12-10/hint")
+    assert response.status_code == 404
+
+
+async def test_wordle_image_served_from_images_dir(api_env):
+    await _seed_wordle(api_env)
+    response = await api_env.client.get("/api/wordle/2026-12-09/image")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/")
+    assert response.content == JPEG_BYTES
+
+
+async def test_wordle_image_missing_file_or_row_is_404(api_env):
+    # No row at all.
+    assert (await api_env.client.get("/api/wordle/2026-12-10/image")).status_code == 404
+    # Row present, file missing.
+    await _seed_wordle(api_env, print_date="2026-12-09", artwork=None)
+    response = await api_env.client.get("/api/wordle/2026-12-09/image")
+    assert response.status_code == 404
+    # Row present, file deleted after seeding.
+    path = await _seed_wordle(api_env, print_date="2026-12-10")
+    Path(path).unlink()
+    response = await api_env.client.get("/api/wordle/2026-12-10/image")
+    assert response.status_code == 404
+
+
+# --- leaderboard per-game (W1b) ------------------------------------------------------
+
+ALEX = "player-alex-0001"
+SAM = "player-sam-00002"
+
+
+def _result(player=ALEX, name="Alex", stars=5, solved=True, seconds=300, **extra):
+    body = {"player_id": player, "name": name, "stars": stars, "solved": solved, "seconds": seconds}
+    body.update(extra)
+    return body
+
+
+async def test_submit_without_game_defaults_to_connections(api_env):
+    """The deployed 0.2.0 app sends no ``game`` — it must keep working."""
+    response = await api_env.client.post("/api/leaderboard/2026-12-09", json=_result())
+    assert response.status_code == 200
+    [entry] = response.json()["entries"]
+    assert entry["name"] == "Alex"
+    # Default board (connections) shows it; the wordle board does not.
+    con = (await api_env.client.get("/api/leaderboard/today")).json()
+    assert [e["name"] for e in con["entries"]] == ["Alex"]
+    con_explicit = (await api_env.client.get("/api/leaderboard/today?game=connections")).json()
+    assert con_explicit == con
+    wor = (await api_env.client.get("/api/leaderboard/today?game=wordle")).json()
+    assert wor["entries"] == []
+
+
+async def test_wordle_submit_is_isolated_from_connections(api_env):
+    response = await api_env.client.post(
+        "/api/leaderboard/2026-12-09", json=_result(player=SAM, name="Sam", stars=3, seconds=120, game="wordle")
+    )
+    assert response.status_code == 200
+    [entry] = response.json()["entries"]
+    assert (entry["name"], entry["stars"], entry["seconds"]) == ("Sam", 3, 120)
+
+    wor = (await api_env.client.get("/api/leaderboard/today?game=wordle")).json()
+    assert [e["name"] for e in wor["entries"]] == ["Sam"]
+    # Connections board (default and explicit) stays empty.
+    con = (await api_env.client.get("/api/leaderboard/today")).json()
+    assert con["entries"] == []
+    con_explicit = (await api_env.client.get("/api/leaderboard/today?game=connections")).json()
+    assert con_explicit["entries"] == []
+
+
+async def test_first_result_stands_per_date_and_game(api_env):
+    # Wordle: first result stands even if a better one follows.
+    await api_env.client.post(
+        "/api/leaderboard/2026-12-09", json=_result(stars=3, seconds=400, game="wordle")
+    )
+    again = await api_env.client.post(
+        "/api/leaderboard/2026-12-09", json=_result(stars=5, seconds=10, game="wordle")
+    )
+    assert again.status_code == 200
+    [entry] = again.json()["entries"]
+    assert (entry["stars"], entry["seconds"]) == (3, 400)
+    # Connections: the same player may still submit their first Connections
+    # result — the dup-check is keyed on (date, game).
+    con = await api_env.client.post("/api/leaderboard/2026-12-09", json=_result(stars=5, seconds=300))
+    assert con.status_code == 200
+    [con_entry] = con.json()["entries"]
+    assert (con_entry["stars"], con_entry["seconds"]) == (5, 300)
+
+
+async def test_invalid_game_is_422(api_env):
+    response = await api_env.client.post(
+        "/api/leaderboard/2026-12-09", json=_result(game="strands")
+    )
+    assert response.status_code == 422
+    # Unknown game on a CLOSED date is still a 422 — game validation precedes
+    # the day-closed 409 (review cycle 2, finding 1).
+    response = await api_env.client.post(
+        "/api/leaderboard/2026-12-08", json=_result(game="strands")
+    )
+    assert response.status_code == 422
+    response = await api_env.client.get("/api/leaderboard/today?game=strands")
+    assert response.status_code == 422
+    # Empty string is present-but-unknown, not absent.
+    response = await api_env.client.get("/api/leaderboard/today?game=")
+    assert response.status_code == 422
+    # Nothing was recorded.
+    assert (await api_env.client.get("/api/leaderboard/today")).json()["entries"] == []
+
+
+# --- D35 roll boundary: every "today" decision rolls at the scrape hour -----
+
+
+async def test_today_routes_and_closed_day_roll_at_scrape_hour(api_env):
+    """Class test (W1b cycle 3): ``api._today`` resolves the puzzle day at
+    ``scrape_hour`` (03:00 Melbourne), NOT at midnight (D35).
+
+    Pins the clock to the two instants around the roll on 2026-12-10
+    (AEDT, UTC+11) and exercises every ``_today``-based decision:
+
+    - 02:59 — the calendar date has flipped to the 10th, but the puzzle day
+      is still 2026-12-09 (the seeded fixture): both puzzle ``/today`` routes
+      serve the 9th, ``/api/leaderboard/today`` shows the 9th's board, and a
+      result for the 9th submitted before the roll is ACCEPTED.
+    - 03:00 — the roll happens: the puzzle day is 2026-12-10, the puzzle
+      routes 404 (nothing scraped for the new day yet), the 9th's board is
+      CLOSED (409) and the 10th's first result is accepted.
+    """
+    before_roll = datetime(2026, 12, 9, 15, 59, tzinfo=timezone.utc)  # 02:59 AEDT
+    at_roll = datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc)  # 03:00 AEDT
+
+    # The app learns the roll hour from the registry (D35) — it must equal
+    # the configured scrape hour.
+    games = (await api_env.client.get("/api/games")).json()
+    assert games["day_roll_hour"] == api_env.state.settings.scrape_hour == 3
+
+    # Wordle fixture for 2026-12-09 (Connections fixture is seeded by the
+    # fixture itself); both ``/today`` routes need a row for the resolved day.
+    await _seed_wordle(api_env)
+
+    # --- 02:59: puzzle day is still 2026-12-09 (yesterday's calendar date).
+    api_env.state.clock = lambda: before_roll
+    con = await api_env.client.get("/api/puzzle/today")
+    assert con.status_code == 200
+    assert con.json()["date"] == "2026-12-09"
+    wor = await api_env.client.get("/api/wordle/today")
+    assert wor.status_code == 200
+    assert wor.json()["date"] == "2026-12-09"
+    board = (await api_env.client.get("/api/leaderboard/today")).json()
+    assert board["date"] == "2026-12-09"
+    # A result for the still-active puzzle day is accepted BEFORE the roll.
+    accepted = await api_env.client.post(
+        "/api/leaderboard/2026-12-09", json=_result(player="player-alex-0001")
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["date"] == "2026-12-09"
+    # The next day does not exist yet (the check is equality with the puzzle
+    # day, so a not-yet-rolled day is rejected too).
+    future = await api_env.client.post(
+        "/api/leaderboard/2026-12-10",
+        json=_result(player="player-riley-0003", name="Riley"),
+    )
+    assert future.status_code == 409
+
+    # --- 03:00: the roll — the puzzle day is now 2026-12-10.
+    api_env.state.clock = lambda: at_roll
+    assert (await api_env.client.get("/api/puzzle/today")).status_code == 404
+    assert (await api_env.client.get("/api/wordle/today")).status_code == 404
+    board = (await api_env.client.get("/api/leaderboard/today")).json()
+    assert board["date"] == "2026-12-10"
+    assert board["entries"] == []
+    # Yesterday's board closed at the roll.
+    closed = await api_env.client.post(
+        "/api/leaderboard/2026-12-09",
+        json=_result(player="player-sam-00002", name="Sam"),
+    )
+    assert closed.status_code == 409
+    # The new day accepts its first result.
+    fresh = await api_env.client.post(
+        "/api/leaderboard/2026-12-10",
+        json=_result(player="player-jordan-0004", name="Jordan"),
+    )
+    assert fresh.status_code == 200
+    assert fresh.json()["date"] == "2026-12-10"
 
 
 # --- app version + download -------------------------------------------------------------

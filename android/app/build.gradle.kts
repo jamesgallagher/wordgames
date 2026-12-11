@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.gradle.api.tasks.testing.Test
 import java.io.File
 import java.util.Properties
 
@@ -101,8 +102,8 @@ android {
         applicationId = "io.github.jamesgallagher.wordgames"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         buildConfigField("String", "SERVER_BASE_URL", "\"$serverBaseUrl\"")
     }
 
@@ -137,6 +138,21 @@ android {
             // Robolectric needs merged resources (fixtures + android_all).
             isIncludeAndroidResources = true
         }
+    }
+}
+
+// Windows MAX_PATH (260) is a hard limit on the full path length. Robolectric
+// builds each test's temp dir under java.io.tmpdir and embeds the test-method
+// name in it, so a long method name plus a Room DB name plus SQLite's
+// journal/wal/shm suffixes can exceed 260 and fail with
+// SQLiteCantOpenDatabaseException (robolectric/robolectric#3838). Shortening
+// one DB name only patched one instance; the class fix is to give every
+// Windows unit-test JVM a short temp-dir base so ANY descriptive test name has
+// headroom. Other platforms keep the platform default tmpdir.
+tasks.withType<Test>().configureEach {
+    if (System.getProperty("os.name").lowercase().contains("windows")) {
+        val shortTmpDir = File(System.getProperty("user.home"), "wgt").apply { mkdirs() }
+        systemProperty("java.io.tmpdir", shortTmpDir.absolutePath)
     }
 }
 

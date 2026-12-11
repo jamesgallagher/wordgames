@@ -87,12 +87,14 @@ def ranked(rows: list[Row], player_id: str | None = None) -> list[dict[str, obje
 
 
 async def board(
-    session: AsyncSession, puzzle_date: str, player_id: str | None = None
+    session: AsyncSession, puzzle_date: str, game: str, player_id: str | None = None
 ) -> dict[str, object]:
+    """One game's board for a puzzle day (W1b: per-game — D13/D35)."""
     rows = (
         await session.execute(
             select(models.LeaderboardEntry).where(
-                models.LeaderboardEntry.puzzle_date == puzzle_date
+                models.LeaderboardEntry.puzzle_date == puzzle_date,
+                models.LeaderboardEntry.game == game,
             )
         )
     ).scalars().all()
@@ -109,18 +111,21 @@ async def board(
 async def submit(
     session: AsyncSession,
     puzzle_date: str,
+    game: str,
     player_id: str,
     name: str,
     stars: int,
     solved: bool,
     seconds: int,
 ) -> None:
-    """Record a finished game. A player's first result for the day stands;
-    a repeat (the app retrying after a lost connection) changes nothing."""
+    """Record a finished game (W1b: per-game — D13/D35). A player's first
+    result for the (day, game) stands; a repeat (the app retrying after a
+    lost connection) changes nothing."""
     existing = (
         await session.execute(
             select(models.LeaderboardEntry).where(
                 models.LeaderboardEntry.puzzle_date == puzzle_date,
+                models.LeaderboardEntry.game == game,
                 models.LeaderboardEntry.player_id == player_id,
             )
         )
@@ -130,6 +135,7 @@ async def submit(
     session.add(
         models.LeaderboardEntry(
             puzzle_date=puzzle_date,
+            game=game,
             player_id=player_id,
             name=name,
             stars=stars,

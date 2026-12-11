@@ -69,7 +69,7 @@ def create_app(
         app.state.engine = engine
         app.state.session_factory = db.make_session_factory(engine)
         app.state.settings = settings
-        app.state.clock = clock_factory  # callable seam (melbourne_today, TTLs)
+        app.state.clock = clock_factory  # callable seam (puzzle_day, TTLs)
         # Stage A4b: the outbound client factory seam, so the admin manual
         # scrape trigger builds its own client (and closes it afterwards).
         app.state.client_factory = client_factory
@@ -125,7 +125,7 @@ def create_app(
     app.include_router(auth.create_auth_router())
     app.include_router(api.create_api_router())
     app.include_router(admin.create_admin_router())
-    # Trails (D37): public board/hint endpoints and the admin theme bank/queue.
+    # Trails (D42): public board/hint endpoints and the admin theme bank/queue.
     app.include_router(trails_api.create_trails_router())
     app.include_router(trails_admin.create_trails_admin_router())
 

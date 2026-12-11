@@ -335,6 +335,26 @@ class ConnectionsGameTest {
     }
 
     @Test
+    fun `every solved Connections state keeps at least one star`() {
+        // Rule-6 class guard for the zero-star-win defect class: the same bug
+        // was fixed in WordleGame.starsFor (a solved game is floored at 1 star).
+        // A Connections win can carry 0–3 mistakes (the 4th mistake loses,
+        // MAX_MISTAKES=4) with or without the hint; the star rule must floor a
+        // solved game at 1 so no future rule change can reintroduce a zero-star
+        // win — the leaderboard server rejects a solved game with 0 stars.
+        for (mistakes in 0 until ConnectionsGame.MAX_MISTAKES) {
+            for (hintUsed in listOf(false, true)) {
+                val stars =
+                    ConnectionsGame.starsFor(lost = false, mistakes = mistakes, hintUsed = hintUsed)
+                assertTrue(
+                    "a solved game with $mistakes mistakes and hintUsed=$hintUsed must keep >= 1 star, got $stars",
+                    stars >= 1,
+                )
+            }
+        }
+    }
+
+    @Test
     fun `opening the hint after the game is over costs nothing`() {
         val game = newGame()
         submitWrongGuesses(game, 4)

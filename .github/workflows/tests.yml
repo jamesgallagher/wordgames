@@ -83,7 +83,7 @@ jobs:
   android-tests:
     name: android gradlew test
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45 # raised from 30 to fit the x5 flakiness loop below
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,3 +128,22 @@ jobs:
       - name: Run Android unit tests
         working-directory: android
         run: ./gradlew test --console=plain
+
+      - name: ViewModel tests x5 (flakiness regression guard)
+        # The W4+W5 determinism fix (MainDispatcherRule) must hold across
+        # repeated cold runs: run the nine converted ViewModel test classes
+        # 5 times with --rerun-tasks — the seven *ViewModelTest classes plus
+        # LeaderboardGameKeyingTest and UpdateGameplayDeferralTest, which do
+        # not carry the ViewModelTest suffix. Any single failing run fails
+        # the job: no retries, no masking (AGENTS.md test rules).
+        working-directory: android
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5; do
+            echo "=== ViewModel flakiness run $i/5 ==="
+            ./gradlew :app:testDebugUnitTest \
+              --tests "*ViewModelTest" \
+              --tests "*LeaderboardGameKeyingTest" \
+              --tests "*UpdateGameplayDeferralTest" \
+              --rerun-tasks --console=plain
+          done

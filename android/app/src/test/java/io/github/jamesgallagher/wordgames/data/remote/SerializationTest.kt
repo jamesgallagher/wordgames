@@ -1,5 +1,7 @@
 package io.github.jamesgallagher.wordgames.data.remote
 
+import io.github.jamesgallagher.wordgames.data.WordGamesJson
+import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.testing.TestFixtures
 import org.junit.Assert.assertEquals
@@ -136,5 +138,85 @@ class SerializationTest {
         assertEquals(2, domain.versionCode)
         assertEquals("app-release.apk", domain.file)
         assertEquals(1234567L, domain.sizeBytes)
+    }
+
+    // ------------------------------------------------------------------
+    // Wordle DTOs (W1b server shape / W2 app foundation): real parser runs,
+    // snake_case keys map, unknown fields are ignored (AGENTS.md D26).
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `wordle puzzle fixture parses snake_case keys and maps to domain`() {
+        val puzzle = TestFixtures.wordle()
+        assertEquals("2026-12-09", puzzle.date)
+        assertEquals(2001, puzzle.puzzleNumber)
+        assertEquals("Sam", puzzle.editor)
+        assertEquals("ZILCH", puzzle.solution)
+        assertEquals(2383, puzzle.nytId)
+        val domain = puzzle.toDomain()
+        assertEquals("2026-12-09", domain.date)
+        assertEquals(2001, domain.puzzleNumber)
+        assertEquals("Sam", domain.editor)
+        assertEquals("ZILCH", domain.solution)
+        assertEquals(2383, domain.nytId)
+    }
+
+    @Test
+    fun `wordle hint fixture maps clues, spoiler and artwork url to domain`() {
+        val hint = TestFixtures.wordleHint()
+        assertEquals("2026-12-09", hint.date)
+        assertEquals("/api/wordle/2026-12-09/image", hint.imageUrl)
+        val domain = hint.toDomain()
+        assertEquals("2026-12-09", domain.date)
+        // Clues keep the server's document order.
+        assertEquals(listOf("C", "I"), domain.hints.map { it.answer })
+        assertEquals(listOf("Give me a consonant", "Give me a vowel"), domain.hints.map { it.clue })
+        assertEquals("ZILCH", domain.spoiler.word)
+        assertEquals("Today's word is ZILCH, nothing or zero.", domain.spoiler.text)
+        assertEquals("/api/wordle/2026-12-09/image", domain.imageUrl)
+    }
+
+    @Test
+    fun `a wordle hint with no artwork maps a null image url`() {
+        val domain = TestFixtures.wordleHint().copy(imageUrl = null).toDomain()
+        assertNull(domain.imageUrl)
+    }
+
+    @Test
+    fun `the leaderboard submit request carries the game key for wordle and stays connections-default otherwise`() {
+        // Wordle sends game:"wordle" (W1b server contract).
+        val wordleRequest = LeaderboardSubmitRequest(
+            playerId = "player-alex-0001",
+            name = "Alex",
+            stars = 3,
+            solved = true,
+            seconds = 120,
+            game = "wordle",
+        )
+        val wordleJson = WordGamesJson.json.encodeToString(
+            LeaderboardSubmitRequest.serializer(),
+            wordleRequest,
+        )
+        assertTrue(wordleJson.contains("\"game\":\"wordle\""))
+
+        // Connections leaves the game absent (null) → the server defaults to
+        // connections; the deployed 0.2.0 behaviour is preserved.
+        val connectionsRequest = LeaderboardSubmitRequest(
+            playerId = "player-alex-0001",
+            name = "Alex",
+            stars = 5,
+            solved = true,
+            seconds = 300,
+        )
+        val connectionsJson = WordGamesJson.json.encodeToString(
+            LeaderboardSubmitRequest.serializer(),
+            connectionsRequest,
+        )
+        // Connections leaves the game absent: kotlinx omits a property whose
+        // value equals its default (encodeDefaults=false), so the wire is
+        // byte-identical to the deployed 0.2.0 request (no `game` field) and
+        // the server defaults to connections — the shipped behaviour is kept.
+        assertFalse(connectionsJson.contains("\"game\""))
+        assertFalse(connectionsJson.contains("wordle"))
     }
 }

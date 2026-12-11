@@ -3,7 +3,7 @@ package io.github.jamesgallagher.wordgames.domain.game
 import kotlin.math.abs
 
 /*
- * Trails game engine (card T3; D37; research/trails-plan.md §1, §2, §7.1, §8).
+ * Trails game engine (card T3; D42; research/trails-plan.md §1, §2, §7.1, §8).
  *
  * Pure Kotlin, no Android: every rule here is unit-tested for real (D26).
  * The screen feeds taps and drags in and renders [TrailsGameState]; stars,
@@ -83,7 +83,7 @@ data class TrailsGameState(
     val hint: ActiveHint? = null,
     /** Earned hints spent (each level counts one). Free: never costs a star. */
     val hintsUsed: Int = 0,
-    /** The lightbulb was opened during play: costs one star (D34/D37). */
+    /** The lightbulb was opened during play: costs one star (D34/D42). */
     val bulbUsed: Boolean = false,
     /** The player gave up: all stars break, the game counts as not solved. */
     val gaveUp: Boolean = false,
@@ -265,7 +265,7 @@ class TrailsGame(puzzle: TrailsPuzzle) {
 
     /**
      * The lightbulb was opened. The first open during play cracks one star;
-     * later opens, and any open after the game ends, are free (D34/D37).
+     * later opens, and any open after the game ends, are free (D34/D42).
      * @return true when this call spent the star.
      */
     fun openBulb(): Boolean {
@@ -303,7 +303,7 @@ class TrailsGame(puzzle: TrailsPuzzle) {
         const val MAX_STARS = 5
 
         /**
-         * The Trails star rule (D37, the app's own 5-star system): earned
+         * The Trails star rule (D42, the app's own 5-star system): earned
          * hints are free; the first lightbulb open during play cracks one;
          * giving up breaks all. A finished board therefore scores 5 or 4,
          * always valid for the server (a solved game needs 1–5).

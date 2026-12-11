@@ -7,6 +7,10 @@ import io.github.jamesgallagher.wordgames.domain.HintEntry
 import io.github.jamesgallagher.wordgames.domain.Puzzle
 import io.github.jamesgallagher.wordgames.domain.ReleaseInfo
 import io.github.jamesgallagher.wordgames.domain.Word
+import io.github.jamesgallagher.wordgames.domain.WordleHint
+import io.github.jamesgallagher.wordgames.domain.WordleHintEntry
+import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
+import io.github.jamesgallagher.wordgames.domain.WordleSpoiler
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -51,6 +55,12 @@ data class LeaderboardSubmitRequest(
     val stars: Int,
     val solved: Boolean,
     val seconds: Int,
+    /**
+     * Which board the result lands on (W1b server / W2). Absent → the server
+     * defaults to ``connections`` (the deployed 0.2.0 app sends no ``game`` and
+     * must keep working); Wordle sends ``"wordle"``. An unknown key is a 422.
+     */
+    val game: String? = null,
 )
 
 @Serializable
@@ -100,6 +110,48 @@ data class HintResponse(
 data class HintEntryResponse(
     @SerialName("colour_index") val colourIndex: Int,
     val word: String? = null,
+)
+
+/**
+ * A Wordle puzzle payload (``GET /api/wordle/today`` / ``GET /api/wordle/{date}``;
+ * W1b server). Defensive defaults mirror [PuzzleResponse]: only ``date`` is
+ * required, so a payload missing an optional field never crashes parsing
+ * (``ignoreUnknownKeys`` + ``coerceInputValues`` in [WordGamesJson]).
+ */
+@Serializable
+data class WordlePuzzleResponse(
+    val date: String,
+    @SerialName("puzzle_number") val puzzleNumber: Int = 0,
+    val editor: String? = null,
+    /** UPPERCASE solution (server contract); "" only if the server omits it. */
+    val solution: String = "",
+    @SerialName("nyt_id") val nytId: Int? = null,
+)
+
+/**
+ * A Wordle hint payload (``GET /api/wordle/{date}/hint``; W1b server).
+ * [imageUrl] is ``/api/wordle/{date}/image`` or null (no artwork → hide it).
+ */
+@Serializable
+data class WordleHintResponse(
+    val date: String,
+    val hints: List<WordleHintEntryResponse> = emptyList(),
+    val spoiler: WordleSpoilerResponse? = null,
+    @SerialName("image_url") val imageUrl: String? = null,
+)
+
+/** One clue/answer reveal pair (W1b server: the Wordle Review reveal blocks). */
+@Serializable
+data class WordleHintEntryResponse(
+    val clue: String = "",
+    val answer: String = "",
+)
+
+/** The final reveal: solution word + its definition text (W1b server). */
+@Serializable
+data class WordleSpoilerResponse(
+    val word: String = "",
+    val text: String = "",
 )
 
 /**
@@ -170,4 +222,35 @@ fun VersionResponse.toDomain(): ReleaseInfo = ReleaseInfo(
     file = file,
     sha256 = sha256,
     sizeBytes = sizeBytes,
+)
+
+// ---------------------------------------------------------------------------
+// Wordle DTO → domain mapping (W2). Hints keep the server's document order
+// (no re-sorting — the review's clues are already in reveal order); a missing
+// spoiler degrades to an empty one rather than crashing (defensive style).
+// ---------------------------------------------------------------------------
+
+fun WordlePuzzleResponse.toDomain(): WordlePuzzle = WordlePuzzle(
+    date = date,
+    puzzleNumber = puzzleNumber,
+    editor = editor,
+    solution = solution,
+    nytId = nytId,
+)
+
+fun WordleHintResponse.toDomain(): WordleHint = WordleHint(
+    date = date,
+    hints = hints.map { it.toDomain() },
+    spoiler = spoiler?.toDomain() ?: WordleSpoiler(word = "", text = ""),
+    imageUrl = imageUrl,
+)
+
+fun WordleHintEntryResponse.toDomain(): WordleHintEntry = WordleHintEntry(
+    clue = clue,
+    answer = answer,
+)
+
+fun WordleSpoilerResponse.toDomain(): WordleSpoiler = WordleSpoiler(
+    word = word,
+    text = text,
 )

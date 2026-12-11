@@ -14,6 +14,7 @@ runs. The failure path uses a fixed date with no recorded fixture.
 """
 
 import hashlib
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -24,7 +25,7 @@ import jwt as pyjwt
 import pytest
 from sqlalchemy import select
 
-from app import admin, auth, models, releases, scraper
+from app import admin, auth, models, releases, scraper, wordle
 from app.main import create_app
 from app.mailer import create_mailer
 
@@ -45,13 +46,32 @@ _CSRF_RE = re.compile(r'name="csrf_token" value="([0-9a-f]+)"')
 
 
 def _mock_client() -> httpx.AsyncClient:
-    """MockTransport client serving the recorded fixtures (test_api pattern)."""
+    """MockTransport client serving the recorded fixtures (test_api pattern).
+
+    W1b: serves BOTH games for the fixture date — Connections (puzzle JSON +
+    companion + artwork) and Wordle (svc JSON pinned to the fixture date +
+    the recorded Wordle Review + its artwork).
+    """
     from datetime import date as _date
 
     puzzle_bytes = (FIXTURES / "connections-2026-12-09.json").read_bytes()
     companion_bytes = (FIXTURES / "companion-2026-12-09.html").read_bytes()
+    review_bytes = (FIXTURES / "wordle-review-2001.html").read_bytes()
     artwork_url = scraper.parse_companion(companion_bytes.decode("utf-8")).artwork_url
+    wordle_artwork_url = wordle.parse_wordle_review(review_bytes.decode("utf-8")).artwork_url
     fixture_date = _date(2026, 12, 9)
+    # The recorded Wordle fixture is for 2026-12-11; pin ``print_date`` to the
+    # fixture date the manual trigger targets (solution stays "zilch" so the
+    # review's spoiler cross-check passes).
+    wordle_payload = json.dumps(
+        {
+            "id": 2383,
+            "solution": "zilch",
+            "print_date": fixture_date.isoformat(),
+            "days_since_launch": 2001,
+            "editor": "Sam",
+        }
+    ).encode("utf-8")
     routes = {
         scraper.puzzle_url(fixture_date): (200, puzzle_bytes),
         scraper.companion_url(fixture_date, scraper.companion_number(fixture_date)): (
@@ -59,6 +79,9 @@ def _mock_client() -> httpx.AsyncClient:
             companion_bytes,
         ),
         artwork_url: (200, JPEG_BYTES),
+        wordle.wordle_puzzle_url(fixture_date): (200, wordle_payload),
+        wordle.wordle_review_url(2001, fixture_date): (200, review_bytes),
+        wordle_artwork_url: (200, JPEG_BYTES),
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -159,6 +182,16 @@ async def _scrape_fixture_into_db(env) -> None:
 
     async with env.state.session_factory() as session:
         await scraper.scrape_date(
+            session, _mock_client(), _date(2026, 12, 9), env.images_dir
+        )
+
+
+async def _scrape_wordle_fixture_into_db(env) -> None:
+    """W1b: scrape the recorded Wordle fixture into the app's real DB."""
+    from datetime import date as _date
+
+    async with env.state.session_factory() as session:
+        await wordle.scrape_wordle_date(
             session, _mock_client(), _date(2026, 12, 9), env.images_dir
         )
 
@@ -385,27 +418,37 @@ async def test_manual_trigger_scrapes_fixture_and_writes_scrape_run(admin_env):
         "/admin/scrape", data={"csrf_token": csrf, "date": PUZZLE_DATE}
     )
     assert response.status_code == 303
+    # W1b: success only when NO game failed — both fixtures are served, so
+    # both games succeed.
     assert response.headers["location"] == f"/admin?result=success&date={PUZZLE_DATE}"
 
-    # A ScrapeRun row was written (real DB), and the puzzle persisted.
+    # A ScrapeRun row PER GAME was written (real DB), and both puzzles
+    # persisted.
     async with admin_env.state.session_factory() as session:
-        run = (
-            await session.execute(
-                select(models.ScrapeRun).order_by(models.ScrapeRun.id.desc())
-            )
-        ).scalars().first()
+        runs = (
+            await session.execute(select(models.ScrapeRun))
+        ).scalars().all()
         puzzle = (
             await session.execute(select(models.Puzzle))
         ).scalar_one_or_none()
-    assert run is not None
-    assert run.status == "success"
-    assert run.attempts == 1
-    assert run.puzzle_date == PUZZLE_DATE
-    assert run.error is None
+        wordle_row = (
+            await session.execute(select(models.WordlePuzzle))
+        ).scalar_one_or_none()
+    by_game = {run.game: run for run in runs}
+    assert set(by_game) == {"connections", "wordle"}
+    for game in ("connections", "wordle"):
+        run = by_game[game]
+        assert run.status == "success"
+        assert run.attempts == 1
+        assert run.puzzle_date == PUZZLE_DATE
+        assert run.error is None
     assert puzzle is not None
     assert puzzle.nyt_id == 1399
+    assert wordle_row is not None
+    assert wordle_row.solution == "ZILCH"
+    assert wordle_row.puzzle_number == 2001
 
-    # The dashboard now shows the run + puzzle summary.
+    # The dashboard now shows the per-game runs + puzzle summaries.
     response = await admin_env.client.get("/admin")
     assert response.status_code == 200
     assert "success" in response.text
@@ -413,22 +456,33 @@ async def test_manual_trigger_scrapes_fixture_and_writes_scrape_run(admin_env):
     assert "1399" in response.text
     # Latest puzzle summary shows the category count (4).
     assert ">4</td>" in response.text
+    # W1b: per-game run rows + the Wordle summary (solution omitted).
+    assert "<th>connections</th>" in response.text
+    assert "<th>wordle</th>" in response.text
+    assert ">2001</td>" in response.text
+    assert "ZILCH" not in response.text
 
 
-async def test_manual_trigger_default_date_is_melbourne_today(admin_env):
-    """No date field → the scrape targets ``melbourne_today(clock)``.
+async def test_manual_trigger_default_date_is_puzzle_day(admin_env):
+    """No date field → the scrape targets ``puzzle_day(clock, tz, scrape_hour)``.
 
-    The clock seam is pinned (after sign-in — JWT ``exp`` is verified against
-    real wall-clock time) to an instant whose Melbourne date is the recorded
-    fixture date, so the empty-date path is fully deterministic: it succeeds
-    against the fixture instead of depending on what day the suite runs.
+    D35 (W1b cycle 3 class fix): the puzzle day starts at the scrape hour, not
+    at midnight, so the default target is resolved through ``puzzle_day`` —
+    never ``melbourne_today`` (which flips at midnight and would scrape the
+    wrong day between 00:00 and the roll). The clock seam is pinned (after
+    sign-in — JWT ``exp`` is verified against real wall-clock time) to an
+    instant whose puzzle day is the recorded fixture date, so the empty-date
+    path is fully deterministic: it succeeds against the fixture instead of
+    depending on what day the suite runs.
     """
     await _sign_in(admin_env)
     fixed = datetime(2026, 12, 9, 0, 0, tzinfo=timezone.utc)  # 11:00 AEDT
     admin_env.state.clock = lambda: fixed
     assert (
-        scraper.melbourne_today(
-            lambda: fixed, admin_env.settings.puzzle_timezone
+        scraper.puzzle_day(
+            lambda: fixed,
+            admin_env.settings.puzzle_timezone,
+            admin_env.settings.scrape_hour,
         ).isoformat()
         == PUZZLE_DATE
     )
@@ -441,22 +495,109 @@ async def test_manual_trigger_default_date_is_melbourne_today(admin_env):
     assert response.headers["location"] == f"/admin?result=success&date={PUZZLE_DATE}"
 
     async with admin_env.state.session_factory() as session:
-        run = (
-            await session.execute(
-                select(models.ScrapeRun).order_by(models.ScrapeRun.id.desc())
-            )
-        ).scalars().first()
-    assert run is not None
-    assert run.puzzle_date == PUZZLE_DATE
-    assert run.status == "success"
+        runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
+    # W1b: both games ran for the puzzle-day target.
+    assert {run.game for run in runs} == {"connections", "wordle"}
+    for run in runs:
+        assert run.puzzle_date == PUZZLE_DATE
+        assert run.status == "success"
+
+
+async def test_manual_trigger_default_date_before_roll_targets_previous_day(admin_env):
+    """Class test (D35 roll boundary): 02:59 Melbourne → YESTERDAY's puzzle day.
+
+    Melbourne 2026-12-10 02:59 AEDT == 2026-12-09 15:59 UTC: the *calendar*
+    date has already flipped to 2026-12-10, but the active puzzle day is
+    still 2026-12-09 — the recorded fixture date. The manual trigger's
+    default target must be the puzzle day, so the scrape succeeds against
+    the fixture. Under the old ``melbourne_today`` default this window would
+    target 2026-12-10 (no fixture) and fail — this test pins the fix.
+    """
+    await _sign_in(admin_env)
+    fixed = datetime(2026, 12, 9, 15, 59, tzinfo=timezone.utc)  # 02:59 AEDT Dec 10
+    admin_env.state.clock = lambda: fixed
+    # The calendar date has flipped; the puzzle day has NOT (roll hour 3).
+    assert (
+        scraper.melbourne_today(lambda: fixed, admin_env.settings.puzzle_timezone).isoformat()
+        == "2026-12-10"
+    )
+    assert (
+        scraper.puzzle_day(
+            lambda: fixed,
+            admin_env.settings.puzzle_timezone,
+            admin_env.settings.scrape_hour,
+        ).isoformat()
+        == PUZZLE_DATE
+    )
+
+    csrf = await _csrf_from_page(admin_env, "/admin")
+    response = await admin_env.client.post("/admin/scrape", data={"csrf_token": csrf})
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/admin?result=success&date={PUZZLE_DATE}"
+
+    # The ScrapeRun rows (real DB) and both puzzles carry the PUZZLE day.
+    async with admin_env.state.session_factory() as session:
+        runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
+        puzzle = (await session.execute(select(models.Puzzle))).scalar_one_or_none()
+        wordle_row = (await session.execute(select(models.WordlePuzzle))).scalar_one_or_none()
+    assert {run.game for run in runs} == {"connections", "wordle"}
+    for run in runs:
+        assert run.puzzle_date == PUZZLE_DATE
+        assert run.status == "success"
+    assert puzzle is not None
+    assert puzzle.print_date == PUZZLE_DATE
+    assert wordle_row is not None
+    assert wordle_row.print_date == PUZZLE_DATE
+
+
+async def test_manual_trigger_default_date_at_roll_targets_new_day(admin_env):
+    """Class test (D35 roll boundary): 03:00 Melbourne → the NEW puzzle day.
+
+    Melbourne 2026-12-10 03:00 AEDT == 2026-12-09 16:00 UTC: the roll has
+    happened, so the default target advances to 2026-12-10. No fixture
+    exists for that date, so the trigger must fail *for 2026-12-10* — the
+    redirect and the per-game ScrapeRun rows record the rolled-over target,
+    proving the resolution follows ``puzzle_day`` through the roll.
+    """
+    await _sign_in(admin_env)
+    fixed = datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc)  # 03:00 AEDT Dec 10
+    admin_env.state.clock = lambda: fixed
+    # At the roll the puzzle day and the calendar date coincide.
+    assert (
+        scraper.puzzle_day(
+            lambda: fixed,
+            admin_env.settings.puzzle_timezone,
+            admin_env.settings.scrape_hour,
+        ).isoformat()
+        == "2026-12-10"
+    )
+    assert (
+        scraper.melbourne_today(lambda: fixed, admin_env.settings.puzzle_timezone).isoformat()
+        == "2026-12-10"
+    )
+
+    csrf = await _csrf_from_page(admin_env, "/admin")
+    response = await admin_env.client.post("/admin/scrape", data={"csrf_token": csrf})
+    assert response.status_code == 303
+    assert response.headers["location"] == "/admin?result=failed&date=2026-12-10"
+
+    async with admin_env.state.session_factory() as session:
+        runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
+    # W1b: BOTH games were attempted for the rolled-over target.
+    by_game = {run.game: run for run in runs}
+    assert set(by_game) == {"connections", "wordle"}
+    for run in runs:
+        assert run.puzzle_date == "2026-12-10"
+        assert run.status == "failed"
 
 
 async def test_manual_trigger_failure_records_failed_run_and_redirect(admin_env):
     """A fixed date with no recorded fixture fails deterministically.
 
     Asserts the whole failure path — the redirect carries ``result=failed``,
-    the ScrapeRun row records ``status="failed"`` with every attempt and the
-    last error text — with no dependence on today's date.
+    a ``ScrapeRun`` row PER GAME records ``status="failed"`` with every
+    attempt and the last error text (W1b) — with no dependence on today's
+    date.
     """
     await _sign_in(admin_env)
     csrf = await _csrf_from_page(admin_env, "/admin")
@@ -469,18 +610,21 @@ async def test_manual_trigger_failure_records_failed_run_and_redirect(admin_env)
     )
 
     async with admin_env.state.session_factory() as session:
-        run = (
-            await session.execute(
-                select(models.ScrapeRun).order_by(models.ScrapeRun.id.desc())
-            )
-        ).scalars().first()
-    assert run is not None
-    assert run.puzzle_date == UNAVAILABLE_DATE
-    assert run.status == "failed"
+        runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
+    # W1b: BOTH games were attempted and both failed for the unavailable date.
+    by_game = {run.game: run for run in runs}
+    assert set(by_game) == {"connections", "wordle"}
+    assert by_game["connections"].puzzle_date == UNAVAILABLE_DATE
+    assert by_game["connections"].status == "failed"
     # Every configured attempt was made (retry delays are pinned to 0).
-    assert run.attempts == admin_env.settings.scrape_max_attempts
-    assert run.error
-    assert "puzzle fetch failed" in run.error
+    assert by_game["connections"].attempts == admin_env.settings.scrape_max_attempts
+    assert by_game["connections"].error
+    assert "puzzle fetch failed" in by_game["connections"].error
+    assert by_game["wordle"].puzzle_date == UNAVAILABLE_DATE
+    assert by_game["wordle"].status == "failed"
+    assert by_game["wordle"].attempts == admin_env.settings.scrape_max_attempts
+    assert by_game["wordle"].error
+    assert "wordle fetch failed" in by_game["wordle"].error
 
     # The dashboard's failure outcome is what the redirect points at.
     response = await admin_env.client.get(
@@ -516,6 +660,36 @@ async def test_puzzle_browser_list_shows_fixture_data(admin_env):
     assert "1399" in response.text
     assert ">4</td>" in response.text  # category count
     assert f'/admin/puzzles/{PUZZLE_DATE}' in response.text  # detail link
+
+
+async def test_puzzle_browser_shows_minimal_wordle_list(admin_env):
+    """W1b: the puzzle browser gains a minimal Wordle view (dates + puzzle
+    numbers + editor); the Connections browser is unchanged and the Wordle
+    solution is never rendered (spoiler safety)."""
+    await _scrape_fixture_into_db(admin_env)
+    await _scrape_wordle_fixture_into_db(admin_env)
+    await _sign_in(admin_env)
+    response = await admin_env.client.get("/admin/puzzles")
+    assert response.status_code == 200
+    # Connections section unchanged.
+    assert PUZZLE_DATE in response.text
+    assert "1399" in response.text
+    assert f'/admin/puzzles/{PUZZLE_DATE}' in response.text
+    # Wordle section.
+    assert "<h2>Wordle</h2>" in response.text
+    assert ">2001</td>" in response.text
+    assert "ZILCH" not in response.text
+
+
+async def test_puzzle_browser_wordle_empty_state(admin_env):
+    """No Wordle puzzles yet: the Connections browser still works and the
+    Wordle section says so."""
+    await _scrape_fixture_into_db(admin_env)
+    await _sign_in(admin_env)
+    response = await admin_env.client.get("/admin/puzzles")
+    assert response.status_code == 200
+    assert "1399" in response.text
+    assert "No Wordle puzzles yet." in response.text
 
 
 async def test_puzzle_browser_detail_shows_words_colours_and_hints(admin_env):
