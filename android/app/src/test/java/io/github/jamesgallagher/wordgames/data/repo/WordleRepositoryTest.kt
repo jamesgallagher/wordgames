@@ -64,6 +64,7 @@ class WordleRepositoryTest {
             db.gameStateDao(),
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
+            db.wordleGameStateDao(),
             FileArtworkCache(context.filesDir),
             clock,
         )

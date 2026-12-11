@@ -12,6 +12,8 @@ import io.github.jamesgallagher.wordgames.data.db.HintRevealDao
 import io.github.jamesgallagher.wordgames.data.db.HintRevealEntity
 import io.github.jamesgallagher.wordgames.data.db.PuzzleDao
 import io.github.jamesgallagher.wordgames.data.db.PuzzleEntity
+import io.github.jamesgallagher.wordgames.data.db.WordleGameStateDao
+import io.github.jamesgallagher.wordgames.data.db.WordleGameStateEntity
 import io.github.jamesgallagher.wordgames.data.db.WordleHintDao
 import io.github.jamesgallagher.wordgames.data.db.WordleHintEntity
 import io.github.jamesgallagher.wordgames.data.db.WordlePuzzleDao
@@ -39,6 +41,8 @@ import io.github.jamesgallagher.wordgames.domain.WordleHint
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGameState
+import io.github.jamesgallagher.wordgames.domain.game.WordleGame
+import io.github.jamesgallagher.wordgames.domain.game.WordleGameState
 import io.github.jamesgallagher.wordgames.domain.puzzleDay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -144,6 +148,7 @@ class WordGamesRepository(
     private val gameStateDao: GameStateDao,
     private val wordlePuzzleDao: WordlePuzzleDao,
     private val wordleHintDao: WordleHintDao,
+    private val wordleGameStateDao: WordleGameStateDao,
     private val artworkCache: ArtworkCache,
     private val clock: AppClock,
     /** Hour the puzzle day starts (D35), as last reported by the server. */
@@ -164,6 +169,9 @@ class WordGamesRepository(
 
     /** Saves read the row they replace, so they run one at a time, in order. */
     private val savedGameLock = Mutex()
+
+    /** Wordle saves read the row they replace (W3), so they run one at a time, in order. */
+    private val wordleGameLock = Mutex()
 
     /** Load the game registry: network first, cache fallback. */
     suspend fun loadGames(): GamesLoad {
@@ -521,6 +529,57 @@ class WordGamesRepository(
     }
 
     // ------------------------------------------------------------------
+    // Wordle local user state (W3 / D30): the in-progress Wordle game, per
+    // date — mirrors the Connections saved-game pattern exactly (opaque JSON
+    // payload in wordle_game_states; the resultSubmitted flag is kept from the
+    // row being replaced so a finished game is sent to the leaderboard once).
+    // ------------------------------------------------------------------
+
+    /** The persisted in-progress Wordle game for [date], or null when none exists. */
+    suspend fun loadWordleGame(date: String): SavedWordleGameState? {
+        val stored = wordleGameStateDao.getByDate(date) ?: return null
+        return runCatching {
+            WordGamesJson.json.decodeFromString(SavedWordleGameState.serializer(), stored.stateJson)
+        }.getOrNull()
+    }
+
+    /**
+     * Persists the Wordle engine snapshot for [date] with the play time so far
+     * (D35); whether the result already reached the leaderboard is kept from
+     * the row being replaced (mirrors [saveGame]).
+     */
+    suspend fun saveWordleGame(date: String, state: WordleGameState, elapsedMs: Long = 0) {
+        wordleGameLock.withLock {
+            val submitted = loadWordleGame(date)?.resultSubmitted ?: false
+            writeSavedWordle(
+                date,
+                state.toSaved().copy(elapsedMs = elapsedMs, resultSubmitted = submitted),
+            )
+        }
+    }
+
+    /** Marks the latest saved Wordle row for [date] as sent to the leaderboard. */
+    private suspend fun markWordleSubmitted(date: String) {
+        wordleGameLock.withLock {
+            val latest = loadWordleGame(date) ?: return
+            writeSavedWordle(date, latest.copy(resultSubmitted = true))
+        }
+    }
+
+    private suspend fun writeSavedWordle(date: String, saved: SavedWordleGameState) {
+        wordleGameStateDao.upsert(
+            WordleGameStateEntity(
+                date = date,
+                stateJson = WordGamesJson.json.encodeToString(
+                    SavedWordleGameState.serializer(),
+                    saved,
+                ),
+                savedAt = clock.now().toEpochMilli(),
+            ),
+        )
+    }
+
+    // ------------------------------------------------------------------
     // Family Leaderboard (D35)
     // ------------------------------------------------------------------
 
@@ -534,9 +593,9 @@ class WordGamesRepository(
      * **Connections** (the default) is unchanged: the result is derived from the
      * saved in-progress state and the row's `resultSubmitted` flag keeps it from
      * being sent twice; the request carries no `game` (the server defaults to
-     * connections — the deployed 0.2.0 behaviour). **Wordle**: the engine-state
-     * codec lands with W3 (see [submitWordleResultLocked]); until then there is
-     * no saved Wordle result to derive, so this has nothing to send.
+     * connections — the deployed 0.2.0 behaviour). **Wordle** (W3): the result
+     * is derived from the saved Wordle state in `wordle_game_states` and the
+     * request carries `game = GAME_KEY_WORDLE`, so it lands on the Wordle board.
      */
     suspend fun submitResultIfNeeded(
         date: String,
@@ -581,26 +640,46 @@ class WordGamesRepository(
         }
 
     /**
-     * Wordle leaderboard submit (W2 seam — **dormant until W3**). The Wordle
-     * engine-state codec belongs to W3 (it depends on the engine's state shape;
-     * the W2 card provides only the `wordle_game_states` table + DAO and
-     * deliberately does not force a Wordle `SavedGameState`). Until W3 lands the
-     * codec there is no saved Wordle result to derive stars/solved/seconds from,
-     * so this returns null (nothing to send). W3 replaces the body with the
-     * saved-state read + star computation and submits with
-     * `game = GAME_KEY_WORDLE`; the request plumbing
-     * ([LeaderboardSubmitRequest.game]) is already in place and tested, so a
-     * Wordle finish will carry `game:"wordle"` the moment the codec lands — no
-     * re-architecting.
+     * Wordle leaderboard submit (W3 — closes the W2 dormant seam). Reads the
+     * saved Wordle state for [date], derives stars / solved / seconds from the
+     * persisted primitives (the star rule [WordleGame.starsFor] is the source
+     * of truth — the payload's star snapshot is not read back, see
+     * [SavedWordleGameState]), and submits with `game = GAME_KEY_WORDLE` so the
+     * result lands on the Wordle board. The row's `resultSubmitted` flag keeps
+     * a finished game from being sent twice; a 409 (the day rolled over) or
+     * 422 can never succeed, so the result is marked sent; offline and other
+     * failures are retried next time — exactly the Connections semantics.
      */
-    @Suppress("UNUSED_PARAMETER")
     private suspend fun submitWordleResultLocked(
         date: String,
         player: PlayerIdentity,
     ): LeaderboardLoad? {
-        // W3: read wordle_game_states for [date], decode with the Wordle codec,
-        // derive stars/solved/seconds, and submit with game = GAME_KEY_WORDLE.
-        return null
+        val saved = loadWordleGame(date) ?: return null
+        if (saved.outcome == SavedOutcome.Ongoing || saved.resultSubmitted) {
+            return null
+        }
+        val lost = saved.outcome == SavedOutcome.Lost
+        val wrongGuesses = saved.guessesUsed - if (saved.solved) 1 else 0
+        val request = LeaderboardSubmitRequest(
+            playerId = player.id,
+            name = player.name,
+            stars = WordleGame.starsFor(lost, wrongGuesses, saved.hintUsed),
+            solved = !lost,
+            seconds = (saved.elapsedMs / 1000).coerceIn(0, MAX_RESULT_SECONDS).toInt(),
+            game = GAME_KEY_WORDLE,
+        )
+        return try {
+            val board = api.submitLeaderboard(date, request).toDomain()
+            markWordleSubmitted(date)
+            LeaderboardLoad.Loaded(board)
+        } catch (e: HttpException) {
+            if (e.code() == HTTP_CONFLICT || e.code() == HTTP_UNPROCESSABLE) {
+                markWordleSubmitted(date)
+            }
+            LeaderboardLoad.Failed(e.message ?: "server error")
+        } catch (e: IOException) {
+            LeaderboardLoad.Failed(e.message ?: "network error")
+        }
     }
 
     /**

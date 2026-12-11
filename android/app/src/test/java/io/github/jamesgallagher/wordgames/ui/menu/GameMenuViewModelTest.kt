@@ -62,6 +62,7 @@ class GameMenuViewModelTest {
             db.gameStateDao(),
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
+            db.wordleGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             clock,
         )

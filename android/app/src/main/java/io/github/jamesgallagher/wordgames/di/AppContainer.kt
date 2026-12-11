@@ -93,6 +93,7 @@ class AppContainer(
         gameStateDao = database.gameStateDao(),
         wordlePuzzleDao = database.wordlePuzzleDao(),
         wordleHintDao = database.wordleHintDao(),
+        wordleGameStateDao = database.wordleGameStateDao(),
         artworkCache = artworkCache,
         clock = clock,
         dayRollHour = { preferences.dayRollHour() },

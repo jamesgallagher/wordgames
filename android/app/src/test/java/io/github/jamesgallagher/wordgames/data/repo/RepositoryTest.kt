@@ -56,6 +56,7 @@ class RepositoryTest {
             db.gameStateDao(),
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
+            db.wordleGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             clock,
         )
@@ -171,6 +172,7 @@ class RepositoryTest {
                 db.gameStateDao(),
                 db.wordlePuzzleDao(),
                 db.wordleHintDao(),
+                db.wordleGameStateDao(),
                 FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
                 nextDayClock,
             )

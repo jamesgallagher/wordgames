@@ -9,12 +9,19 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.domain.AppClock
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
+import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
+import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
+import io.github.jamesgallagher.wordgames.domain.game.GuessValidator
+import io.github.jamesgallagher.wordgames.domain.game.WordleGame
+import io.github.jamesgallagher.wordgames.domain.game.WordleSubmitResult
+import io.github.jamesgallagher.wordgames.domain.game.wordleFeedback
 import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
 import io.github.jamesgallagher.wordgames.testing.FixedAppClock
 import io.github.jamesgallagher.wordgames.testing.TestFixtures
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -51,6 +58,7 @@ class LeaderboardRepositoryTest {
         db.gameStateDao(),
         db.wordlePuzzleDao(),
         db.wordleHintDao(),
+        db.wordleGameStateDao(),
         FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
         clock,
         dayRollHour = { rollHour },
@@ -119,14 +127,11 @@ class LeaderboardRepositoryTest {
     }
 
     @Test
-    fun `a wordle result has nothing to send until W3 lands the state codec`() = runBlocking {
-        // W2: the Wordle engine-state codec belongs to W3 (it depends on the
-        // engine's state shape; this card provides only the wordle_game_states
-        // table + DAO). submitResultIfNeeded is game-keyed, but its Wordle
-        // branch is dormant — no saved Wordle result exists to derive yet — so
-        // it returns null and sends nothing. W3 wires the saved-state read into
-        // that branch; the `game` key already flows into the request, so a
-        // Wordle finish will carry game:"wordle" the moment the codec lands.
+    fun `a wordle result with no saved game sends nothing`() = runBlocking {
+        // W3 filled the dormant seam: submitResultIfNeeded now derives the
+        // Wordle result from the saved row in wordle_game_states. With no
+        // saved game for the date there is still nothing to send — the
+        // no-row case is unchanged.
         val result = repo(FixedAppClock(Instant.parse("2026-12-08T23:00:00Z")))
             .submitResultIfNeeded(
                 "2026-12-09",
@@ -134,6 +139,182 @@ class LeaderboardRepositoryTest {
                 GAME_KEY_WORDLE,
             )
         assertNull(result)
+        assertTrue(api.submissions.isEmpty())
+    }
+
+    // ------------------------------------------------------------------
+    // W3: the Wordle leaderboard submit seam — end-to-end over real Room,
+    // the real codec and the fake HTTP boundary (card criterion 12).
+    // ------------------------------------------------------------------
+
+    /** The day's puzzle, mirroring `fixtures/wordle-2026-12-09.json`. */
+    private fun wordlePuzzle() = WordlePuzzle(
+        date = "2026-12-09",
+        puzzleNumber = 2001,
+        editor = "Sam",
+        solution = "ZILCH",
+        nytId = 2383,
+    )
+
+    private fun wordleGame(words: Set<String> = setOf("crimp", "chase", "slate", "audio", "round", "mount", "zilch")) =
+        WordleGame(wordlePuzzle(), GuessValidator(words, "ZILCH"))
+
+    private fun typeWord(game: WordleGame, word: String) {
+        word.forEach { game.typeLetter(it) }
+    }
+
+    @Test
+    fun `a finished wordle win is submitted with the wordle game key`() = runBlocking {
+        // Play a real finished game through the real engine, save it through
+        // the real repository, then submit: the request must carry
+        // game:"wordle" and the derived stars/solved/seconds.
+        val game = wordleGame()
+        typeWord(game, "CRIMP")
+        assertEquals(WordleSubmitResult.Wrong(wordleFeedback("CRIMP", "ZILCH")), game.submit())
+        typeWord(game, "ZILCH")
+        game.submit()
+        assertEquals(GameOutcome.Won, game.state.outcome)
+
+        val repo = repo(FixedAppClock(Instant.parse("2026-12-08T23:00:00Z")))
+        repo.saveWordleGame("2026-12-09", game.state, elapsedMs = 90_000)
+
+        val player = PlayerIdentity("player-alex-0001", "Alex")
+        val result = repo.submitResultIfNeeded("2026-12-09", player, GAME_KEY_WORDLE)
+        assertTrue(result is LeaderboardLoad.Loaded)
+
+        val (sentDate, request) = api.submissions.single()
+        assertEquals("2026-12-09", sentDate)
+        assertEquals("wordle", request.game) // the W2 plumbing, now live
+        assertEquals("player-alex-0001", request.playerId)
+        assertEquals("Alex", request.name)
+        assertEquals(4, request.stars) // 5 - 1 wrong guess (the win is not wrong)
+        assertTrue(request.solved)
+        assertEquals(90, request.seconds) // elapsedMs 90_000 → 90 s
+
+        // markSubmitted semantics: the row is flagged and a second call sends
+        // nothing more.
+        assertTrue(repo.loadWordleGame("2026-12-09")!!.resultSubmitted)
+        assertNull(repo.submitResultIfNeeded("2026-12-09", player, GAME_KEY_WORDLE))
+        assertEquals(1, api.submissions.size)
+    }
+
+    @Test
+    fun `a wordle win on the sixth guess submits one star`() = runBlocking {
+        // The defect case: five wrong guesses, then the solution on the sixth.
+        // Before the fix the star rule floored this to 0, which the leaderboard
+        // server rejects for a solved game (it requires 1–5 stars, answering
+        // 422), so the win was marked submitted and silently vanished from the
+        // board. It must submit stars = 1, solved = true.
+        val game = wordleGame()
+        listOf("CRIMP", "CHASE", "SLATE", "AUDIO", "ROUND").forEach {
+            typeWord(game, it)
+            game.submit()
+        }
+        typeWord(game, "ZILCH")
+        game.submit()
+        assertEquals(GameOutcome.Won, game.state.outcome)
+        assertEquals(5, game.state.wrongGuesses) // the winning guess is not wrong
+
+        val repo = repo(FixedAppClock(Instant.parse("2026-12-08T23:00:00Z")))
+        repo.saveWordleGame("2026-12-09", game.state, elapsedMs = 60_000)
+        val result = repo.submitResultIfNeeded(
+            "2026-12-09",
+            PlayerIdentity("player-alex-0001", "Alex"),
+            GAME_KEY_WORDLE,
+        )
+        assertTrue(result is LeaderboardLoad.Loaded)
+        val request = api.submissions.single().second
+        assertEquals("wordle", request.game)
+        assertEquals(1, request.stars) // a late win keeps at least one star (D34)
+        assertTrue(request.solved)
+        assertEquals(60, request.seconds)
+    }
+
+    @Test
+    fun `a wordle loss is sent with no stars`() = runBlocking {
+        val game = wordleGame()
+        listOf("CRIMP", "CHASE", "SLATE", "AUDIO", "ROUND", "MOUNT").forEach {
+            typeWord(game, it)
+            game.submit()
+        }
+        assertEquals(GameOutcome.Lost, game.state.outcome)
+
+        val repo = repo(FixedAppClock(Instant.parse("2026-12-08T23:00:00Z")))
+        repo.saveWordleGame("2026-12-09", game.state, elapsedMs = 45_600)
+        val result = repo.submitResultIfNeeded(
+            "2026-12-09",
+            PlayerIdentity("player-alex-0001", "Alex"),
+            GAME_KEY_WORDLE,
+        )
+        assertTrue(result is LeaderboardLoad.Loaded)
+        val request = api.submissions.single().second
+        assertEquals("wordle", request.game)
+        assertEquals(0, request.stars) // a loss breaks all (D34)
+        assertFalse(request.solved)
+        assertEquals(45, request.seconds)
+    }
+
+    @Test
+    fun `an in-progress wordle game sends nothing`() = runBlocking {
+        val game = wordleGame()
+        typeWord(game, "CRIMP")
+        game.submit()
+        assertEquals(GameOutcome.Ongoing, game.state.outcome)
+
+        val repo = repo(FixedAppClock(Instant.parse("2026-12-08T23:00:00Z")))
+        repo.saveWordleGame("2026-12-09", game.state, elapsedMs = 10_000)
+        val result = repo.submitResultIfNeeded(
+            "2026-12-09",
+            PlayerIdentity("player-alex-0001", "Alex"),
+            GAME_KEY_WORDLE,
+        )
+        assertNull(result)
+        assertTrue(api.submissions.isEmpty())
+    }
+
+    @Test
+    fun `a wordle result that could not be sent is retried`() = runBlocking {
+        val game = wordleGame()
+        typeWord(game, "ZILCH")
+        game.submit()
+        val repo = repo(FixedAppClock(Instant.parse("2026-12-08T23:00:00Z")))
+        repo.saveWordleGame("2026-12-09", game.state, elapsedMs = 30_000)
+
+        val player = PlayerIdentity("player-alex-0001", "Alex")
+        api.submitFailure = FakeWordGamesApi.offline()
+        val failed = repo.submitResultIfNeeded("2026-12-09", player, GAME_KEY_WORDLE)
+        assertTrue(failed is LeaderboardLoad.Failed)
+        assertTrue(api.submissions.isEmpty())
+        // Offline is retried next time: the row is NOT marked submitted.
+        assertFalse(repo.loadWordleGame("2026-12-09")!!.resultSubmitted)
+
+        api.submitFailure = null
+        val retried = repo.submitResultIfNeeded("2026-12-09", player, GAME_KEY_WORDLE)
+        assertTrue(retried is LeaderboardLoad.Loaded)
+        val request = api.submissions.single().second
+        assertEquals("wordle", request.game)
+        assertEquals(5, request.stars) // won on the first guess, no hint
+        assertTrue(repo.loadWordleGame("2026-12-09")!!.resultSubmitted)
+    }
+
+    @Test
+    fun `a closed wordle day is not retried`() = runBlocking {
+        val game = wordleGame()
+        typeWord(game, "ZILCH")
+        game.submit()
+        val repo = repo(FixedAppClock(Instant.parse("2026-12-08T23:00:00Z")))
+        repo.saveWordleGame("2026-12-09", game.state, elapsedMs = 30_000)
+
+        // 409 (the day rolled over) can never succeed: marked sent, not retried.
+        api.submitFailure = FakeWordGamesApi.httpError(409)
+        val result = repo.submitResultIfNeeded(
+            "2026-12-09",
+            PlayerIdentity("player-alex-0001", "Alex"),
+            GAME_KEY_WORDLE,
+        )
+        assertTrue(result is LeaderboardLoad.Failed)
+        assertTrue(repo.loadWordleGame("2026-12-09")!!.resultSubmitted)
+        assertNull(repo.submitResultIfNeeded("2026-12-09", PlayerIdentity("player-alex-0001", "Alex"), GAME_KEY_WORDLE))
         assertTrue(api.submissions.isEmpty())
     }
 }
