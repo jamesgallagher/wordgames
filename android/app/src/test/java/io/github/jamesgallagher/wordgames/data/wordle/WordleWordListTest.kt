@@ -85,12 +85,13 @@ class WordleWordListTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `the bundled asset loads intact — 15921 five-letter lowercase words`() {
+    fun `the bundled asset loads intact — 15920 five-letter lowercase words`() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val words = WordleWordList.load(context)
         // The committed asset is dwyl/english-words words_alpha.txt filtered to
-        // ^[a-z]{5}$: 15,921 words (criterion 8 provenance).
-        assertEquals(15921, words.size)
+        // ^[a-z]{5}$: 15,920 words (criterion 8 provenance; one entry matching a
+        // private term was removed before the first push — see the asset commit).
+        assertEquals(15920, words.size)
         assertTrue(words.contains("aahed")) // the asset's first line
         assertTrue(words.contains("about"))
         assertTrue(words.contains("zilch"))

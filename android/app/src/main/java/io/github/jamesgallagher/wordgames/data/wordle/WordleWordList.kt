@@ -9,7 +9,9 @@ import android.content.Context
  * **dwyl/english-words** project's `words_alpha.txt` (master branch,
  * **The Unlicense** — public domain), filtered to entries matching
  * `^[a-z]{5}$` (five lowercase letters), sorted and de-duplicated:
- * **15,921 words**, LF line endings, no BOM. It is deliberately **not**
+ * **15,920 words**, LF line endings, no BOM. One entry was removed before the
+ * first push because it matched a private term in the privacy gate (the term is
+ * not recorded here). It is deliberately **not**
  * NYT-derived, so bundling it carries no NYT ToS risk (the D1 scraping rules
  * cover NYT content only; a public-domain word list is safe to ship).
  *

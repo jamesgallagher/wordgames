@@ -12,7 +12,7 @@ import java.util.Locale
  * `assets/wordle/valid-guesses.txt` is derived from the **dwyl/english-words**
  * project's `words_alpha.txt` (master branch, **The Unlicense** — public
  * domain), filtered to entries matching `^[a-z]{5}$`, sorted and de-duplicated
- * (15,921 five-letter lowercase words). It is deliberately **not** NYT-derived,
+ * (15,920 five-letter lowercase words). It is deliberately **not** NYT-derived,
  * so shipping it carries no NYT ToS risk.
  *
  * **HARD RULE (card criterion 6): the day's solution is ALWAYS accepted, even
