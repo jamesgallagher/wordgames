@@ -111,6 +111,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - App: Kotlin, Jetpack Compose, Retrofit/OkHttp, Room, DataStore; package `io.github.jamesgallagher.wordgames`; minSdk 26.
 - Time: all puzzle dates are **Melbourne calendar dates**. Never use server local time for the app's "today".
 - Scraping: realistic browser User-Agent, ~2–3 requests per day, retries with backoff, never parallel hammering.
+- **Branch scope**: an agent works only on the branch it was assigned for the task. Other branches and git worktrees (including anything under `.claude/worktrees/`) are out of scope: do not read, edit, commit to, or mention them unless the user explicitly asks.
 
 ## Testing, mocks & review gate (mandatory for every change)
 
