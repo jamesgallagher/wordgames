@@ -60,8 +60,20 @@ GAMES_REGISTRY: list[dict[str, object]] = [
             "hint": "/api/hint/{date}",
         },
     },
+    {
+        # D37: our own generated word-search puzzles (app/trails).
+        "key": "trails",
+        "name": "Trails",
+        "description": "Find the hidden theme words",
+        "available": True,
+        "endpoints": {
+            "puzzle": "/api/trails/{date}",
+            "hint": "/api/trails/{date}/hint",
+        },
+    },
 ]
-REGISTRY_VERSION = 1
+# Bumped 1 -> 2 with Trails (T1d): registry content changed (Trails appended).
+REGISTRY_VERSION = 2
 
 
 class LeaderboardResult(BaseModel):

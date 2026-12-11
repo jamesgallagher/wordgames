@@ -154,8 +154,13 @@ class TopUpReport:
         return [d for d in self.days if d.reused]
 
 
-async def ensure_day(session: AsyncSession, day: date) -> DayResult:
-    """Make the puzzle for *day* if it does not exist yet. Never replaces one."""
+async def ensure_day(session: AsyncSession, day: date, prefer: str | None = None,
+                     number: int | None = None) -> DayResult:
+    """Make the puzzle for *day* if it does not exist yet. Never replaces one.
+
+    *prefer* (admin regenerate) tries that ready theme first; *number* keeps
+    a regenerated day's puzzle number instead of taking the next one.
+    """
     result = DayResult(day=day.isoformat())
     exists = (await session.execute(
         select(models.TrailsPuzzle.id).where(models.TrailsPuzzle.puzzle_date == day.isoformat())
@@ -163,6 +168,11 @@ async def ensure_day(session: AsyncSession, day: date) -> DayResult:
     if exists is not None:
         return result
     candidates, reused = await choose_themes(session, day)
+    if prefer:
+        chosen = (await session.execute(select(models.TrailsTheme).where(
+            models.TrailsTheme.slug == prefer, models.TrailsTheme.status == "ready"))).scalar()
+        if chosen is not None:
+            candidates = [chosen, *[c for c in candidates if c.slug != prefer]]
     if not candidates:
         result.error = "the theme bank has no ready themes"
         return result
@@ -178,7 +188,7 @@ async def ensure_day(session: AsyncSession, day: date) -> DayResult:
         session.add(
             models.TrailsPuzzle(
                 puzzle_date=day.isoformat(),
-                number=await _next_number(session),
+                number=number if number is not None else await _next_number(session),
                 theme_slug=row.slug,
                 board_json=json.dumps(puzzle.board_payload()),
                 hints_json=json.dumps(puzzle.lightbulb_hints()),

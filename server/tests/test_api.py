@@ -89,7 +89,8 @@ async def test_games_registry_shape(api_env):
     data = response.json()
     assert data["registry_version"] == api.REGISTRY_VERSION
     games = data["games"]
-    assert isinstance(games, list) and len(games) == 1
+    assert isinstance(games, list)
+    assert [g["key"] for g in games] == ["connections", "trails"]  # Trails appended (D37)
     connections = games[0]
     assert connections["key"] == "connections"
     assert connections["name"] == "Connections"
@@ -97,6 +98,12 @@ async def test_games_registry_shape(api_env):
     # Future games are additive: each entry carries its own endpoints.
     assert connections["endpoints"]["puzzle"] == "/api/puzzle/{date}"
     assert connections["endpoints"]["hint"] == "/api/hint/{date}"
+    trails = games[1]
+    assert trails["available"] is True
+    assert trails["endpoints"] == {
+        "puzzle": "/api/trails/{date}",
+        "hint": "/api/trails/{date}/hint",
+    }
 
 
 # --- puzzle endpoints ---------------------------------------------------------------

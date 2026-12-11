@@ -35,6 +35,7 @@ from fastapi import FastAPI
 from app import admin, api, auth, db, http as http_module, jobs
 from app.config import Settings, get_settings
 from app.mailer import Mailer, create_mailer
+from app.trails import admin as trails_admin, api as trails_api
 from app.ratelimit import SlidingWindowLimiter
 
 logger = logging.getLogger(__name__)
@@ -124,5 +125,8 @@ def create_app(
     app.include_router(auth.create_auth_router())
     app.include_router(api.create_api_router())
     app.include_router(admin.create_admin_router())
+    # Trails (D37): public board/hint endpoints and the admin theme bank/queue.
+    app.include_router(trails_api.create_trails_router())
+    app.include_router(trails_admin.create_trails_admin_router())
 
     return app

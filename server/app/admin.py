@@ -214,6 +214,7 @@ def _page(title: str, body: str, *, nav: bool = True) -> str:
     nav_html = (
         '<nav><a href="/admin">Dashboard</a> · '
         '<a href="/admin/puzzles">Puzzles</a> · '
+        '<a href="/admin/trails">Trails</a> · '
         '<a href="/admin/releases">Releases</a></nav>'
         if nav
         else ""
