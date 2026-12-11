@@ -39,7 +39,7 @@ Sources: NYT Help Center, NYT press release, Tom's Guide, Reader's Digest.
 
 - 16 words; find **4 groups of 4** sharing a hidden theme; exactly one solution per puzzle.
 - Categories deliberately tricky — words often fit multiple categories.
-- Curated by NYT editors (Wyna Liu) using the Oxford Dictionary. Launched **2023-06-12**. Free, no account.
+- Curated by NYT editors (Sam) using the Oxford Dictionary. Launched **2023-06-12**. Free, no account.
 - Released **daily at midnight US Eastern** (= 3–4 PM Melbourne).
 
 ## 2. Layout & mechanics (to re-create)
@@ -56,7 +56,7 @@ Sources: NYT Help Center, NYT press release, Tom's Guide, Reader's Digest.
 `GET https://www.nytimes.com/svc/connections/v2/{YYYY-MM-DD}.json` — **no auth/cookies needed**.
 
 Verified responses:
-- `2026-12-08` → `{"status":"OK","id":1391,"print_date":"2026-12-08","editor":"Wyna Liu","categories":[{"title":"EXTEND WITH EFFORT","cards":[{"content":"CRANE","position":0},…]},…],"stream":"daily","tags":["variant:4x4"]}`
+- `2026-12-08` → `{"status":"OK","id":1391,"print_date":"2026-12-08","editor":"Sam","categories":[{"title":"EXTEND WITH EFFORT","cards":[{"content":"CRANE","position":0},…]},…],"stream":"daily","tags":["variant:4x4"]}`
 - `2026-12-09` → `id:1399`, categories GLIMPSE / SCUBA GEAR / ZODIAC SYMBOLS / SILLY ___ .
 
 Fields: `id` (puzzle number), `print_date`, `editor`, `categories[].title` (hidden category), `categories[].cards[].content` (tile word), `.position` (starting board cell 0–15).

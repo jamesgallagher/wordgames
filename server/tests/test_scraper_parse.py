@@ -26,7 +26,7 @@ def _companion_html() -> str:
 def test_parse_puzzle_identity_and_categories():
     parsed = scraper.parse_puzzle(_puzzle_payload())
     assert parsed.nyt_id == 1399
-    assert parsed.editor == "Wyna Liu"
+    assert parsed.editor == "Sam"
     # Category order encodes difficulty (D5): 0=Yellow … 3=Purple.
     assert [c.colour_index for c in parsed.categories] == [0, 1, 2, 3]
     assert [c.title for c in parsed.categories] == [

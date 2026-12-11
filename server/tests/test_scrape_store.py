@@ -58,7 +58,7 @@ async def test_scrape_date_persists_puzzle_categories_words_hints_image(
         puzzle = (await session.execute(select(models.Puzzle))).scalar_one()
         assert puzzle.print_date == "2026-12-09"
         assert puzzle.nyt_id == 1399
-        assert puzzle.editor == "Wyna Liu"
+        assert puzzle.editor == "Sam"
         assert json.loads(puzzle.raw_json)["id"] == 1399
 
         categories = (
