@@ -23,8 +23,8 @@
         "skills": []
       },
       "designer": {
-        "model": "local-r9700/Qwen4-35B-A3B",
-        "variant": "low",
+        "model": "opencode-go/hy4",
+        "variant": "high",
         "skills": []
       },
       "fixer": {
