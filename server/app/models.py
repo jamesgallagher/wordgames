@@ -160,3 +160,49 @@ class LeaderboardEntry(Base):
 # Releases are not stored here: the published APK is described by
 # RELEASES_DIR/wordgames.json (app/releases.py, D32). Databases created before
 # D32 keep an unused ``releases`` table; nothing reads it.
+
+
+class TrailsTheme(Base):
+    """One Trails theme bank entry (D37; plan §5.1).
+
+    ``source`` is ``"seed"`` for the shipped bank (``app/trails/data/
+    themes.json``) or ``"family"`` for themes written on the admin page —
+    family themes live only here, never in the repository. ``status`` is
+    ``draft``, ``ready`` or ``retired``; only ready themes are scheduled.
+    """
+
+    __tablename__ = "trails_themes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(60), unique=True)
+    clue: Mapped[str] = mapped_column(String(100))
+    explain: Mapped[str] = mapped_column(String(200))
+    crossing_json: Mapped[str] = mapped_column(Text)  # ["RAINY DAY", ...]
+    words_json: Mapped[str] = mapped_column(Text)  # ["PUDDLE", ...]
+    author: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    source: Mapped[str] = mapped_column(String(10), default="seed")
+    status: Mapped[str] = mapped_column(String(10), default="ready")
+    last_used: Mapped[str | None] = mapped_column(String(10), nullable=True)  # YYYY-MM-DD
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+
+
+class TrailsPuzzle(Base):
+    """One day's generated Trails board (D37; plan §4).
+
+    ``board_json`` is the board payload (clue, rows, crossing, themes,
+    valid_words, author) and ``hints_json`` the four lightbulb rows. A puzzle
+    is frozen once ``served_at`` is set: it is never regenerated.
+    """
+
+    __tablename__ = "trails_puzzles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    puzzle_date: Mapped[str] = mapped_column(String(10), unique=True)  # YYYY-MM-DD
+    number: Mapped[int] = mapped_column(Integer)
+    theme_slug: Mapped[str] = mapped_column(String(60))
+    board_json: Mapped[str] = mapped_column(Text)
+    hints_json: Mapped[str] = mapped_column(Text)
+    seed: Mapped[str] = mapped_column(String(40))
+    generator_version: Mapped[int] = mapped_column(Integer)
+    served_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)

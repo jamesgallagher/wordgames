@@ -39,4 +39,4 @@ include = ["app*"]
 
 # Trails dictionary + blocklist (T1a) must ship inside the installed package.
 [tool.setuptools.package-data]
-"app.trails" = ["data/*.txt", "data/*.txt.gz"]
+"app.trails" = ["data/*.txt", "data/*.txt.gz", "data/*.json"]

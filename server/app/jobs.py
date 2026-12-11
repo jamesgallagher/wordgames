@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import leaderboard, models, scraper
 from app.config import DEFAULT_SCRAPE_RETRY_DELAYS, Settings
+from app.trails import daily as trails_daily
 
 logger = logging.getLogger(__name__)
 
@@ -128,5 +129,17 @@ def build_scheduler(settings: Settings, job_kwargs: dict) -> AsyncIOScheduler:
         trigger,
         id="daily-scrape",
         kwargs=job_kwargs,
+    )
+    # Trails (D37): keep a week of generated puzzles queued. Runs five
+    # minutes after the scrape so the day roll (leaderboard wipe) is done.
+    scheduler.add_job(
+        trails_daily.run_top_up,
+        CronTrigger(
+            hour=settings.scrape_hour,
+            minute=5,
+            timezone=ZoneInfo(settings.puzzle_timezone),
+        ),
+        id="trails-top-up",
+        kwargs={k: job_kwargs[k] for k in ("session_factory", "mailer", "settings") if k in job_kwargs},
     )
     return scheduler

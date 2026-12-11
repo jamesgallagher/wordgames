@@ -1,0 +1,1385 @@
+{
+  "version": 1,
+  "themes": [
+    {
+      "id": "rainy-day",
+      "clue": "Bring a brolly",
+      "explain": "Things for wet weather",
+      "crossing": [
+        "RAINY DAY",
+        "WET WEATHER"
+      ],
+      "words": [
+        "PUDDLE",
+        "BOOTS",
+        "DRIZZLE",
+        "UMBRELLA",
+        "THUNDER",
+        "STORM",
+        "RAINCOAT",
+        "SPLASH",
+        "GUTTER",
+        "DROPLET",
+        "CLOUDS"
+      ]
+    },
+    {
+      "id": "breakfast",
+      "clue": "Rise and dine",
+      "explain": "Breakfast foods",
+      "crossing": [
+        "BREAKFAST",
+        "MORNING MEAL"
+      ],
+      "words": [
+        "TOAST",
+        "BACON",
+        "EGGS",
+        "CEREAL",
+        "PANCAKE",
+        "WAFFLE",
+        "MUESLI",
+        "PORRIDGE",
+        "CROISSANT",
+        "YOGHURT",
+        "JUICE",
+        "HONEY"
+      ]
+    },
+    {
+      "id": "beach",
+      "clue": "Sand between your toes",
+      "explain": "A day at the beach",
+      "crossing": [
+        "SEASIDE",
+        "BEACH DAY"
+      ],
+      "words": [
+        "TOWEL",
+        "SUNSCREEN",
+        "SHELLS",
+        "WAVES",
+        "SANDCASTLE",
+        "BUCKET",
+        "SPADE",
+        "SURFBOARD",
+        "SEAGULL",
+        "SUNHAT",
+        "BIKINI",
+        "PIER"
+      ]
+    },
+    {
+      "id": "kitchen",
+      "clue": "Cook's helpers",
+      "explain": "Kitchen equipment",
+      "crossing": [
+        "UTENSILS",
+        "KITCHEN DRAWER"
+      ],
+      "words": [
+        "WHISK",
+        "LADLE",
+        "SPATULA",
+        "GRATER",
+        "PEELER",
+        "TONGS",
+        "SIEVE",
+        "COLANDER",
+        "SCALES",
+        "KETTLE",
+        "TOASTER",
+        "BLENDER"
+      ]
+    },
+    {
+      "id": "farm",
+      "clue": "Old MacDonald's crew",
+      "explain": "Farm animals",
+      "crossing": [
+        "FARMYARD",
+        "ON THE FARM"
+      ],
+      "words": [
+        "HORSE",
+        "SHEEP",
+        "GOAT",
+        "PIGLET",
+        "CHICKEN",
+        "DUCK",
+        "GOOSE",
+        "ROOSTER",
+        "DONKEY",
+        "LLAMA",
+        "ALPACA",
+        "TURKEY"
+      ]
+    },
+    {
+      "id": "aussie-animals",
+      "clue": "Down Under",
+      "explain": "Australian animals",
+      "crossing": [
+        "OUTBACK",
+        "AUSSIE ANIMALS"
+      ],
+      "words": [
+        "KANGAROO",
+        "KOALA",
+        "WOMBAT",
+        "ECHIDNA",
+        "PLATYPUS",
+        "DINGO",
+        "WALLABY",
+        "POSSUM",
+        "QUOKKA",
+        "KOOKABURRA",
+        "GALAH",
+        "NUMBAT",
+        "BILBY"
+      ]
+    },
+    {
+      "id": "planets",
+      "clue": "Out of this world",
+      "explain": "The solar system",
+      "crossing": [
+        "SOLAR SYSTEM",
+        "OUTER SPACE"
+      ],
+      "words": [
+        "MERCURY",
+        "VENUS",
+        "EARTH",
+        "MARS",
+        "JUPITER",
+        "SATURN",
+        "URANUS",
+        "NEPTUNE",
+        "PLUTO",
+        "COMET",
+        "MOON",
+        "ASTEROID"
+      ]
+    },
+    {
+      "id": "colours",
+      "clue": "Paint box",
+      "explain": "Colours",
+      "crossing": [
+        "RAINBOW",
+        "PAINT BOX"
+      ],
+      "words": [
+        "PURPLE",
+        "ORANGE",
+        "YELLOW",
+        "GREEN",
+        "INDIGO",
+        "VIOLET",
+        "SCARLET",
+        "CRIMSON",
+        "MAROON",
+        "TURQUOISE",
+        "BEIGE",
+        "LILAC"
+      ]
+    },
+    {
+      "id": "weather",
+      "clue": "What's it doing outside",
+      "explain": "Kinds of weather",
+      "crossing": [
+        "FORECAST",
+        "WEATHER REPORT"
+      ],
+      "words": [
+        "SUNNY",
+        "CLOUDY",
+        "WINDY",
+        "STORMY",
+        "FOGGY",
+        "FROSTY",
+        "SNOWY",
+        "HUMID",
+        "BREEZE",
+        "SLEET",
+        "HAIL",
+        "MISTY"
+      ]
+    },
+    {
+      "id": "vegetables",
+      "clue": "Eat your greens",
+      "explain": "Vegetables",
+      "crossing": [
+        "VEGETABLES",
+        "VEGGIE PATCH"
+      ],
+      "words": [
+        "CARROT",
+        "POTATO",
+        "ONION",
+        "PUMPKIN",
+        "BROCCOLI",
+        "SPINACH",
+        "CABBAGE",
+        "CELERY",
+        "PARSNIP",
+        "LETTUCE",
+        "TURNIP",
+        "LEEK"
+      ]
+    },
+    {
+      "id": "fruit",
+      "clue": "Bowl on the bench",
+      "explain": "Fruit",
+      "crossing": [
+        "FRUIT BOWL",
+        "FRESH FRUIT"
+      ],
+      "words": [
+        "APPLE",
+        "BANANA",
+        "MANGO",
+        "PEACH",
+        "PLUM",
+        "CHERRY",
+        "GRAPE",
+        "LEMON",
+        "ORANGE",
+        "KIWI",
+        "PAPAYA",
+        "APRICOT"
+      ]
+    },
+    {
+      "id": "instruments",
+      "clue": "Strike up the band",
+      "explain": "Musical instruments",
+      "crossing": [
+        "INSTRUMENTS",
+        "MARCHING BAND"
+      ],
+      "words": [
+        "PIANO",
+        "GUITAR",
+        "VIOLIN",
+        "DRUMS",
+        "TRUMPET",
+        "FLUTE",
+        "CELLO",
+        "HARP",
+        "BANJO",
+        "TUBA",
+        "CLARINET",
+        "UKULELE"
+      ]
+    },
+    {
+      "id": "sports",
+      "clue": "Game on",
+      "explain": "Sports",
+      "crossing": [
+        "SPORTS DAY",
+        "BALL GAMES"
+      ],
+      "words": [
+        "TENNIS",
+        "SOCCER",
+        "RUGBY",
+        "CRICKET",
+        "NETBALL",
+        "GOLF",
+        "HOCKEY",
+        "BASEBALL",
+        "SWIMMING",
+        "ROWING",
+        "BOXING",
+        "CYCLING"
+      ]
+    },
+    {
+      "id": "body",
+      "clue": "Head to toe",
+      "explain": "Parts of the body",
+      "crossing": [
+        "HEAD TO TOE",
+        "BODY PARTS"
+      ],
+      "words": [
+        "ELBOW",
+        "KNEE",
+        "ANKLE",
+        "WRIST",
+        "SHOULDER",
+        "FINGER",
+        "THUMB",
+        "NOSE",
+        "CHIN",
+        "HEEL",
+        "TONGUE",
+        "EYEBROW"
+      ]
+    },
+    {
+      "id": "school",
+      "clue": "Back to class",
+      "explain": "Things at school",
+      "crossing": [
+        "CLASSROOM",
+        "SCHOOL BAG"
+      ],
+      "words": [
+        "PENCIL",
+        "RULER",
+        "ERASER",
+        "TEACHER",
+        "DESK",
+        "CHALK",
+        "LUNCHBOX",
+        "HOMEWORK",
+        "RECESS",
+        "LIBRARY",
+        "ASSEMBLY",
+        "UNIFORM"
+      ]
+    },
+    {
+      "id": "birthday",
+      "clue": "Make a wish",
+      "explain": "Birthday party things",
+      "crossing": [
+        "PARTY TIME",
+        "BIRTHDAY"
+      ],
+      "words": [
+        "CAKE",
+        "CANDLES",
+        "BALLOONS",
+        "PRESENTS",
+        "STREAMERS",
+        "LOLLIES",
+        "INVITE",
+        "PINATA",
+        "SPRINKLES",
+        "BANNER",
+        "CONFETTI",
+        "HATS"
+      ]
+    },
+    {
+      "id": "camping",
+      "clue": "Under canvas",
+      "explain": "Camping gear",
+      "crossing": [
+        "CAMPSITE",
+        "CAMPING TRIP"
+      ],
+      "words": [
+        "TENT",
+        "TORCH",
+        "LANTERN",
+        "BEDROLL",
+        "CAMPFIRE",
+        "MARSHMALLOW",
+        "COMPASS",
+        "BACKPACK",
+        "KINDLING",
+        "PEGS",
+        "COOLER",
+        "HAMMOCK"
+      ]
+    },
+    {
+      "id": "ocean",
+      "clue": "Under the sea",
+      "explain": "Sea creatures",
+      "crossing": [
+        "UNDER THE SEA",
+        "DEEP OCEAN"
+      ],
+      "words": [
+        "SHARK",
+        "WHALE",
+        "DOLPHIN",
+        "OCTOPUS",
+        "SQUID",
+        "CRAB",
+        "LOBSTER",
+        "STARFISH",
+        "SEAHORSE",
+        "TURTLE",
+        "JELLYFISH",
+        "CORAL"
+      ]
+    },
+    {
+      "id": "jobs",
+      "clue": "Nine to five",
+      "explain": "Jobs",
+      "crossing": [
+        "OCCUPATIONS",
+        "WORKING DAY"
+      ],
+      "words": [
+        "DOCTOR",
+        "NURSE",
+        "TEACHER",
+        "PILOT",
+        "CHEF",
+        "FARMER",
+        "BAKER",
+        "PLUMBER",
+        "DENTIST",
+        "BUILDER",
+        "LAWYER",
+        "POSTIE"
+      ]
+    },
+    {
+      "id": "transport",
+      "clue": "Getting around",
+      "explain": "Ways to travel",
+      "crossing": [
+        "TRANSPORT",
+        "ON THE MOVE"
+      ],
+      "words": [
+        "TRAIN",
+        "TRAM",
+        "FERRY",
+        "PLANE",
+        "BICYCLE",
+        "SCOOTER",
+        "TAXI",
+        "TRUCK",
+        "HELICOPTER",
+        "YACHT",
+        "CANOE",
+        "SUBMARINE"
+      ]
+    },
+    {
+      "id": "garden",
+      "clue": "Green thumbs",
+      "explain": "Garden things",
+      "crossing": [
+        "BACKYARD",
+        "GARDEN SHED"
+      ],
+      "words": [
+        "SHOVEL",
+        "RAKE",
+        "HOSE",
+        "SPRINKLER",
+        "SEEDS",
+        "COMPOST",
+        "WHEELBARROW",
+        "WEEDS",
+        "FLOWERS",
+        "TROWEL",
+        "MOWER",
+        "FENCE"
+      ]
+    },
+    {
+      "id": "christmas",
+      "clue": "Silly season",
+      "explain": "Christmas things",
+      "crossing": [
+        "CHRISTMAS",
+        "FESTIVE SEASON"
+      ],
+      "words": [
+        "TINSEL",
+        "STOCKING",
+        "PRESENTS",
+        "REINDEER",
+        "SLEIGH",
+        "CAROLS",
+        "PUDDING",
+        "ORNAMENT",
+        "ANGEL",
+        "HOLLY",
+        "WREATH",
+        "CRACKER"
+      ]
+    },
+    {
+      "id": "halloween",
+      "clue": "Trick or treat",
+      "explain": "Spooky things",
+      "crossing": [
+        "HALLOWEEN",
+        "SPOOKY NIGHT"
+      ],
+      "words": [
+        "GHOST",
+        "WITCH",
+        "PUMPKIN",
+        "SKELETON",
+        "SPIDER",
+        "COBWEB",
+        "GOBLIN",
+        "BROOMSTICK",
+        "CAULDRON",
+        "VAMPIRE",
+        "MUMMY",
+        "ZOMBIE"
+      ]
+    },
+    {
+      "id": "bakery",
+      "clue": "Fresh from the oven",
+      "explain": "Baked goods",
+      "crossing": [
+        "BAKERY",
+        "CAKE SHOP"
+      ],
+      "words": [
+        "MUFFIN",
+        "SCONE",
+        "BAGEL",
+        "PASTRY",
+        "DONUT",
+        "LAMINGTON",
+        "PIKELET",
+        "BROWNIE",
+        "COOKIE",
+        "TART",
+        "STRUDEL",
+        "ECLAIR"
+      ]
+    },
+    {
+      "id": "dinosaurs",
+      "clue": "Big lizards",
+      "explain": "Dinosaur things",
+      "crossing": [
+        "DINOSAURS",
+        "JURASSIC"
+      ],
+      "words": [
+        "STEGOSAURUS",
+        "TRICERATOPS",
+        "RAPTOR",
+        "FOSSIL",
+        "EXTINCT",
+        "SKELETON",
+        "CLAWS",
+        "TEETH",
+        "SWAMP",
+        "VOLCANO",
+        "PTERODACTYL",
+        "TAIL"
+      ]
+    },
+    {
+      "id": "board-games",
+      "clue": "Roll the dice",
+      "explain": "Things in board games",
+      "crossing": [
+        "GAME NIGHT",
+        "BOARD GAMES"
+      ],
+      "words": [
+        "DICE",
+        "COUNTER",
+        "SPINNER",
+        "CARDS",
+        "TOKEN",
+        "CHESS",
+        "DRAUGHTS",
+        "DOMINOES",
+        "TIMER",
+        "SCORE",
+        "PAWN",
+        "BINGO"
+      ]
+    },
+    {
+      "id": "trees",
+      "clue": "Branching out",
+      "explain": "Trees",
+      "crossing": [
+        "WOODLAND",
+        "FOREST TREES"
+      ],
+      "words": [
+        "MAPLE",
+        "BIRCH",
+        "WILLOW",
+        "PINE",
+        "CEDAR",
+        "SPRUCE",
+        "ACACIA",
+        "WATTLE",
+        "JACARANDA",
+        "PALM",
+        "BANKSIA",
+        "EUCALYPTUS"
+      ]
+    },
+    {
+      "id": "insects",
+      "clue": "Creepy crawlies",
+      "explain": "Bugs and insects",
+      "crossing": [
+        "MINIBEASTS",
+        "CREEPY CRAWLIES"
+      ],
+      "words": [
+        "BEETLE",
+        "CICADA",
+        "WASP",
+        "MOTH",
+        "CRICKET",
+        "DRAGONFLY",
+        "LADYBIRD",
+        "BUTTERFLY",
+        "FIREFLY",
+        "TERMITE",
+        "LOCUST",
+        "HORNET"
+      ]
+    },
+    {
+      "id": "clothes",
+      "clue": "In the wardrobe",
+      "explain": "Clothes",
+      "crossing": [
+        "WARDROBE",
+        "GETTING DRESSED"
+      ],
+      "words": [
+        "SHIRT",
+        "JUMPER",
+        "JACKET",
+        "SCARF",
+        "SOCKS",
+        "SHORTS",
+        "SKIRT",
+        "TROUSERS",
+        "BEANIE",
+        "HOODIE",
+        "GLOVES",
+        "SINGLET"
+      ]
+    },
+    {
+      "id": "shapes",
+      "clue": "Get in shape",
+      "explain": "Shapes",
+      "crossing": [
+        "GEOMETRY",
+        "MATHS CLASS"
+      ],
+      "words": [
+        "CIRCLE",
+        "SQUARE",
+        "TRIANGLE",
+        "OVAL",
+        "DIAMOND",
+        "HEXAGON",
+        "PENTAGON",
+        "OCTAGON",
+        "CUBE",
+        "SPHERE",
+        "CONE",
+        "PYRAMID"
+      ]
+    },
+    {
+      "id": "pizza",
+      "clue": "Slice of life",
+      "explain": "Pizza toppings",
+      "crossing": [
+        "TOPPINGS",
+        "PIZZA NIGHT"
+      ],
+      "words": [
+        "CHEESE",
+        "PEPPERONI",
+        "MUSHROOM",
+        "OLIVES",
+        "PINEAPPLE",
+        "ONION",
+        "BASIL",
+        "SALAMI",
+        "CAPSICUM",
+        "ANCHOVY",
+        "TOMATO",
+        "BACON"
+      ]
+    },
+    {
+      "id": "house",
+      "clue": "Home sweet home",
+      "explain": "Rooms in a house",
+      "crossing": [
+        "FLOOR PLAN",
+        "HOME SWEET HOME"
+      ],
+      "words": [
+        "KITCHEN",
+        "BEDROOM",
+        "BATHROOM",
+        "LOUNGE",
+        "LAUNDRY",
+        "GARAGE",
+        "HALLWAY",
+        "STUDY",
+        "ATTIC",
+        "CELLAR",
+        "PANTRY",
+        "VERANDAH"
+      ]
+    },
+    {
+      "id": "pets",
+      "clue": "Furry friends",
+      "explain": "Pets",
+      "crossing": [
+        "PET SHOP",
+        "FURRY FRIENDS"
+      ],
+      "words": [
+        "PUPPY",
+        "KITTEN",
+        "RABBIT",
+        "HAMSTER",
+        "GOLDFISH",
+        "BUDGIE",
+        "GUINEAPIG",
+        "TORTOISE",
+        "MOUSE",
+        "PARROT",
+        "FERRET",
+        "LIZARD"
+      ]
+    },
+    {
+      "id": "tools",
+      "clue": "Fix it",
+      "explain": "Tools in the shed",
+      "crossing": [
+        "TOOLBOX",
+        "HANDYMAN"
+      ],
+      "words": [
+        "HAMMER",
+        "WRENCH",
+        "SPANNER",
+        "PLIERS",
+        "CHISEL",
+        "DRILL",
+        "SCREWDRIVER",
+        "LEVEL",
+        "CLAMP",
+        "SANDPAPER",
+        "NAILS",
+        "TAPE"
+      ]
+    },
+    {
+      "id": "circus",
+      "clue": "Under the big top",
+      "explain": "At the circus",
+      "crossing": [
+        "BIG TOP",
+        "THE CIRCUS"
+      ],
+      "words": [
+        "CLOWN",
+        "JUGGLER",
+        "ACROBAT",
+        "TRAPEZE",
+        "TIGHTROPE",
+        "UNICYCLE",
+        "RINGMASTER",
+        "STILTS",
+        "MAGICIAN",
+        "TUMBLER",
+        "CANNON",
+        "TENT"
+      ]
+    },
+    {
+      "id": "desserts",
+      "clue": "Room for more",
+      "explain": "Desserts",
+      "crossing": [
+        "SWEET TOOTH",
+        "DESSERT TIME"
+      ],
+      "words": [
+        "PAVLOVA",
+        "ICECREAM",
+        "TRIFLE",
+        "SUNDAE",
+        "CUSTARD",
+        "JELLY",
+        "CRUMBLE",
+        "CHEESECAKE",
+        "PUDDING",
+        "MOUSSE",
+        "SORBET",
+        "TIRAMISU"
+      ]
+    },
+    {
+      "id": "snow",
+      "clue": "Winter wonderland",
+      "explain": "Snow day things",
+      "crossing": [
+        "SNOW DAY",
+        "WINTER FUN"
+      ],
+      "words": [
+        "SNOWMAN",
+        "SLED",
+        "SKIS",
+        "SKATES",
+        "MITTENS",
+        "SCARF",
+        "BEANIE",
+        "ICICLE",
+        "BLIZZARD",
+        "IGLOO",
+        "FROST",
+        "TOBOGGAN"
+      ]
+    },
+    {
+      "id": "space-travel",
+      "clue": "Blast off",
+      "explain": "Space travel",
+      "crossing": [
+        "BLAST OFF",
+        "MISSION CONTROL"
+      ],
+      "words": [
+        "ROCKET",
+        "ASTRONAUT",
+        "ORBIT",
+        "LAUNCH",
+        "HELMET",
+        "SATELLITE",
+        "GALAXY",
+        "METEOR",
+        "CAPSULE",
+        "SPACESUIT",
+        "GRAVITY",
+        "COUNTDOWN"
+      ]
+    },
+    {
+      "id": "birds",
+      "clue": "Feathered friends",
+      "explain": "Birds",
+      "crossing": [
+        "FEATHERS",
+        "BIRDWATCHING"
+      ],
+      "words": [
+        "MAGPIE",
+        "ROBIN",
+        "EAGLE",
+        "PELICAN",
+        "PENGUIN",
+        "SPARROW",
+        "FLAMINGO",
+        "HERON",
+        "SWAN",
+        "CROW",
+        "WREN",
+        "FINCH"
+      ]
+    },
+    {
+      "id": "playground",
+      "clue": "Recess rush",
+      "explain": "Playground equipment",
+      "crossing": [
+        "PLAYGROUND",
+        "MONKEY BARS"
+      ],
+      "words": [
+        "SWING",
+        "SLIDE",
+        "SEESAW",
+        "SANDPIT",
+        "ROUNDABOUT",
+        "LADDER",
+        "TUNNEL",
+        "FORT",
+        "ROPES",
+        "TRAMPOLINE",
+        "CLIMBING",
+        "HOPSCOTCH"
+      ]
+    },
+    {
+      "id": "picnic",
+      "clue": "Rug on the grass",
+      "explain": "Picnic things",
+      "crossing": [
+        "PICNIC",
+        "LUNCH OUTSIDE"
+      ],
+      "words": [
+        "BASKET",
+        "BLANKET",
+        "SANDWICH",
+        "THERMOS",
+        "NAPKIN",
+        "ESKY",
+        "CORDIAL",
+        "CUPCAKE",
+        "APPLE",
+        "ANTS",
+        "CHIPS",
+        "PLATES"
+      ]
+    },
+    {
+      "id": "car-parts",
+      "clue": "Under the bonnet",
+      "explain": "Car parts",
+      "crossing": [
+        "CAR PARTS",
+        "SERVICE STATION"
+      ],
+      "words": [
+        "ENGINE",
+        "WHEEL",
+        "TYRE",
+        "BONNET",
+        "BOOT",
+        "BRAKES",
+        "MIRROR",
+        "HORN",
+        "SEATBELT",
+        "CLUTCH",
+        "BUMPER",
+        "WINDSCREEN"
+      ]
+    },
+    {
+      "id": "books",
+      "clue": "Bookworm",
+      "explain": "Kinds of books",
+      "crossing": [
+        "BOOKSHELF",
+        "LIBRARY CARD"
+      ],
+      "words": [
+        "NOVEL",
+        "COMIC",
+        "ATLAS",
+        "DIARY",
+        "POETRY",
+        "MYSTERY",
+        "FANTASY",
+        "BIOGRAPHY",
+        "RECIPES",
+        "JOKES",
+        "FAIRYTALE",
+        "DICTIONARY"
+      ]
+    },
+    {
+      "id": "movies",
+      "clue": "Lights down",
+      "explain": "Things at the movies",
+      "crossing": [
+        "CINEMA",
+        "MOVIE NIGHT"
+      ],
+      "words": [
+        "POPCORN",
+        "TICKET",
+        "SCREEN",
+        "TRAILER",
+        "USHER",
+        "SEATS",
+        "CREDITS",
+        "PROJECTOR",
+        "SEQUEL",
+        "CARTOON",
+        "ACTOR",
+        "DRINKS"
+      ]
+    },
+    {
+      "id": "royalty",
+      "clue": "Crown jewels",
+      "explain": "Royal things",
+      "crossing": [
+        "PALACE",
+        "ROYAL FAMILY"
+      ],
+      "words": [
+        "CROWN",
+        "THRONE",
+        "KING",
+        "QUEEN",
+        "PRINCE",
+        "PRINCESS",
+        "CASTLE",
+        "KNIGHT",
+        "SCEPTRE",
+        "MOAT",
+        "JESTER",
+        "DRAGON"
+      ]
+    },
+    {
+      "id": "pirates",
+      "clue": "Ahoy there",
+      "explain": "Pirate things",
+      "crossing": [
+        "PIRATE SHIP",
+        "HIGH SEAS"
+      ],
+      "words": [
+        "PARROT",
+        "TREASURE",
+        "CANNON",
+        "PLANK",
+        "COMPASS",
+        "ANCHOR",
+        "CAPTAIN",
+        "EYEPATCH",
+        "ISLAND",
+        "FLAG",
+        "CUTLASS",
+        "GOLD"
+      ]
+    },
+    {
+      "id": "maths",
+      "clue": "Do the maths",
+      "explain": "Maths words",
+      "crossing": [
+        "ARITHMETIC",
+        "NUMBER WORK"
+      ],
+      "words": [
+        "PLUS",
+        "MINUS",
+        "TIMES",
+        "DIVIDE",
+        "EQUALS",
+        "FRACTION",
+        "DECIMAL",
+        "PERCENT",
+        "TOTAL",
+        "SQUARE",
+        "ANGLE",
+        "DIGIT"
+      ]
+    },
+    {
+      "id": "spices",
+      "clue": "Spice rack",
+      "explain": "Herbs and spices",
+      "crossing": [
+        "SPICE RACK",
+        "HERB GARDEN"
+      ],
+      "words": [
+        "BASIL",
+        "MINT",
+        "PARSLEY",
+        "THYME",
+        "OREGANO",
+        "GINGER",
+        "PEPPER",
+        "CUMIN",
+        "NUTMEG",
+        "PAPRIKA",
+        "CINNAMON",
+        "ROSEMARY"
+      ]
+    },
+    {
+      "id": "bathroom",
+      "clue": "Splish splash",
+      "explain": "Bathroom things",
+      "crossing": [
+        "BATHTIME",
+        "BATHROOM"
+      ],
+      "words": [
+        "TOWEL",
+        "SOAP",
+        "SHAMPOO",
+        "TOOTHBRUSH",
+        "SPONGE",
+        "MIRROR",
+        "SHOWER",
+        "PLUG",
+        "BUBBLES",
+        "LOOFAH",
+        "TOOTHPASTE",
+        "FLANNEL"
+      ]
+    },
+    {
+      "id": "olympics",
+      "clue": "Go for gold",
+      "explain": "Olympic things",
+      "crossing": [
+        "OLYMPICS",
+        "GAMES VILLAGE"
+      ],
+      "words": [
+        "MEDAL",
+        "TORCH",
+        "PODIUM",
+        "ATHLETE",
+        "STADIUM",
+        "RELAY",
+        "SPRINT",
+        "HURDLES",
+        "MARATHON",
+        "JAVELIN",
+        "DIVING",
+        "GYMNAST"
+      ]
+    },
+    {
+      "id": "show",
+      "clue": "Roll up, roll up",
+      "explain": "At the show",
+      "crossing": [
+        "SHOWGROUNDS",
+        "FUN FAIR"
+      ],
+      "words": [
+        "DODGEMS",
+        "CAROUSEL",
+        "FAIRYFLOSS",
+        "SHOWBAGS",
+        "RAFFLE",
+        "PRIZES",
+        "RIBBONS",
+        "FIREWORKS",
+        "RIDES",
+        "SIDESHOW",
+        "PONIES",
+        "TICKETS"
+      ]
+    },
+    {
+      "id": "fairy-tales",
+      "clue": "Once upon a time",
+      "explain": "Fairy tale things",
+      "crossing": [
+        "STORYBOOK",
+        "ONCE UPON A TIME"
+      ],
+      "words": [
+        "DRAGON",
+        "CASTLE",
+        "WITCH",
+        "GIANT",
+        "TROLL",
+        "FAIRY",
+        "WIZARD",
+        "SPELL",
+        "TOWER",
+        "PRINCESS",
+        "BEANSTALK",
+        "SLIPPER"
+      ]
+    },
+    {
+      "id": "jungle",
+      "clue": "Deep in the green",
+      "explain": "Rainforest animals",
+      "crossing": [
+        "JUNGLE",
+        "RAINFOREST"
+      ],
+      "words": [
+        "TIGER",
+        "MONKEY",
+        "GORILLA",
+        "TOUCAN",
+        "JAGUAR",
+        "PARROT",
+        "PYTHON",
+        "SLOTH",
+        "LEMUR",
+        "FROG",
+        "CHAMELEON",
+        "TAPIR"
+      ]
+    },
+    {
+      "id": "restaurant",
+      "clue": "Table for two",
+      "explain": "Restaurant things",
+      "crossing": [
+        "RESTAURANT",
+        "DINING OUT"
+      ],
+      "words": [
+        "MENU",
+        "WAITER",
+        "CHEF",
+        "BILL",
+        "TABLE",
+        "NAPKIN",
+        "ENTREE",
+        "DESSERT",
+        "CUTLERY",
+        "TIPS",
+        "BOOKING",
+        "SPECIALS"
+      ]
+    },
+    {
+      "id": "gadgets",
+      "clue": "Plugged in",
+      "explain": "Gadgets",
+      "crossing": [
+        "GADGETS",
+        "SCREEN TIME"
+      ],
+      "words": [
+        "LAPTOP",
+        "TABLET",
+        "PHONE",
+        "CHARGER",
+        "HEADPHONES",
+        "KEYBOARD",
+        "MOUSE",
+        "CAMERA",
+        "SPEAKER",
+        "CONSOLE",
+        "REMOTE",
+        "PRINTER"
+      ]
+    },
+    {
+      "id": "cricket",
+      "clue": "Howzat",
+      "explain": "Cricket words",
+      "crossing": [
+        "CRICKET",
+        "SUMMER SPORT"
+      ],
+      "words": [
+        "WICKET",
+        "BATTER",
+        "BOWLER",
+        "STUMPS",
+        "BAILS",
+        "PITCH",
+        "OVER",
+        "UMPIRE",
+        "FIELDER",
+        "BOUNDARY",
+        "CENTURY",
+        "CATCH"
+      ]
+    },
+    {
+      "id": "shopping",
+      "clue": "Retail therapy",
+      "explain": "Shopping centre things",
+      "crossing": [
+        "SHOPPING",
+        "THE MALL"
+      ],
+      "words": [
+        "TROLLEY",
+        "RECEIPT",
+        "CHECKOUT",
+        "ESCALATOR",
+        "FOODCOURT",
+        "BARGAIN",
+        "SALE",
+        "CASHIER",
+        "WALLET",
+        "BASKET",
+        "PARKING",
+        "CHANGE"
+      ]
+    },
+    {
+      "id": "bushwalk",
+      "clue": "Take a hike",
+      "explain": "Bushwalking things",
+      "crossing": [
+        "BUSHWALK",
+        "NATURE TRAIL"
+      ],
+      "words": [
+        "BOOTS",
+        "TRACK",
+        "SUMMIT",
+        "CREEK",
+        "WATERFALL",
+        "LOOKOUT",
+        "COMPASS",
+        "WATERBOTTLE",
+        "RANGER",
+        "BRIDGE",
+        "RIDGE",
+        "SNACKS"
+      ]
+    },
+    {
+      "id": "post",
+      "clue": "Signed, sealed, delivered",
+      "explain": "Post office things",
+      "crossing": [
+        "POST OFFICE",
+        "MAILBOX"
+      ],
+      "words": [
+        "LETTER",
+        "PARCEL",
+        "STAMP",
+        "ENVELOPE",
+        "POSTCARD",
+        "COURIER",
+        "ADDRESS",
+        "POSTCODE",
+        "DELIVERY",
+        "SIGNATURE",
+        "PACKAGE",
+        "SATCHEL"
+      ]
+    },
+    {
+      "id": "feelings",
+      "clue": "How are you going",
+      "explain": "Feelings",
+      "crossing": [
+        "FEELINGS",
+        "MOOD SWINGS"
+      ],
+      "words": [
+        "HAPPY",
+        "ANGRY",
+        "GRUMPY",
+        "SLEEPY",
+        "EXCITED",
+        "NERVOUS",
+        "PROUD",
+        "BORED",
+        "CALM",
+        "JOLLY",
+        "CHEERFUL",
+        "SURPRISED"
+      ]
+    }
+  ]
+}
