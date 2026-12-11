@@ -21,6 +21,36 @@ import kotlinx.serialization.Serializable
 data class GamesResponse(
     @SerialName("registry_version") val registryVersion: Int = 0,
     val games: List<GameResponse> = emptyList(),
+    /** Hour the puzzle day starts (the server's SCRAPE_HOUR, D35); null on older servers. */
+    @SerialName("day_roll_hour") val dayRollHour: Int? = null,
+)
+
+/** ``GET /api/leaderboard/today`` and the ``POST`` reply (D35). */
+@Serializable
+data class LeaderboardResponse(
+    val date: String,
+    val title: String = "Family Leaderboard",
+    val entries: List<LeaderboardEntryResponse> = emptyList(),
+)
+
+@Serializable
+data class LeaderboardEntryResponse(
+    val rank: Int,
+    val name: String,
+    val stars: Int,
+    val solved: Boolean,
+    val seconds: Int,
+    @SerialName("is_you") val isYou: Boolean = false,
+)
+
+/** A finished game sent to ``POST /api/leaderboard/{date}``. */
+@Serializable
+data class LeaderboardSubmitRequest(
+    @SerialName("player_id") val playerId: String,
+    val name: String,
+    val stars: Int,
+    val solved: Boolean,
+    val seconds: Int,
 )
 
 @Serializable

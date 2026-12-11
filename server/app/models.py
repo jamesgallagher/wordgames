@@ -137,6 +137,26 @@ class Session(Base):
     admin: Mapped["Admin"] = relationship(back_populates="sessions")
 
 
+class LeaderboardEntry(Base):
+    """One player's finished game on the Family Leaderboard (D35).
+
+    ``player_id`` is a random id the app makes on first open (no sign-in);
+    it is never shown. One row per player per puzzle day.
+    """
+
+    __tablename__ = "leaderboard_entries"
+    __table_args__ = (UniqueConstraint("puzzle_date", "player_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    puzzle_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD
+    player_id: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(40))
+    stars: Mapped[int] = mapped_column(Integer)
+    solved: Mapped[bool] = mapped_column()
+    seconds: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+
+
 # Releases are not stored here: the published APK is described by
 # RELEASES_DIR/wordgames.json (app/releases.py, D32). Databases created before
 # D32 keep an unused ``releases`` table; nothing reads it.

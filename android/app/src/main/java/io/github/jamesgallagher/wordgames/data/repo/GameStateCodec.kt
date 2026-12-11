@@ -61,6 +61,21 @@ data class SavedGameState(
      * `nyt_id`.
      */
     val contentChecksum: String? = null,
+    /**
+     * Wrong guesses so far (each the four boardPositions, sorted), so a
+     * repeat is still caught after a restart. Rows written before this field
+     * decode to an empty list.
+     */
+    val wrongGuesses: List<List<Int>> = emptyList(),
+    /** The hint was opened during play (one star spent); false on older rows. */
+    val hintUsed: Boolean = false,
+    /**
+     * Time spent playing so far, in milliseconds (D35): it only runs while the
+     * game is on screen, and stops for good when the game ends.
+     */
+    val elapsedMs: Long = 0,
+    /** The finished game has reached the Family Leaderboard (D35). */
+    val resultSubmitted: Boolean = false,
 )
 
 @Serializable
@@ -135,6 +150,8 @@ fun ConnectionsGameState.toSaved(): SavedGameState = SavedGameState(
     },
     nytId = puzzle.nytId,
     contentChecksum = puzzleStructureChecksum(puzzle),
+    wrongGuesses = wrongGuesses.map { it.sorted() },
+    hintUsed = hintUsed,
 )
 
 /**
@@ -219,5 +236,11 @@ fun SavedGameState.toEngineState(puzzle: Puzzle): ConnectionsGameState? {
             .flatMap { category -> category.words }
             .map { it.boardPosition }
             .sorted(),
+        // Keep only well-formed guesses: four distinct positions on this board.
+        wrongGuesses = wrongGuesses
+            .map { it.toSet() }
+            .filter { it.size == ConnectionsGame.MAX_SELECTED && validPositions.containsAll(it) }
+            .distinct(),
+        hintUsed = hintUsed,
     )
 }

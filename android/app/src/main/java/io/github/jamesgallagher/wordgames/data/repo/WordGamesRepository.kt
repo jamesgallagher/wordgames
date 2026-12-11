@@ -15,14 +15,23 @@ import io.github.jamesgallagher.wordgames.data.db.PuzzleEntity
 import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
 import io.github.jamesgallagher.wordgames.data.remote.dto.EndpointsResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.domain.AppClock
+import io.github.jamesgallagher.wordgames.domain.DEFAULT_DAY_ROLL_HOUR
+import io.github.jamesgallagher.wordgames.domain.Leaderboard
+import io.github.jamesgallagher.wordgames.domain.LeaderboardEntry
+import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.Game
 import io.github.jamesgallagher.wordgames.domain.Hint
 import io.github.jamesgallagher.wordgames.domain.Puzzle
+import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGameState
-import io.github.jamesgallagher.wordgames.domain.melbourneToday
+import io.github.jamesgallagher.wordgames.domain.puzzleDay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.IntArraySerializer
 import okhttp3.ResponseBody
 import retrofit2.HttpException
@@ -35,6 +44,14 @@ sealed interface GamesLoad {
 
     /** Network failed *and* the cache is empty — the UI shows error + retry. */
     data class Failed(val message: String) : GamesLoad
+}
+
+/** Outcome of a Family Leaderboard load or result submission (D35). */
+sealed interface LeaderboardLoad {
+    data class Loaded(val board: Leaderboard) : LeaderboardLoad
+
+    /** Offline, rate-limited or a server error — the screen offers a retry. */
+    data class Failed(val message: String) : LeaderboardLoad
 }
 
 /** Outcome of a puzzle load for one date. */
@@ -90,13 +107,31 @@ class WordGamesRepository(
     private val gameStateDao: GameStateDao,
     private val artworkCache: ArtworkCache,
     private val clock: AppClock,
+    /** Hour the puzzle day starts (D35), as last reported by the server. */
+    private val dayRollHour: suspend () -> Int = { DEFAULT_DAY_ROLL_HOUR },
+    /** Remembers the hour the server reports in the game registry. */
+    private val saveDayRollHour: suspend (Int) -> Unit = {},
 ) {
+
+    /**
+     * Today's puzzle date (D35): the **Melbourne** date, rolling over at the
+     * server's scrape hour rather than midnight — the same rule as the
+     * server's ``scraper.puzzle_day``.
+     */
+    suspend fun today(): String = puzzleDay(clock, dayRollHour()).toString()
+
+    /** One result submission at a time, so a finish and a leaderboard open never both post. */
+    private val submitLock = Mutex()
+
+    /** Saves read the row they replace, so they run one at a time, in order. */
+    private val savedGameLock = Mutex()
 
     /** Load the game registry: network first, cache fallback. */
     suspend fun loadGames(): GamesLoad {
         return try {
             val response = api.games()
             val games = response.toDomain()
+            response.dayRollHour?.let { saveDayRollHour(it) }
             val fetchedAt = clock.now().toEpochMilli()
             gameDao.replaceAll(games.mapIndexed { index, game -> game.toEntity(index, fetchedAt) })
             GamesLoad.Loaded(games, fromCache = false)
@@ -119,7 +154,7 @@ class WordGamesRepository(
 
     /** Today's puzzle, where "today" is the **Melbourne** date from the clock. */
     suspend fun loadTodayPuzzle(): PuzzleLoad {
-        val today = melbourneToday(clock).toString()
+        val today = today()
         return fetchPuzzle(today) { api.puzzleToday() }
     }
 
@@ -167,7 +202,7 @@ class WordGamesRepository(
 
     /** Today's hints, where "today" is the **Melbourne** date from the clock. */
     suspend fun loadTodayHint(): HintLoad {
-        val today = melbourneToday(clock).toString()
+        val today = today()
         return fetchHint(today) { api.hint(today) }
     }
 
@@ -215,7 +250,7 @@ class WordGamesRepository(
 
     /** Today's artwork; "today" is the **Melbourne** date from the clock. */
     suspend fun loadTodayArtwork(): ArtworkLoad {
-        val today = melbourneToday(clock).toString()
+        val today = today()
         return fetchArtwork(today) { api.hintImage(today) }
     }
 
@@ -287,22 +322,88 @@ class WordGamesRepository(
         }.getOrNull()
     }
 
-    /** Persists the engine snapshot for [date]; feedback is never stored. */
-    suspend fun saveGame(date: String, state: ConnectionsGameState) {
+    /**
+     * Persists the engine snapshot for [date] with the play time so far;
+     * feedback is never stored. Whether the result already reached the
+     * leaderboard is kept from the row being replaced.
+     */
+    suspend fun saveGame(date: String, state: ConnectionsGameState, elapsedMs: Long = 0) {
+        savedGameLock.withLock {
+            val submitted = loadSavedGame(date)?.resultSubmitted ?: false
+            writeSaved(date, state.toSaved().copy(elapsedMs = elapsedMs, resultSubmitted = submitted))
+        }
+    }
+
+    /** Marks the latest saved row for [date] as sent to the leaderboard. */
+    private suspend fun markSubmitted(date: String) {
+        savedGameLock.withLock {
+            val latest = loadSavedGame(date) ?: return
+            writeSaved(date, latest.copy(resultSubmitted = true))
+        }
+    }
+
+    private suspend fun writeSaved(date: String, saved: SavedGameState) {
         gameStateDao.upsert(
             GameStateEntity(
                 date = date,
-                stateJson = WordGamesJson.json.encodeToString(
-                    SavedGameState.serializer(),
-                    state.toSaved(),
-                ),
+                stateJson = WordGamesJson.json.encodeToString(SavedGameState.serializer(), saved),
                 savedAt = clock.now().toEpochMilli(),
             ),
         )
     }
 
+    // ------------------------------------------------------------------
+    // Family Leaderboard (D35)
+    // ------------------------------------------------------------------
+
+    /**
+     * Sends the finished game saved for [date] to the leaderboard, once.
+     * Returns null when there is nothing to send (still playing, or already
+     * sent). A 409 (the day rolled over) or 422 can never succeed, so the
+     * result is marked sent; offline and other failures are retried next time.
+     */
+    suspend fun submitResultIfNeeded(date: String, player: PlayerIdentity): LeaderboardLoad? =
+        submitLock.withLock {
+            val saved = loadSavedGame(date) ?: return@withLock null
+            if (saved.outcome == SavedOutcome.Ongoing || saved.resultSubmitted) return@withLock null
+            val lost = saved.outcome == SavedOutcome.Lost
+            val request = LeaderboardSubmitRequest(
+                playerId = player.id,
+                name = player.name,
+                stars = ConnectionsGame.starsFor(lost, saved.mistakes, saved.hintUsed),
+                solved = !lost,
+                seconds = (saved.elapsedMs / 1000).coerceIn(0, MAX_RESULT_SECONDS).toInt(),
+            )
+            try {
+                val board = api.submitLeaderboard(date, request).toDomain()
+                markSubmitted(date)
+                LeaderboardLoad.Loaded(board)
+            } catch (e: HttpException) {
+                if (e.code() == HTTP_CONFLICT || e.code() == HTTP_UNPROCESSABLE) {
+                    markSubmitted(date)
+                }
+                LeaderboardLoad.Failed(e.message ?: "server error")
+            } catch (e: IOException) {
+                LeaderboardLoad.Failed(e.message ?: "network error")
+            }
+        }
+
+    /** Today's leaderboard, with [playerId]'s own row marked. Network only. */
+    suspend fun loadLeaderboard(playerId: String?): LeaderboardLoad = try {
+        LeaderboardLoad.Loaded(api.leaderboardToday(playerId).toDomain())
+    } catch (e: HttpException) {
+        LeaderboardLoad.Failed(e.message ?: "server error")
+    } catch (e: IOException) {
+        LeaderboardLoad.Failed(e.message ?: "network error")
+    }
+
     companion object {
         const val HTTP_NOT_FOUND = 404
+        const val HTTP_CONFLICT = 409
+        const val HTTP_UNPROCESSABLE = 422
+
+        /** The server's longest accepted game: one day. */
+        const val MAX_RESULT_SECONDS = 24L * 60 * 60
     }
 }
 
@@ -362,3 +463,17 @@ private fun HintResponse.toEntity(fetchedAt: Long): HintEntity = HintEntity(
     fetchedAt = fetchedAt,
 )
 
+private fun LeaderboardResponse.toDomain(): Leaderboard = Leaderboard(
+    date = date,
+    title = title,
+    entries = entries.map {
+        LeaderboardEntry(
+            rank = it.rank,
+            name = it.name,
+            stars = it.stars,
+            solved = it.solved,
+            seconds = it.seconds,
+            isYou = it.isYou,
+        )
+    },
+)

@@ -17,6 +17,8 @@ import io.github.jamesgallagher.wordgames.domain.SystemAppClock
 import io.github.jamesgallagher.wordgames.work.WorkEnqueuer
 import io.github.jamesgallagher.wordgames.work.WorkManagerEnqueuer
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
+import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -88,7 +90,15 @@ class AppContainer(
         gameStateDao = database.gameStateDao(),
         artworkCache = artworkCache,
         clock = clock,
+        dayRollHour = { preferences.dayRollHour() },
+        saveDayRollHour = { preferences.setDayRollHour(it) },
     )
+
+    /** This install's player for the Family Leaderboard (D35); null before a name is set. */
+    suspend fun player(): PlayerIdentity? {
+        val name = preferences.playerName.first() ?: return null
+        return PlayerIdentity(id = preferences.playerId(), name = name)
+    }
 
     /** Called from [io.github.jamesgallagher.wordgames.WordGamesApp]. */
     fun schedulePeriodicRefresh() {

@@ -249,9 +249,64 @@ async def test_otp_verify_sets_wg_admin_cookie_attributes(admin_env):
     assert "httponly" in lowered
     assert "samesite=strict" in lowered
     assert "path=/admin" in lowered
-    # The cookie carries the access token and dies with it (15 min TTL).
-    assert response.json()["access_token"] in admin_cookie
-    assert f"max-age={auth.ACCESS_TOKEN_TTL_SECONDS}" in lowered
+    # D33: the cookie lasts the whole 30-day session, and carries its own
+    # token for the same session (the JSON bearer token stays 15 minutes).
+    assert f"max-age={auth.SESSION_TTL_SECONDS}" in lowered
+    assert auth.SESSION_TTL_SECONDS == 30 * 24 * 60 * 60
+    cookie_token = admin_cookie.split(";", 1)[0].split("=", 1)[1]
+    cookie_claims = auth.verify_access_token(SECRET, cookie_token)
+    bearer_claims = auth.verify_access_token(SECRET, response.json()["access_token"])
+    assert cookie_claims["sid"] == bearer_claims["sid"]
+    assert cookie_claims["exp"] - cookie_claims["iat"] == auth.SESSION_TTL_SECONDS
+    assert bearer_claims["exp"] - bearer_claims["iat"] == auth.ACCESS_TOKEN_TTL_SECONDS
+
+
+# --- D33: one sign-in lasts 30 days --------------------------------------------
+
+
+def _shift_clock(env, **delta) -> None:
+    start = datetime.now(timezone.utc)
+    env.state.clock = lambda: start + timedelta(**delta)
+
+
+async def test_browser_stays_signed_in_for_29_days(admin_env):
+    await _sign_in(admin_env)
+    # Well past the old 15-minute token, still inside the month.
+    for later in (timedelta(hours=1), timedelta(days=7), timedelta(days=29, hours=23)):
+        _shift_clock(admin_env, seconds=later.total_seconds())
+        response = await admin_env.client.get("/admin")
+        assert response.status_code == 200, later
+        assert "Dashboard" in response.text
+
+
+async def test_browser_must_sign_in_again_after_30_days(admin_env):
+    await _sign_in(admin_env)
+    _shift_clock(admin_env, days=30, seconds=1)
+    response = await admin_env.client.get("/admin")
+    assert response.status_code == 303
+    assert response.headers["location"] == admin.SIGN_IN_PATH
+    response = await admin_env.client.post("/admin/scrape", data={})
+    assert response.status_code == 401
+
+
+async def test_sign_out_ends_the_session_at_once(admin_env):
+    token = await _sign_in(admin_env)
+    response = await admin_env.client.get("/admin")
+    assert "/admin/sign-out" in response.text
+    # Without CSRF the sign-out is refused like every admin POST.
+    response = await admin_env.client.post("/admin/sign-out", data={})
+    assert response.status_code == 403
+
+    cookie_token = admin_env.client.cookies.get("wg_admin")
+    response = await admin_env.client.post(
+        "/admin/sign-out", data={"csrf_token": _csrf_for(admin_env, token)}
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == admin.SIGN_IN_PATH
+    assert admin_env.client.cookies.get("wg_admin") is None
+    # The old cookie token is dead server-side too (session revoked).
+    response = await admin_env.client.get("/admin", headers={"Cookie": f"wg_admin={cookie_token}"})
+    assert response.status_code == 303
 
 
 # --- guard accepts the browser cookie and Bearer alike --------------------------

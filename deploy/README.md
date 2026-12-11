@@ -103,6 +103,7 @@ by upload too — same result; it refuses a lower `versionCode`.
 | `PUZZLE_TIMEZONE` | `Australia/Melbourne` |
 | `SCRAPE_MAX_ATTEMPTS` | `5` |
 | `SCRAPE_RETRY_DELAYS` | default backoff sequence |
+| `SCRAPE_HOUR` | `3` — the scrape hour; the puzzle day and Family Leaderboard roll over then |
 
 ### Outside Unraid
 

@@ -2,12 +2,15 @@ package io.github.jamesgallagher.wordgames
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.jamesgallagher.wordgames.BuildConfig
@@ -15,20 +18,35 @@ import io.github.jamesgallagher.wordgames.di.AppContainer
 import io.github.jamesgallagher.wordgames.domain.update.UpdateChecker
 import io.github.jamesgallagher.wordgames.ui.AppScreen
 import io.github.jamesgallagher.wordgames.ui.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.ui.backTarget
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsScreen
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsViewModel
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.hint.HintScreen
+import io.github.jamesgallagher.wordgames.ui.leaderboard.LeaderboardScreen
+import io.github.jamesgallagher.wordgames.ui.leaderboard.LeaderboardViewModel
+import io.github.jamesgallagher.wordgames.ui.leaderboard.LeaderboardViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.hint.HintViewModel
 import io.github.jamesgallagher.wordgames.ui.hint.HintViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.menu.GameMenuScreen
 import io.github.jamesgallagher.wordgames.ui.menu.GameMenuViewModel
 import io.github.jamesgallagher.wordgames.ui.menu.GameMenuViewModelFactory
+import io.github.jamesgallagher.wordgames.ui.name.NameScreen
 import io.github.jamesgallagher.wordgames.ui.stub.GameStubScreen
 import io.github.jamesgallagher.wordgames.ui.theme.WordGamesTheme
 import io.github.jamesgallagher.wordgames.ui.update.UpdateDialog
+import io.github.jamesgallagher.wordgames.ui.update.VersionFooter
 import io.github.jamesgallagher.wordgames.ui.update.UpdateViewModel
 import io.github.jamesgallagher.wordgames.ui.update.UpdateViewModelFactory
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/** Whether the player's name is known yet (asked once on first open). */
+private sealed interface NameGate {
+    data object Loading : NameGate
+    data object Missing : NameGate
+    data class Ready(val name: String) : NameGate
+}
 
 /**
  * Single activity hosting Compose. Navigation is state-based (B1 card: no
@@ -65,7 +83,12 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
                 val updateState by updateViewModel.state.collectAsStateWithLifecycle()
-                LaunchedEffect(Unit) { updateViewModel.checkForUpdate() }
+                // D36: check on open and whenever the app comes back to the
+                // front, at most every 30 minutes (RECHECK_INTERVAL_MS).
+                LifecycleResumeEffect(Unit) {
+                    updateViewModel.checkIfStale()
+                    onPauseOrDispose { }
+                }
                 // Rule-6 gate (bug class: blocking/modal offer composed over
                 // active gameplay): report whether a gameplay surface is on
                 // screen so a late-arriving update offer is DEFERRED (retained,
@@ -87,6 +110,46 @@ class MainActivity : ComponentActivity() {
 
                 val menuState by menuViewModel.state.collectAsStateWithLifecycle()
 
+                // First open: ask the player's name (no sign-in) before the menu.
+                val nameGate by remember {
+                    container.preferences.playerName.map { name ->
+                        if (name == null) NameGate.Missing else NameGate.Ready(name)
+                    }
+                }.collectAsStateWithLifecycle(initialValue = NameGate.Loading)
+                val scope = rememberCoroutineScope()
+                val playerName = when (val gate = nameGate) {
+                    NameGate.Loading -> return@WordGamesTheme
+                    NameGate.Missing -> {
+                        NameScreen(
+                            onSave = { name ->
+                                scope.launch { container.preferences.setPlayerName(name) }
+                            },
+                        )
+                        return@WordGamesTheme
+                    }
+                    is NameGate.Ready -> gate.name
+                }
+
+                // One game ViewModel for the board and its hint, so the play
+                // clock (D35) keeps running on the hint screen.
+                val connectionsViewModel: ConnectionsViewModel = viewModel(
+                    factory = ConnectionsViewModelFactory(container.repository, container::player),
+                )
+                // The clock runs only while the game is on screen with the app
+                // in front: leaving the game, minimising or locking stops it.
+                val gameOnScreen = screen == AppScreen.Connections || screen == AppScreen.Hint
+                LifecycleResumeEffect(gameOnScreen) {
+                    connectionsViewModel.onGameVisible(gameOnScreen)
+                    onPauseOrDispose { connectionsViewModel.onGameVisible(false) }
+                }
+
+                // System Back steps back through the app like the on-screen
+                // arrows; on the menu it is not handled, so Back leaves the app.
+                val backTarget = screen.backTarget()
+                BackHandler(enabled = backTarget != null) {
+                    backTarget?.let { screen = it }
+                }
+
                 when (val current = screen) {
                     AppScreen.Menu -> GameMenuScreen(
                         state = menuState,
@@ -100,23 +163,51 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onRefresh = menuViewModel::refresh,
+                        footer = {
+                            VersionFooter(
+                                installedVersionName = BuildConfig.VERSION_NAME,
+                                installedVersionCode = BuildConfig.VERSION_CODE,
+                                state = updateState,
+                                onUpdate = updateViewModel::offerUpdate,
+                                onCheckAgain = updateViewModel::checkNow,
+                            )
+                        },
                     )
 
                     AppScreen.Connections -> {
-                        val connectionsViewModel: ConnectionsViewModel = viewModel(
-                            factory = ConnectionsViewModelFactory(container.repository),
-                        )
                         val connectionsState by connectionsViewModel.state
                             .collectAsStateWithLifecycle()
                         ConnectionsScreen(
                             state = connectionsState,
                             onBack = { screen = AppScreen.Menu },
-                            onHint = { screen = AppScreen.Hint },
+                            onHint = {
+                                // The first hint during play cracks a star.
+                                connectionsViewModel.onHintOpened()
+                                screen = AppScreen.Hint
+                            },
                             onTileTap = connectionsViewModel::onTileTap,
                             onShuffle = connectionsViewModel::onShuffle,
                             onDeselectAll = connectionsViewModel::onDeselectAll,
                             onSubmit = connectionsViewModel::onSubmit,
                             onRetry = connectionsViewModel::load,
+                            playerName = playerName,
+                            onStarsShown = connectionsViewModel::onStarsShown,
+                            onShowLeaderboard = { screen = AppScreen.Leaderboard },
+                            onLeaderboardAutoShown = connectionsViewModel::onLeaderboardAutoShown,
+                        )
+                    }
+
+                    AppScreen.Leaderboard -> {
+                        val leaderboardViewModel: LeaderboardViewModel = viewModel(
+                            factory = LeaderboardViewModelFactory(container.repository, container::player),
+                        )
+                        LaunchedEffect(Unit) { leaderboardViewModel.load() }
+                        val leaderboardState by leaderboardViewModel.state
+                            .collectAsStateWithLifecycle()
+                        LeaderboardScreen(
+                            state = leaderboardState,
+                            onBack = { screen = AppScreen.Connections },
+                            onRefresh = leaderboardViewModel::load,
                         )
                     }
 

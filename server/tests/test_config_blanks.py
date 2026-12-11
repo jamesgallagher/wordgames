@@ -35,6 +35,7 @@ PUBLIC_DEFAULTS = {
     "PUZZLE_TIMEZONE": "Australia/Melbourne",
     "SCHEDULER_ENABLED": False,
     "SCRAPE_RETRY_DELAYS": DEFAULT_SCRAPE_RETRY_DELAYS,
+    "SCRAPE_HOUR": 3,
 }
 EMPTY_DEFAULTS = frozenset(
     {"SMTP_HOST", "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "SMTP_FROM_NAME", "ADMIN_EMAIL"}
@@ -65,6 +66,7 @@ def base_env(monkeypatch):
         "PUZZLE_TIMEZONE",
         "SCRAPE_MAX_ATTEMPTS",
         "SCRAPE_RETRY_DELAYS",
+        "SCRAPE_HOUR",
         "DATA_DIR",
         "IMAGES_DIR",
         "RELEASES_DIR",
@@ -305,3 +307,24 @@ def test_every_env_example_variable_blank_contract(monkeypatch, name, blank):
         assert getattr(settings, field) == PUBLIC_DEFAULTS[name]
     else:
         assert getattr(settings, field) == ""
+
+
+# --- SCRAPE_HOUR (D35): an hour 0-23; blank means 3 ---------------------------
+
+
+@pytest.mark.parametrize("raw,hour", [("0", 0), (" 5 ", 5), ("23", 23)])
+def test_scrape_hour_is_read(base_env, raw, hour):
+    base_env.setenv("SCRAPE_HOUR", raw)
+    assert get_settings().scrape_hour == hour
+
+
+def test_scrape_hour_absent_is_three(base_env):
+    assert get_settings().scrape_hour == 3
+
+
+@pytest.mark.parametrize("raw", ["24", "-1", "three", "3.5"])
+def test_scrape_hour_out_of_range_stops_startup(base_env, raw):
+    base_env.setenv("SCRAPE_HOUR", raw)
+    with pytest.raises(ConfigError) as excinfo:
+        get_settings()
+    assert "SCRAPE_HOUR" in str(excinfo.value)

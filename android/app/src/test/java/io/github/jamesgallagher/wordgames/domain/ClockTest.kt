@@ -65,4 +65,32 @@ class ClockTest {
         val clock = FixedAppClock(Instant.parse("2026-12-09T23:00:00Z"))
         assertEquals(LocalDate.of(2026, 12, 10), melbourneToday(clock))
     }
+
+    @Test
+    fun `the puzzle day starts at the roll hour, not midnight`() {
+        // 2026-12-10 02:59 AEDT: still the 9th's puzzle; 03:00 starts the 10th.
+        assertEquals(LocalDate.of(2026, 12, 9), puzzleDay(FixedAppClock(Instant.parse("2026-12-09T15:59:00Z"))))
+        assertEquals(LocalDate.of(2026, 12, 10), puzzleDay(FixedAppClock(Instant.parse("2026-12-09T16:00:00Z"))))
+        // A server that rolls at 06:00, and one at midnight.
+        assertEquals(LocalDate.of(2026, 12, 9), puzzleDay(FixedAppClock(Instant.parse("2026-12-09T18:30:00Z")), 6))
+        assertEquals(LocalDate.of(2026, 12, 10), puzzleDay(FixedAppClock(Instant.parse("2026-12-09T13:00:00Z")), 0))
+    }
+
+    @Test
+    fun `the roll stays at three on the wall clock across DST`() {
+        // DST starts 2026-10-04: 03:00 AEDT == 16:00Z on the 3rd.
+        assertEquals(LocalDate.of(2026, 10, 3), puzzleDay(FixedAppClock(Instant.parse("2026-10-03T15:59:00Z"))))
+        assertEquals(LocalDate.of(2026, 10, 4), puzzleDay(FixedAppClock(Instant.parse("2026-10-03T16:00:00Z"))))
+        // DST ends 2026-04-05: 03:00 AEST == 17:00Z on the 4th.
+        assertEquals(LocalDate.of(2026, 4, 4), puzzleDay(FixedAppClock(Instant.parse("2026-04-04T16:59:00Z"))))
+        assertEquals(LocalDate.of(2026, 4, 5), puzzleDay(FixedAppClock(Instant.parse("2026-04-04T17:00:00Z"))))
+    }
+
+    @Test
+    fun `play time reads as minutes and seconds`() {
+        assertEquals("0:00", formatPlayTime(0))
+        assertEquals("4:05", formatPlayTime(245))
+        assertEquals("59:59", formatPlayTime(3599))
+        assertEquals("1:02:03", formatPlayTime(3723))
+    }
 }

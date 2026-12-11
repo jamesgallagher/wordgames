@@ -29,14 +29,26 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import android.os.SystemClock
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.jamesgallagher.wordgames.R
+import io.github.jamesgallagher.wordgames.domain.formatPlayTime
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.GameColours
 import io.github.jamesgallagher.wordgames.domain.game.GameFeedback
@@ -47,7 +59,8 @@ import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
  * **above** the 4×4 grid, mistake dots, a transient "One away…" flash, and
  * Shuffle / Deselect All / Submit controls. The light-bulb **hint button**
  * (Stage B3, PLAN §6) opens the hint screen; the hint glyph is separate from
- * the launcher icon (Stage B4). No timer — no countdown anywhere (card requirement 5).
+ * the launcher icon (Stage B4). No countdown anywhere (card requirement 5); the
+ * play clock (D35) counts up, and only while the game is on screen.
  *
  * Documented UI choices:
  * - **Banner stacking**: solved banners render newest-first (top of the stack
@@ -55,8 +68,9 @@ import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
  *   on top.
  * - **Mistake counter**: four dots, filled left-to-right as mistakes are used
  *   (NYT-style), plus a compact "n / 4" label for clarity.
- * - **One-away feedback**: state-driven — shown whenever the ViewModel's
- *   feedback is [GameFeedback.OneAway]; the engine clears it on the next
+ * - **Feedback flash**: state-driven — "One away…" for [GameFeedback.OneAway],
+ *   "You've already tried that!" for [GameFeedback.AlreadyGuessed]; the
+ *   engine clears it on the next
  *   player action, so no timer is needed.
  * - **Submit enablement**: enabled only when exactly 4 tiles are selected
  *   (the engine also rejects <4 submissions as Invalid).
@@ -72,6 +86,10 @@ fun ConnectionsScreen(
     onDeselectAll: () -> Unit,
     onSubmit: () -> Unit,
     onRetry: () -> Unit,
+    playerName: String = "",
+    onStarsShown: (Int) -> Unit = {},
+    onShowLeaderboard: () -> Unit = {},
+    onLeaderboardAutoShown: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -117,9 +135,23 @@ fun ConnectionsScreen(
                     onShuffle = onShuffle,
                     onDeselectAll = onDeselectAll,
                     onSubmit = onSubmit,
+                    onStarsShown = onStarsShown,
                 )
 
-                is ConnectionsUiState.Ended -> EndedContent(state)
+                is ConnectionsUiState.Ended -> {
+                    // D35: after a fresh finish, stay on the result for a moment,
+                    // then show the Family Leaderboard by itself.
+                    if (state.showLeaderboardSoon) {
+                        val show by rememberUpdatedState(onShowLeaderboard)
+                        val shown by rememberUpdatedState(onLeaderboardAutoShown)
+                        LaunchedEffect(Unit) {
+                            kotlinx.coroutines.delay(LEADERBOARD_AUTO_SHOW_DELAY_MS)
+                            shown()
+                            show()
+                        }
+                    }
+                    EndedContent(state, playerName, onStarsShown, onShowLeaderboard)
+                }
             }
         }
     }
@@ -195,6 +227,7 @@ private fun PlayingContent(
     onShuffle: () -> Unit,
     onDeselectAll: () -> Unit,
     onSubmit: () -> Unit,
+    onStarsShown: (Int) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -202,6 +235,16 @@ private fun PlayingContent(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
+        // Stars: the hint and every wrong guess crack one (see StarRow).
+        StarRow(
+            stars = game.stars,
+            startStars = game.starsShown,
+            onShown = onStarsShown,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(bottom = 8.dp),
+        )
+
         // Solved banners stack above the grid, newest first (documented).
         game.solvedBanners.forEach { banner ->
             CategoryBanner(banner)
@@ -209,9 +252,14 @@ private fun PlayingContent(
         }
 
         // Transient feedback (state-driven; engine clears it on next action).
-        if (game.feedback == GameFeedback.OneAway) {
+        val feedbackText = when (game.feedback) {
+            GameFeedback.OneAway -> "One away…"
+            GameFeedback.AlreadyGuessed -> ALREADY_TRIED_MESSAGE
+            GameFeedback.Miss, null -> null
+        }
+        if (feedbackText != null) {
             Text(
-                text = "One away…",
+                text = feedbackText,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
@@ -221,7 +269,13 @@ private fun PlayingContent(
             )
         }
 
-        MistakeCounter(mistakes = game.mistakes)
+        GuessesLeft(guessesLeft = game.guessesLeft)
+
+        PlayClock(
+            elapsedMs = game.elapsedMs,
+            running = game.timerRunning,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        )
 
         Spacer(Modifier.size(8.dp))
 
@@ -296,11 +350,11 @@ private fun CategoryBanner(banner: SolvedBanner) {
 }
 
 /**
- * Mistake counter (documented choice): four dots filled left-to-right as
- * mistakes are used, plus a compact "n / 4" label.
+ * Guesses left before the game is lost: one dot per remaining wrong guess
+ * (dots go out as mistakes are made), plus "n guesses left".
  */
 @Composable
-private fun MistakeCounter(mistakes: Int) {
+private fun GuessesLeft(guessesLeft: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -314,8 +368,8 @@ private fun MistakeCounter(mistakes: Int) {
                     .padding(horizontal = 3.dp)
                     .size(12.dp)
                     .background(
-                        color = if (index < mistakes) {
-                            MaterialTheme.colorScheme.error
+                        color = if (index < guessesLeft) {
+                            MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.surfaceVariant
                         },
@@ -325,12 +379,16 @@ private fun MistakeCounter(mistakes: Int) {
         }
         Spacer(Modifier.size(8.dp))
         Text(
-            text = "$mistakes / ${ConnectionsGame.MAX_MISTAKES}",
+            text = guessesLeftLabel(guessesLeft),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
+
+/** "1 guess left", "3 guesses left". */
+fun guessesLeftLabel(guessesLeft: Int): String =
+    if (guessesLeft == 1) "1 guess left" else "$guessesLeft guesses left"
 
 /** One word tile; selected tiles are visually distinct (border + tint). */
 @Composable
@@ -375,45 +433,162 @@ private fun WordTile(
 }
 
 /**
- * End-of-game results (card requirement 6): outcome, mistakes used, and all
- * four categories revealed in difficulty order — solved ones were already seen
- * as banners; unsolved ones are revealed here. No share/export (out of scope).
+ * End of game. A win plays a random celebration and says "Well done, <name>!"
+ * with the stars earned; a loss cracks the remaining stars, plays the
+ * "whomp whomp", a quote and "Come back tomorrow to try again". Both then
+ * reveal all four categories in difficulty order (D5).
  */
 @Composable
-private fun EndedContent(state: ConnectionsUiState.Ended) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-    ) {
-        Text(
-            text = if (state.outcome == GameOutcome.Won) {
-                "Congratulations — you solved today's Connections!"
+private fun EndedContent(
+    state: ConnectionsUiState.Ended,
+    playerName: String,
+    onStarsShown: (Int) -> Unit,
+    onShowLeaderboard: () -> Unit,
+) {
+    val won = state.outcome == GameOutcome.Won
+    // A different celebration each time, so it stays fresh.
+    val celebration = remember { WinCelebration.entries.random() }
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (won) {
+                if (celebration == WinCelebration.PulsingSolved) {
+                    SolvedTitle(Modifier.padding(vertical = 4.dp))
+                }
+                Text(
+                    text = wellDoneLine(playerName),
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.size(10.dp))
+                StarRow(
+                    stars = state.game.stars,
+                    startStars = state.game.starsShown,
+                    onShown = onStarsShown,
+                    starSize = 40.dp,
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = starsLine(state.game.stars),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = solvedInLine(state.game.elapsedMs),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             } else {
-                "Out of mistakes — here was the solution."
-            },
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Spacer(Modifier.size(4.dp))
-        Text(
-            text = "Mistakes used: ${state.game.mistakes} / ${ConnectionsGame.MAX_MISTAKES}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.size(12.dp))
+                StarRow(
+                    stars = state.game.stars,
+                    startStars = state.game.starsShown,
+                    onShown = onStarsShown,
+                    starSize = 40.dp,
+                )
+                Spacer(Modifier.size(12.dp))
+                LossAnimation()
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = niceTryLine(playerName),
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    text = "\u201C${lossQuoteFor(state.game.puzzleDate)}\u201D",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontStyle = FontStyle.Italic,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    text = COME_BACK_TOMORROW,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.size(16.dp))
 
-        // All four categories revealed, difficulty order (D5), newest-solved
-        // banners keep their swatch colours from GameColours (single source).
-        state.reveal.forEach { category ->
-            CategoryBanner(
-                SolvedBanner(
-                    colourIndex = category.colourIndex,
-                    title = category.title,
-                    words = category.words,
-                ),
-            )
-            Spacer(Modifier.size(6.dp))
+            state.reveal.forEach { category ->
+                CategoryBanner(
+                    SolvedBanner(
+                        colourIndex = category.colourIndex,
+                        title = category.title,
+                        words = category.words,
+                    ),
+                )
+                Spacer(Modifier.size(6.dp))
+            }
+
+            Spacer(Modifier.size(10.dp))
+            OutlinedButton(onClick = onShowLeaderboard, modifier = Modifier.fillMaxWidth()) {
+                Text(VIEW_LEADERBOARD)
+            }
+            Spacer(Modifier.size(8.dp))
         }
+        if (won) WinCelebrationOverlay(celebration)
     }
 }
+
+/** "Well done, Alex!" — or just "Well done!" when no name is saved. */
+fun wellDoneLine(playerName: String): String =
+    if (playerName.isBlank()) "Well done!" else "Well done, ${playerName.trim()}!"
+
+/** "Nice try, Alex" — or just "Nice try" when no name is saved. */
+fun niceTryLine(playerName: String): String =
+    if (playerName.isBlank()) "Nice try" else "Nice try, ${playerName.trim()}"
+
+/** "You earned 5 stars — no hint, no mistakes!" and friends. */
+fun starsLine(stars: Int): String = when (stars) {
+    ConnectionsGame.MAX_STARS -> "You earned all 5 stars \u2014 no hint, no mistakes!"
+    1 -> "You earned 1 star."
+    else -> "You earned $stars stars."
+}
+
+const val COME_BACK_TOMORROW = "Come back tomorrow to try again."
+
+/** The end screen's button to the Family Leaderboard (D35). */
+const val VIEW_LEADERBOARD = "View Family Leaderboard"
+
+/** How long a fresh result stays on screen before the leaderboard opens (D35). */
+const val LEADERBOARD_AUTO_SHOW_DELAY_MS = 3_000L
+
+/** "Solved in 4:05". */
+fun solvedInLine(elapsedMs: Long): String = "Solved in ${formatPlayTime(elapsedMs / 1000)}"
+
+/**
+ * The play clock under the guesses (D35): counts up once a second while
+ * [running], from [elapsedMs] as last published by the ViewModel.
+ */
+@Composable
+private fun PlayClock(elapsedMs: Long, running: Boolean, modifier: Modifier = Modifier) {
+    var shownMs by remember(elapsedMs, running) { mutableLongStateOf(elapsedMs) }
+    LaunchedEffect(elapsedMs, running) {
+        if (!running) return@LaunchedEffect
+        val start = SystemClock.elapsedRealtime()
+        while (true) {
+            shownMs = elapsedMs + (SystemClock.elapsedRealtime() - start)
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    val text = formatPlayTime(shownMs / 1000)
+    Text(
+        text = "\u23F1 $text",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier
+            .padding(top = 4.dp)
+            .semantics { contentDescription = "Time $text" },
+    )
+}
+
+/** Shown when the player re-submits four words they already tried. */
+const val ALREADY_TRIED_MESSAGE = "You've already tried that!"

@@ -122,4 +122,48 @@ class AppPreferencesTest {
         val reopened = AppPreferences(newDataStore(copyOfPreferencesFile()))
         assertNull(reopened.selectedGameKey.first())
     }
+
+    @Test
+    fun `player name is unset until saved, then persists`() = runBlocking {
+        val prefs = AppPreferences(newDataStore(prefsFile))
+        assertNull(prefs.playerName.first())
+        assertTrue(prefs.setPlayerName("  Alex   Smith "))
+        assertEquals("Alex Smith", prefs.playerName.first())
+    }
+
+    @Test
+    fun `an unusable player name is not saved`() = runBlocking {
+        val prefs = AppPreferences(newDataStore(prefsFile))
+        assertEquals(false, prefs.setPlayerName("   "))
+        assertNull(prefs.playerName.first())
+    }
+
+    @Test
+    fun `clean player name trims, collapses spaces and enforces the length`() {
+        assertEquals("Sam", cleanPlayerName(" Sam "))
+        assertEquals("Jordan Lee", cleanPlayerName("Jordan \t  Lee"))
+        assertEquals("Riley", cleanPlayerName("Ri\u0000ley"))
+        assertNull(cleanPlayerName(""))
+        assertNull(cleanPlayerName("    "))
+        assertEquals("a".repeat(20), cleanPlayerName("a".repeat(20)))
+        assertNull(cleanPlayerName("a".repeat(21)))
+    }
+
+    @Test
+    fun `player id is made once and kept`() = runBlocking {
+        val prefs = AppPreferences(newDataStore(prefsFile))
+        val first = prefs.playerId()
+        assertTrue(first.length >= 8)
+        assertEquals(first, prefs.playerId())
+    }
+
+    @Test
+    fun `day roll hour defaults to three and keeps a valid server value`() = runBlocking {
+        val prefs = AppPreferences(newDataStore(prefsFile))
+        assertEquals(3, prefs.dayRollHour())
+        prefs.setDayRollHour(5)
+        assertEquals(5, prefs.dayRollHour())
+        prefs.setDayRollHour(24) // not an hour: ignored
+        assertEquals(5, prefs.dayRollHour())
+    }
 }

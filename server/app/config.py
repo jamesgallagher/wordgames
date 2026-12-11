@@ -134,6 +134,10 @@ class Settings:
     scrape_max_attempts: int
     scrape_retry_delays: tuple[int, ...]  # seconds, indexed by attempt number
 
+    # D35: the hour (0-23, puzzle timezone) of the daily scrape. The puzzle
+    # day and the Family Leaderboard roll over at this hour, not midnight.
+    scrape_hour: int = 3
+
 
 def _puzzle_timezone() -> str:
     """``PUZZLE_TIMEZONE`` → a valid IANA zone name, else :class:`ConfigError`.
@@ -154,6 +158,18 @@ def _puzzle_timezone() -> str:
             "'Australia/Melbourne', or leave it blank for that default."
         ) from exc
     return value
+
+
+DEFAULT_SCRAPE_HOUR = 3
+
+
+def _scrape_hour() -> int:
+    """``SCRAPE_HOUR`` → 0-23; blank means 3; anything else stops startup."""
+    name = "SCRAPE_HOUR"
+    hour = _env_int(name, DEFAULT_SCRAPE_HOUR)
+    if not 0 <= hour <= 23:
+        raise ConfigError(f"{name} must be an hour from 0 to 23, got {hour}")
+    return hour
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -224,4 +240,5 @@ def get_settings() -> Settings:
         scrape_retry_delays=_env_retry_delays(
             "SCRAPE_RETRY_DELAYS", DEFAULT_SCRAPE_RETRY_DELAYS
         ),
+        scrape_hour=_scrape_hour(),
     )

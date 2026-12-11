@@ -3,6 +3,8 @@ package io.github.jamesgallagher.wordgames.testing
 import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
 import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import kotlinx.coroutines.CompletableDeferred
@@ -33,6 +35,14 @@ class FakeWordGamesApi : WordGamesApi {
      *  response arrive LATE (e.g. during gameplay), exercising the deferral
      *  gate (rule-6 bug class: modal offer over active gameplay). */
     var versionGate: CompletableDeferred<Unit>? = null
+
+    var leaderboardResponse: LeaderboardResponse? = null
+    var leaderboardFailure: Exception? = null
+    var submitFailure: Exception? = null
+    /** Every result posted, as (date, body). */
+    val submissions = mutableListOf<Pair<String, LeaderboardSubmitRequest>>()
+    /** The player id each leaderboard read asked about. */
+    val leaderboardPlayers = mutableListOf<String?>()
 
     var gamesCalls = 0
     var puzzleCalls = 0
@@ -75,6 +85,21 @@ class FakeWordGamesApi : WordGamesApi {
         versionGate?.await()
         versionFailure?.let { throw it }
         return versionResponse ?: error("FakeWordGamesApi: no version response configured")
+    }
+
+    override suspend fun leaderboardToday(player: String?): LeaderboardResponse {
+        leaderboardPlayers += player
+        leaderboardFailure?.let { throw it }
+        return leaderboardResponse ?: error("FakeWordGamesApi: no leaderboard response configured")
+    }
+
+    override suspend fun submitLeaderboard(
+        date: String,
+        result: LeaderboardSubmitRequest,
+    ): LeaderboardResponse {
+        submitFailure?.let { throw it }
+        submissions += date to result
+        return leaderboardResponse ?: LeaderboardResponse(date = date)
     }
 
     companion object {

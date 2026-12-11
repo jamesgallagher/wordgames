@@ -13,9 +13,11 @@ sealed interface GameOutcome {
 /**
  * Transient feedback after a wrong submission (research §2's "One away…"
  * flash). [Miss] is recorded for completeness/testability, but the screen
- * only flashes OneAway — a plain miss just consumes a mistake, like NYT.
+ * does not flash it — a plain miss just consumes a mistake, like NYT.
+ * [AlreadyGuessed]: the same four words were already submitted as a wrong
+ * guess — "You've already tried that!", no mistake used.
  */
-enum class GameFeedback { OneAway, Miss }
+enum class GameFeedback { OneAway, Miss, AlreadyGuessed }
 
 /** Result of [ConnectionsGame.submit]. */
 sealed interface SubmitResult {
@@ -28,6 +30,12 @@ sealed interface SubmitResult {
 
     /** Wrong, and no unsolved category holds exactly three of the four words. */
     data object Miss : SubmitResult
+
+    /**
+     * The same four words (in any order) were already submitted as a wrong
+     * guess: no mistake is used and the selection is kept.
+     */
+    data object AlreadyGuessed : SubmitResult
 
     /** Fewer than four words selected — the submission was a no-op. */
     data object Invalid : SubmitResult
@@ -63,7 +71,28 @@ data class ConnectionsGameState(
         .flatMap { category -> category.words }
         .map { it.boardPosition }
         .sorted(),
+    /**
+     * Every wrong guess so far, as the set of its four boardPositions, in
+     * submission order. A repeat of one of these is [SubmitResult.AlreadyGuessed].
+     * (Correct guesses need no record: their tiles leave the board.)
+     */
+    val wrongGuesses: List<Set<Int>> = emptyList(),
+    /** True once the player opened the hint during play (costs one star). */
+    val hintUsed: Boolean = false,
 ) {
+
+    /**
+     * Stars earned so far (0–[ConnectionsGame.MAX_STARS]): five to start, one
+     * cracks for using the hint and one for every wrong guess; a lost game
+     * breaks them all. A win therefore keeps at least one star.
+     */
+    val stars: Int
+        get() = ConnectionsGame.starsFor(outcome == GameOutcome.Lost, mistakes, hintUsed)
+
+    /** Wrong guesses still allowed before the game is lost. */
+    val guessesLeft: Int
+        get() = (ConnectionsGame.MAX_MISTAKES - mistakes).coerceAtLeast(0)
+
 
     /** True when the tile's category is already solved (tiles are locked out). */
     fun isSolved(boardPosition: Int): Boolean =
@@ -139,6 +168,20 @@ class ConnectionsGame(val puzzle: Puzzle) {
         }
     }
 
+    /**
+     * The player opened the hint. The first time during play it costs one
+     * star ([ConnectionsGameState.stars]); later opens, and opening it after
+     * the game is over, are free. A player action, so the flash is cleared.
+     *
+     * @return true when this call spent the star.
+     */
+    fun useHint(): Boolean {
+        clearFeedback()
+        if (state.outcome != GameOutcome.Ongoing || state.hintUsed) return false
+        state = state.copy(hintUsed = true)
+        return true
+    }
+
     /** Deselect All: clear the selection and any feedback flash. */
     fun deselectAll() {
         clearFeedback()
@@ -181,12 +224,15 @@ class ConnectionsGame(val puzzle: Puzzle) {
      *   [GameFeedback.OneAway], otherwise [GameFeedback.Miss]. The selection
      *   is kept (NYT parity: the player tweaks the guess — the whole point of
      *   "One away…"), and the [MAX_MISTAKES]-th mistake loses.
+     * - **Already guessed** → the same four words (any order) were already
+     *   submitted as a wrong guess: [GameFeedback.AlreadyGuessed], no
+     *   mistake used, selection kept.
      * - **Invalid** → fewer than four selected, or the game is over; no new
      *   feedback (and any previous flash is cleared).
      *
      * Only this submission's own result can raise feedback: [SubmitResult.Solved]
      * and [SubmitResult.Invalid] clear it, [SubmitResult.OneAway] /
-     * [SubmitResult.Miss] set it.
+     * [SubmitResult.Miss] / [SubmitResult.AlreadyGuessed] set it.
      */
     fun submit(): SubmitResult {
         clearFeedback()
@@ -194,6 +240,10 @@ class ConnectionsGame(val puzzle: Puzzle) {
         if (state.selected.size != MAX_SELECTED) return SubmitResult.Invalid
 
         val selectedSet = state.selected.toSet()
+        if (selectedSet in state.wrongGuesses) {
+            state = state.copy(feedback = GameFeedback.AlreadyGuessed)
+            return SubmitResult.AlreadyGuessed
+        }
         val solvedIndices = state.solved.map { it.colourIndex }.toSet()
 
         val matched = puzzle.categories.firstOrNull { category ->
@@ -230,6 +280,7 @@ class ConnectionsGame(val puzzle: Puzzle) {
             }
         state = state.copy(
             mistakes = mistakes,
+            wrongGuesses = state.wrongGuesses + listOf(selectedSet),
             feedback = if (oneAway) GameFeedback.OneAway else GameFeedback.Miss,
             outcome = if (mistakes >= MAX_MISTAKES) GameOutcome.Lost else GameOutcome.Ongoing,
         )
@@ -254,5 +305,12 @@ class ConnectionsGame(val puzzle: Puzzle) {
 
         /** NYT parity: submissions are exactly four words (research §2). */
         const val MAX_SELECTED = 4
+
+        /** Stars at the start of a game; hint and wrong guesses crack them. */
+        const val MAX_STARS = 5
+
+        /** The star rule, shared with the saved-game leaderboard result. */
+        fun starsFor(lost: Boolean, mistakes: Int, hintUsed: Boolean): Int =
+            if (lost) 0 else (MAX_STARS - mistakes - (if (hintUsed) 1 else 0)).coerceAtLeast(0)
     }
 }

@@ -160,3 +160,12 @@ async def test_lifespan_starts_inert_scheduler_and_never_runs_job(tmp_path, monk
     assert holder["client"].is_closed
     assert invocations == []
     assert requested == []
+
+
+
+def test_build_scheduler_uses_the_scrape_hour(make_settings):
+    """D35: the cron fires at SCRAPE_HOUR, the hour the puzzle day rolls."""
+    settings = make_settings(scrape_hour=5)
+    scheduler = jobs.build_scheduler(settings, job_kwargs=_JOB_KWARGS)
+    trigger = scheduler.get_jobs()[0].trigger
+    assert _hour_minute(trigger) == (5, 5, 0, 0)

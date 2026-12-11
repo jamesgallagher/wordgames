@@ -155,7 +155,7 @@ async def _context_for_token(state, token: str) -> auth.AdminContext | None:
                 select(models.Session).where(models.Session.id == session_id)
             )
         ).scalar_one_or_none()
-        if row is None or row.revoked_at is not None:
+        if not auth.session_active(row, state.clock()):
             return None
         admin_row = (
             await session.execute(
@@ -423,7 +423,39 @@ creates the admin account; afterwards only that address can sign in.</p>
             '<p class="muted">Leave the date empty to scrape Melbourne '
             "today.</p>"
         )
+        body.append("<h2>Session</h2>")
+        body.append(
+            '<form method="post" action="/admin/sign-out">'
+            f"{_csrf_input(csrf)}"
+            '<button type="submit">Sign out</button>'
+            "</form>"
+            '<p class="muted">A sign-in lasts 30 days on this browser.</p>'
+        )
         return _no_body_for_head(request, HTMLResponse(_page("Dashboard", "\n".join(body))))
+
+    # -- sign out ------------------------------------------------------------------
+
+    @router.post("/admin/sign-out")
+    async def sign_out(request: Request) -> Response:
+        ctx = await require_admin_page(request)
+        if isinstance(ctx, RedirectResponse):
+            return ctx
+        if not await _csrf_valid(request, ctx):
+            raise _csrf_denied()
+        state = request.app.state
+        async with state.session_factory() as session:
+            row = (
+                await session.execute(
+                    select(models.Session).where(models.Session.id == ctx.session.id)
+                )
+            ).scalar_one_or_none()
+            if row is not None:
+                row.revoked_at = state.clock()
+                await session.commit()
+        response = RedirectResponse(SIGN_IN_PATH, status_code=303)
+        response.delete_cookie(auth.ADMIN_COOKIE_NAME, path=auth.ADMIN_COOKIE_PATH)
+        response.delete_cookie(auth.REFRESH_COOKIE_NAME, path=auth.REFRESH_COOKIE_PATH)
+        return response
 
     # -- manual scrape trigger -------------------------------------------------
 

@@ -219,4 +219,51 @@ class GameStateCodecTest {
         assertTrue(noIdRow.matchesPuzzle(puzzle))
         assertFalse(noIdRow.matchesPuzzle(puzzle.editWord("FINS", "FLIPPERS")))
     }
+
+    @Test
+    fun `wrong guesses survive the save and restore round trip`() {
+        val game = io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame(puzzle)
+        val miss = puzzle.categories.map { it.words.first().boardPosition }
+        miss.forEach { game.toggle(it) }
+        game.submit()
+
+        val saved = game.state.toSaved()
+        assertEquals(listOf(miss.sorted()), saved.wrongGuesses)
+        val restored = saved.toEngineState(puzzle)!!
+        assertEquals(listOf(miss.toSet()), restored.wrongGuesses)
+
+        val again = io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame(puzzle)
+        again.restore(restored)
+        assertEquals(
+            io.github.jamesgallagher.wordgames.domain.game.SubmitResult.AlreadyGuessed,
+            again.submit(),
+        )
+        assertEquals(1, again.state.mistakes)
+    }
+
+    @Test
+    fun `malformed saved guesses are dropped and old rows restore with none`() {
+        val positions = puzzle.categories.flatMap { it.words }.map { it.boardPosition }
+        val good = positions.take(4)
+        val saved = SavedGameState(
+            selected = good,
+            mistakes = 1,
+            contentChecksum = puzzleStructureChecksum(puzzle),
+            wrongGuesses = listOf(good, positions.take(3), listOf(0, 0, 0, 0), listOf(99, 1, 2, 3), good),
+        )
+        assertEquals(listOf(good.toSet()), saved.toEngineState(puzzle)!!.wrongGuesses)
+        assertTrue(SavedGameState(contentChecksum = "x").toEngineState(puzzle)!!.wrongGuesses.isEmpty())
+    }
+
+    @Test
+    fun `the hint star survives the save and restore round trip`() {
+        val game = io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame(puzzle)
+        game.useHint()
+        val saved = game.state.toSaved()
+        assertTrue(saved.hintUsed)
+        val restored = saved.toEngineState(puzzle)!!
+        assertTrue(restored.hintUsed)
+        assertEquals(4, restored.stars)
+        assertFalse(SavedGameState(contentChecksum = "x").toEngineState(puzzle)!!.hintUsed)
+    }
 }

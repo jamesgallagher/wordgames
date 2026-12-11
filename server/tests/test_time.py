@@ -76,3 +76,42 @@ def test_dst_boundary_first_sunday_of_april():
     # neither skips nor duplicates a date.
     assert scraper.melbourne_today(_clock(before)) == date(2026, 4, 5)
     assert scraper.melbourne_today(_clock(after)) == date(2026, 4, 5)
+
+
+# --- D35: the puzzle day starts at the scrape hour, not midnight -------------
+
+
+def _at(utc: str):
+    from datetime import datetime as _dt
+
+    instant = _dt.fromisoformat(utc)
+    return lambda: instant
+
+
+def test_puzzle_day_is_yesterday_before_the_scrape_hour():
+    from app.scraper import puzzle_day
+
+    # 2026-12-10 02:59 AEDT (UTC+11) is still the 9th's puzzle day.
+    assert puzzle_day(_at("2026-12-09T15:59:00+00:00")).isoformat() == "2026-12-09"
+    # 03:00 AEDT starts the 10th.
+    assert puzzle_day(_at("2026-12-09T16:00:00+00:00")).isoformat() == "2026-12-10"
+
+
+def test_puzzle_day_follows_a_custom_hour():
+    from app.scraper import puzzle_day
+
+    # 05:30 AEDT with the day starting at 06:00 → still the 9th.
+    assert puzzle_day(_at("2026-12-09T18:30:00+00:00"), roll_hour=6).isoformat() == "2026-12-09"
+    # Hour 0 is plain midnight.
+    assert puzzle_day(_at("2026-12-09T13:00:00+00:00"), roll_hour=0).isoformat() == "2026-12-10"
+
+
+def test_puzzle_day_rolls_at_three_wall_clock_across_dst():
+    from app.scraper import puzzle_day
+
+    # 2026-10-04: DST starts at 02:00 AEST → 03:00 AEDT. 03:00 AEDT = 16:00Z on the 3rd.
+    assert puzzle_day(_at("2026-10-03T15:59:00+00:00")).isoformat() == "2026-10-03"
+    assert puzzle_day(_at("2026-10-03T16:00:00+00:00")).isoformat() == "2026-10-04"
+    # 2026-04-05: DST ends at 03:00 AEDT → 02:00 AEST. 03:00 AEST = 17:00Z on the 4th.
+    assert puzzle_day(_at("2026-04-04T16:59:00+00:00")).isoformat() == "2026-04-04"
+    assert puzzle_day(_at("2026-04-04T17:00:00+00:00")).isoformat() == "2026-04-05"

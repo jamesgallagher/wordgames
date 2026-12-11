@@ -54,6 +54,7 @@ ENV_VARS = (
     "PUZZLE_TIMEZONE",
     "SCRAPE_MAX_ATTEMPTS",
     "SCRAPE_RETRY_DELAYS",
+    "SCRAPE_HOUR",
 )
 
 IMAGE = "ghcr.io/jamesgallagher/wordgames-server"

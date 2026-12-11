@@ -1,0 +1,207 @@
+"""Family Leaderboard (D35): ranking, the API, the daily roll and the wipe.
+
+Real app over a temp SQLite DB; only the clock is injected.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from app import leaderboard
+from app.leaderboard import Row, ranked
+from app.main import create_app
+
+# 2026-12-09 10:30 AEDT.
+MORNING = datetime(2026, 12, 8, 23, 30, tzinfo=timezone.utc)
+# 2026-12-10 02:30 AEDT — before the 03:00 roll, still the 9th's puzzle day.
+BEFORE_ROLL = datetime(2026, 12, 9, 15, 30, tzinfo=timezone.utc)
+# 2026-12-10 03:00 AEDT — the 10th's puzzle day has started.
+AFTER_ROLL = datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc)
+
+ALEX = "player-alex-0001"
+SAM = "player-sam-00002"
+JORDAN = "player-jordan-03"
+RILEY = "player-riley-004"
+
+
+@pytest.fixture
+async def board_env(tmp_path, monkeypatch, make_settings):
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 'leaderboard.db'}"
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    settings = make_settings(database_url=db_url)
+    now = SimpleNamespace(value=MORNING)
+    app = create_app(settings_factory=lambda: settings, clock_factory=lambda: now.value)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            yield SimpleNamespace(client=client, state=app.state, now=now)
+
+
+def _result(player=ALEX, name="Alex", stars=5, solved=True, seconds=300):
+    return {"player_id": player, "name": name, "stars": stars, "solved": solved, "seconds": seconds}
+
+
+async def _post(env, day="2026-12-09", **kwargs):
+    return await env.client.post(f"/api/leaderboard/{day}", json=_result(**kwargs))
+
+
+# --- ranking ----------------------------------------------------------------------
+
+
+def test_stars_rank_first_then_time():
+    """The request's example: 5 stars in 5 minutes beats 4 stars in 2 minutes."""
+    rows = [
+        Row("Sam", 4, True, 120, SAM, 1),
+        Row("Alex", 5, True, 300, ALEX, 2),
+    ]
+    assert [e["name"] for e in ranked(rows)] == ["Alex", "Sam"]
+
+
+def test_equal_stars_faster_time_wins():
+    rows = [
+        Row("Alex", 4, True, 300, ALEX, 1),
+        Row("Sam", 4, True, 200, SAM, 2),
+    ]
+    assert [e["name"] for e in ranked(rows)] == ["Sam", "Alex"]
+
+
+def test_players_who_did_not_solve_come_last_fastest_first():
+    rows = [
+        Row("Jordan", 0, False, 100, JORDAN, 1),
+        Row("Riley", 0, False, 50, RILEY, 2),
+        Row("Alex", 1, True, 900, ALEX, 3),
+    ]
+    assert [e["name"] for e in ranked(rows)] == ["Alex", "Riley", "Jordan"]
+
+
+def test_exact_ties_share_a_rank():
+    rows = [
+        Row("Alex", 5, True, 100, ALEX, 1),
+        Row("Sam", 5, True, 100, SAM, 2),
+        Row("Jordan", 4, True, 100, JORDAN, 3),
+    ]
+    assert [e["rank"] for e in ranked(rows)] == [1, 1, 3]
+
+
+def test_is_you_marks_only_the_asking_player():
+    rows = [Row("Alex", 5, True, 100, ALEX, 1), Row("Sam", 5, True, 90, SAM, 2)]
+    assert [e["is_you"] for e in ranked(rows, ALEX)] == [False, True]
+    assert [e["is_you"] for e in ranked(rows)] == [False, False]
+
+
+@pytest.mark.parametrize(
+    "raw,clean",
+    [("  Alex  ", "Alex"), ("Sam\u0000\u0007", "Sam"), ("Jo   Riley", "Jo Riley"), ("", None), ("x" * 21, None)],
+)
+def test_clean_name(raw, clean):
+    assert leaderboard.clean_name(raw) == clean
+
+
+# --- API --------------------------------------------------------------------------
+
+
+async def test_empty_board_has_title_and_date(board_env):
+    response = await board_env.client.get("/api/leaderboard/today")
+    assert response.status_code == 200
+    assert response.json() == {"date": "2026-12-09", "title": "Family Leaderboard", "entries": []}
+
+
+async def test_submit_returns_the_ranked_board(board_env):
+    await _post(board_env, player=SAM, name="Sam", stars=4, seconds=120)
+    response = await _post(board_env, player=ALEX, name="Alex", stars=5, seconds=300)
+    assert response.status_code == 200
+    entries = response.json()["entries"]
+    assert [(e["rank"], e["name"], e["stars"], e["seconds"], e["is_you"]) for e in entries] == [
+        (1, "Alex", 5, 300, True),
+        (2, "Sam", 4, 120, False),
+    ]
+
+
+async def test_player_id_is_never_returned(board_env):
+    await _post(board_env)
+    body = (await board_env.client.get(f"/api/leaderboard/today?player={ALEX}")).text
+    assert ALEX not in body
+    assert '"is_you":true' in body
+
+
+async def test_first_result_stands(board_env):
+    await _post(board_env, stars=3, seconds=400)
+    again = await _post(board_env, stars=5, seconds=10)
+    assert again.status_code == 200
+    [entry] = again.json()["entries"]
+    assert (entry["stars"], entry["seconds"]) == (3, 400)
+
+
+async def test_a_loss_is_listed_below_solvers(board_env):
+    await _post(board_env, player=SAM, name="Sam", stars=0, solved=False, seconds=60)
+    await _post(board_env, player=ALEX, name="Alex", stars=1, seconds=999)
+    entries = (await board_env.client.get("/api/leaderboard/today")).json()["entries"]
+    assert [(e["name"], e["solved"]) for e in entries] == [("Alex", True), ("Sam", False)]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"stars": 6},
+        {"stars": 0},  # a solved game always keeps at least one star
+        {"stars": 2, "solved": False},
+        {"seconds": -1},
+        {"seconds": 24 * 60 * 60 + 1},
+        {"name": "   "},
+        {"name": "x" * 21},
+        {"player": "short"},
+        {"player": "has spaces in it"},
+    ],
+)
+async def test_impossible_results_are_refused(board_env, overrides):
+    response = await _post(board_env, **overrides)
+    assert response.status_code == 422
+    assert (await board_env.client.get("/api/leaderboard/today")).json()["entries"] == []
+
+
+async def test_strings_are_not_coerced_to_numbers(board_env):
+    body = _result()
+    body["stars"] = "5"
+    response = await board_env.client.post("/api/leaderboard/2026-12-09", json=body)
+    assert response.status_code == 422
+
+
+async def test_only_the_current_day_accepts_results(board_env):
+    assert (await _post(board_env, day="2026-12-08")).status_code == 409
+    assert (await _post(board_env, day="2026-12-10")).status_code == 409
+    assert (await _post(board_env, day="2026-13-01")).status_code == 422
+
+
+async def test_board_rolls_over_at_the_scrape_hour(board_env):
+    await _post(board_env)
+    # Just after midnight it is still the 9th's puzzle day: same board.
+    board_env.now.value = BEFORE_ROLL
+    today = (await board_env.client.get("/api/leaderboard/today")).json()
+    assert today["date"] == "2026-12-09"
+    assert len(today["entries"]) == 1
+    # 03:00: a new day and an empty board; the 9th no longer takes results.
+    board_env.now.value = AFTER_ROLL
+    today = (await board_env.client.get("/api/leaderboard/today")).json()
+    assert today == {"date": "2026-12-10", "title": "Family Leaderboard", "entries": []}
+    assert (await _post(board_env, day="2026-12-09")).status_code == 409
+    assert (await _post(board_env, day="2026-12-10")).status_code == 200
+
+
+async def test_games_registry_reports_the_roll_hour(board_env):
+    body = (await board_env.client.get("/api/games")).json()
+    assert body["day_roll_hour"] == 3
+
+
+async def test_wipe_before_deletes_only_older_days(board_env):
+    await _post(board_env)
+    board_env.now.value = AFTER_ROLL
+    await _post(board_env, day="2026-12-10", player=SAM, name="Sam")
+    deleted = await leaderboard.wipe_before(board_env.state.session_factory, date(2026, 12, 10))
+    assert deleted == 1
+    entries = (await board_env.client.get("/api/leaderboard/today")).json()["entries"]
+    assert [e["name"] for e in entries] == ["Sam"]

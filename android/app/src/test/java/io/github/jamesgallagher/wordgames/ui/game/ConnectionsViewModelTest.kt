@@ -7,12 +7,14 @@ import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
 import io.github.jamesgallagher.wordgames.data.db.GameStateEntity
 import io.github.jamesgallagher.wordgames.data.db.PuzzleEntity
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
+import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.data.repo.SavedGameState
 import io.github.jamesgallagher.wordgames.data.repo.SavedOutcome
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.data.repo.puzzleStructureChecksum
+import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.game.GameFeedback
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
@@ -289,11 +291,33 @@ class ConnectionsViewModelTest {
         assertEquals(listOf(3, 6, 9, 2), game.selected)
         assertTrue(game.solvedBanners.isEmpty())
 
-        // Suppression is not sticky: the next wrong submission flashes again.
+        // Suppression is not sticky: the next (different) wrong submission
+        // flashes again.
+        vm.onTileTap(2)
+        vm.onTileTap(4)
         vm.onSubmit()
         game = gameOf(vm.state.value)
         assertEquals(GameFeedback.OneAway, game.feedback)
         assertEquals(2, game.mistakes)
+    }
+
+    @Test
+    fun `resubmitting the same wrong guess shows already tried without a mistake`() {
+        val vm = ConnectionsViewModel(repository)
+        vm.awaitSettled()
+
+        listOf(3, 6, 9, 2).forEach(vm::onTileTap)
+        vm.onSubmit()
+        assertEquals(1, gameOf(vm.state.value).mistakes)
+
+        // Same four words, picked again in another order.
+        vm.onDeselectAll()
+        listOf(2, 9, 6, 3).forEach(vm::onTileTap)
+        vm.onSubmit()
+        val game = gameOf(vm.state.value)
+        assertEquals(GameFeedback.AlreadyGuessed, game.feedback)
+        assertEquals(1, game.mistakes)
+        assertEquals(listOf(2, 9, 6, 3), game.selected)
     }
 
     /**
@@ -318,7 +342,9 @@ class ConnectionsViewModelTest {
         assertNull(game.feedback)
         assertEquals(listOf(3, 6, 9, 2), game.selected)
 
-        // Not sticky: the next submission's own result flashes again.
+        // Not sticky: the next (different) submission's own result flashes again.
+        vm.onTileTap(2)
+        vm.onTileTap(4)
         vm.onSubmit()
         assertEquals(GameFeedback.OneAway, gameOf(vm.state.value).feedback)
     }
@@ -373,13 +399,73 @@ class ConnectionsViewModelTest {
         assertTrue(state.game.tiles.isEmpty()) // board cleared
     }
 
+    /**
+     * Three SCUBA GEAR + a different fourth word each time: four distinct
+     * wrong guesses (a repeated guess no longer costs a mistake).
+     */
+    private fun submitFourDifferentWrongGuesses(vm: ConnectionsViewModel) {
+        listOf(2, 4, 8, 13).forEach { fourth ->
+            vm.onDeselectAll()
+            listOf(3, 6, 9, fourth).forEach(vm::onTileTap)
+            vm.onSubmit()
+        }
+    }
+
+    @Test
+    fun `opening the hint cracks a star and is saved with the game`() {
+        val vm = ConnectionsViewModel(repository)
+        vm.awaitSettled()
+        assertEquals(5, gameOf(vm.state.value).stars)
+
+        vm.onHintOpened()
+        var game = gameOf(vm.state.value)
+        assertEquals(4, game.stars)
+        // Not animated yet: the star row will crack the fifth star.
+        assertEquals(5, game.starsShown)
+        awaitSavedGame(melbourneToday) { it.hintUsed }
+
+        vm.onHintOpened() // second open: free
+        vm.onStarsShown(4)
+        vm.onShuffle()
+        game = gameOf(vm.state.value)
+        assertEquals(4, game.stars)
+        assertEquals(4, game.starsShown)
+    }
+
+    @Test
+    fun `a restored game shows its stars without replaying the cracks`() {
+        val vm1 = ConnectionsViewModel(repository)
+        vm1.awaitSettled()
+        vm1.onHintOpened()
+        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
+        vm1.onSubmit()
+        awaitSavedGame(melbourneToday) { it.hintUsed && it.mistakes == 1 }
+
+        val vm2 = ConnectionsViewModel(repository)
+        vm2.awaitSettled()
+        val game = gameOf(vm2.state.value)
+        assertEquals(3, game.stars)
+        assertEquals(3, game.starsShown)
+        assertEquals(3, game.guessesLeft)
+    }
+
+    @Test
+    fun `losing ends with no stars`() {
+        val vm = ConnectionsViewModel(repository)
+        vm.awaitSettled()
+        submitFourDifferentWrongGuesses(vm)
+        val state = vm.state.value
+        check(state is ConnectionsUiState.Ended)
+        assertEquals(0, state.game.stars)
+        assertEquals(0, state.game.guessesLeft)
+    }
+
     @Test
     fun `four mistakes lose and reveal the unsolved categories`() {
         val vm = ConnectionsViewModel(repository)
         vm.awaitSettled()
 
-        listOf(3, 6, 9, 2).forEach(vm::onTileTap) // three SCUBA + one ZODIAC
-        repeat(4) { vm.onSubmit() } // selection kept → same wrong guess four times
+        submitFourDifferentWrongGuesses(vm)
 
         val state = vm.state.value
         check(state is ConnectionsUiState.Ended) { "expected Ended, got $state" }
@@ -508,8 +594,7 @@ class ConnectionsViewModelTest {
         val vm1 = ConnectionsViewModel(repository)
         vm1.awaitSettled()
 
-        listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
-        repeat(4) { vm1.onSubmit() } // same wrong guess four times → Lost
+        submitFourDifferentWrongGuesses(vm1) // → Lost
         check(vm1.state.value is ConnectionsUiState.Ended)
 
         awaitSavedGame(melbourneToday) { it.outcome == SavedOutcome.Lost }
@@ -519,7 +604,7 @@ class ConnectionsViewModelTest {
         check(state is ConnectionsUiState.Ended) { "expected Ended after restore, got $state" }
         assertEquals(GameOutcome.Lost, state.outcome)
         assertEquals(4, state.game.mistakes)
-        assertEquals(listOf(3, 6, 9, 2), state.game.selected)
+        assertEquals(listOf(3, 6, 9, 13), state.game.selected)
         assertEquals(4, state.reveal.filterNot { it.solved }.size)
     }
 
@@ -533,8 +618,8 @@ class ConnectionsViewModelTest {
         vm1.onSubmit() // one mistake
         awaitSavedGame(melbourneToday) { it.mistakes == 1 }
 
-        // Roll the clock past Melbourne midnight → "today" = 2026-12-10.
-        val nextDayClock = FixedAppClock(Instant.parse("2026-12-09T13:30:00Z")) // 2026-12-10 AEDT
+        // Roll the clock past the 03:00 Melbourne roll → "today" = 2026-12-10.
+        val nextDayClock = FixedAppClock(Instant.parse("2026-12-09T16:30:00Z")) // 2026-12-10 03:30 AEDT, after the 03:00 roll
         val nextDayRepo = WordGamesRepository(
             api,
             db.gameDao(),
@@ -916,5 +1001,142 @@ class ConnectionsViewModelTest {
         assertEquals(0, fresh.mistakes)
         assertTrue(fresh.selected.isEmpty())
         assertEquals(16, fresh.tiles.size)
+    }
+
+    // ------------------------------------------------------------------
+    // D35: play clock and the Family Leaderboard result
+    // ------------------------------------------------------------------
+
+    private val alex = PlayerIdentity(id = "player-alex-0001", name = "Alex")
+
+    /** A hand-turned monotonic clock for the play timer. */
+    private class TestTicker(var nowMs: Long = 1_000_000) {
+        fun read(): Long = nowMs
+    }
+
+    private fun solveAll(vm: ConnectionsViewModel) {
+        listOf(
+            listOf(1, 5, 7, 11),
+            listOf(2, 4, 8, 13),
+            listOf(3, 6, 9, 14),
+            listOf(0, 10, 12, 15),
+        ).forEach { positions ->
+            positions.forEach(vm::onTileTap)
+            vm.onSubmit()
+        }
+    }
+
+    private fun awaitSubmissions(count: Int) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (api.submissions.size < count && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(2)
+        }
+        check(api.submissions.size >= count) { "expected $count submission(s), got ${api.submissions}" }
+    }
+
+    @Test
+    fun `the clock only runs while the game is on screen`() {
+        val ticker = TestTicker()
+        val vm = ConnectionsViewModel(repository, { alex }, ticker::read)
+        vm.awaitSettled()
+
+        ticker.nowMs += 5_000 // not on screen yet: does not count
+        vm.onGameVisible(true)
+        ticker.nowMs += 30_000
+        vm.onGameVisible(false) // minimised
+        ticker.nowMs += 600_000 // away for ten minutes: does not count
+        vm.onGameVisible(true)
+        ticker.nowMs += 12_000
+        vm.onTileTap(0)
+
+        val game = gameOf(vm.state.value)
+        assertEquals(42_000, game.elapsedMs)
+        assertTrue(game.timerRunning)
+    }
+
+    @Test
+    fun `a win stops the clock and sends stars and time once`() {
+        val ticker = TestTicker()
+        val vm = ConnectionsViewModel(repository, { alex }, ticker::read)
+        vm.awaitSettled()
+        vm.onGameVisible(true)
+
+        ticker.nowMs += 95_400
+        vm.onHintOpened() // 4 stars
+        solveAll(vm)
+        ticker.nowMs += 60_000 // after the finish: does not count
+
+        val ended = vm.state.value as ConnectionsUiState.Ended
+        assertEquals(95_400, ended.game.elapsedMs)
+        assertTrue(!ended.game.timerRunning)
+        assertTrue(ended.showLeaderboardSoon)
+
+        awaitSubmissions(1)
+        val (date, sent) = api.submissions.single()
+        assertEquals(melbourneToday, date)
+        assertEquals("player-alex-0001", sent.playerId)
+        assertEquals("Alex", sent.name)
+        assertEquals(4, sent.stars)
+        assertTrue(sent.solved)
+        assertEquals(95, sent.seconds)
+        awaitSavedGame(melbourneToday) { it.resultSubmitted && it.elapsedMs == 95_400L }
+
+        vm.onLeaderboardAutoShown()
+        assertTrue(!(vm.state.value as ConnectionsUiState.Ended).showLeaderboardSoon)
+
+        // Reopening the finished game neither re-sends nor auto-shows the board.
+        val again = ConnectionsViewModel(repository, { alex }, ticker::read)
+        val reopened = again.awaitSettled() as ConnectionsUiState.Ended
+        assertTrue(!reopened.showLeaderboardSoon)
+        assertEquals(95_400, reopened.game.elapsedMs)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, api.submissions.size)
+    }
+
+    @Test
+    fun `a loss is sent with no stars`() {
+        val vm = ConnectionsViewModel(repository, { alex }, TestTicker()::read)
+        vm.awaitSettled()
+        submitFourDifferentWrongGuesses(vm)
+        awaitSubmissions(1)
+        val sent = api.submissions.single().second
+        assertEquals(0, sent.stars)
+        assertTrue(!sent.solved)
+    }
+
+    @Test
+    fun `a result that could not be sent goes when the game is reopened`() {
+        api.submitFailure = FakeWordGamesApi.offline()
+        val vm = ConnectionsViewModel(repository, { alex }, TestTicker()::read)
+        vm.awaitSettled()
+        solveAll(vm)
+        awaitSavedGame(melbourneToday) { it.outcome == SavedOutcome.Won && !it.resultSubmitted }
+        assertTrue(api.submissions.isEmpty())
+
+        api.submitFailure = null
+        ConnectionsViewModel(repository, { alex }, TestTicker()::read).awaitSettled()
+        awaitSubmissions(1)
+        awaitSavedGame(melbourneToday) { it.resultSubmitted }
+    }
+
+    @Test
+    fun `a closed day is not retried`() {
+        api.submitFailure = FakeWordGamesApi.httpError(409)
+        val vm = ConnectionsViewModel(repository, { alex }, TestTicker()::read)
+        vm.awaitSettled()
+        solveAll(vm)
+        awaitSavedGame(melbourneToday) { it.resultSubmitted }
+    }
+
+    @Test
+    fun `without a player nothing is sent`() {
+        api.leaderboardResponse = LeaderboardResponse(date = melbourneToday)
+        val vm = ConnectionsViewModel(repository) // no player
+        vm.awaitSettled()
+        solveAll(vm)
+        awaitSavedGame(melbourneToday) { it.outcome == SavedOutcome.Won }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(api.submissions.isEmpty())
     }
 }

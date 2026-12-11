@@ -12,6 +12,9 @@ Stage A4 card scope:
 - ``GET /api/hint/{date}`` — the 4 reveal words mapped to their colour
   indices (0=Yellow … 3=Purple, D5) + the artwork URL; the artwork itself
   is served from ``IMAGES_DIR`` by ``GET /api/hint/{date}/image``.
+- ``GET /api/leaderboard/today`` and ``POST /api/leaderboard/{date}`` — the
+  Family Leaderboard (D35, ``app/leaderboard.py``); only the current puzzle
+  day accepts results.
 - ``GET /api/app/version`` — the published release from
   ``RELEASES_DIR/wordgames.json`` (``app/releases.py``, D32); 404 if none.
 - ``GET /download`` — HTML page for the single published APK (or a
@@ -32,10 +35,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel, StrictBool, StrictInt, StrictStr
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app import models, releases, scraper
+from app import leaderboard, models, releases, scraper
 
 # Light public limit: the app polls version on launch and fetches puzzle +
 # hint once a day — generous headroom, still abuse-resistant.
@@ -58,6 +62,27 @@ GAMES_REGISTRY: list[dict[str, object]] = [
     },
 ]
 REGISTRY_VERSION = 1
+
+
+class LeaderboardResult(BaseModel):
+    """A finished game the app reports (D35). Strict types: no coercion."""
+
+    player_id: StrictStr
+    name: StrictStr
+    stars: StrictInt
+    solved: StrictBool
+    seconds: StrictInt
+
+
+def _today(state) -> date:
+    """The current puzzle day: it rolls at the scrape hour (D35)."""
+    return scraper.puzzle_day(
+        state.clock, state.settings.puzzle_timezone, state.settings.scrape_hour
+    )
+
+
+def _player_or_none(player: str | None) -> str | None:
+    return player if player and leaderboard.PLAYER_ID_RE.match(player) else None
 
 
 async def enforce_public_rate_limit(request: Request) -> None:
@@ -168,13 +193,18 @@ def create_api_router() -> APIRouter:
     router = APIRouter(dependencies=[Depends(enforce_public_rate_limit)])
 
     @router.get("/api/games")
-    async def games() -> dict[str, object]:
-        return {"registry_version": REGISTRY_VERSION, "games": GAMES_REGISTRY}
+    async def games(request: Request) -> dict[str, object]:
+        return {
+            "registry_version": REGISTRY_VERSION,
+            "games": GAMES_REGISTRY,
+            # D35: the hour the puzzle day starts, so the app's "today" matches.
+            "day_roll_hour": request.app.state.settings.scrape_hour,
+        }
 
     @router.get("/api/puzzle/today")
     async def puzzle_today(request: Request) -> dict[str, object]:
         state = request.app.state
-        today = scraper.melbourne_today(state.clock, state.settings.puzzle_timezone)
+        today = _today(state)
         async with state.session_factory() as session:
             payload = await _puzzle_payload(session, today.isoformat())
         if payload is None:
@@ -220,6 +250,40 @@ def create_api_router() -> APIRouter:
             raise HTTPException(status_code=404, detail="artwork file missing")
         media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         return FileResponse(path, media_type=media_type)
+
+    @router.get("/api/leaderboard/today")
+    async def leaderboard_today(
+        request: Request, player: str | None = None
+    ) -> dict[str, object]:
+        state = request.app.state
+        async with state.session_factory() as session:
+            return await leaderboard.board(
+                session, _today(state).isoformat(), _player_or_none(player)
+            )
+
+    @router.post("/api/leaderboard/{date}")
+    async def leaderboard_submit(
+        date: str, result: LeaderboardResult, request: Request
+    ) -> dict[str, object]:
+        day = _validate_date(date)
+        state = request.app.state
+        if day != _today(state):
+            # Yesterday's board closed when the day rolled over.
+            raise HTTPException(status_code=409, detail="that day's leaderboard is closed")
+        if not leaderboard.PLAYER_ID_RE.match(result.player_id):
+            raise HTTPException(status_code=422, detail="player_id is not valid")
+        name = leaderboard.clean_name(result.name)
+        if name is None:
+            raise HTTPException(status_code=422, detail="name must be 1 to 20 characters")
+        problem = leaderboard.result_problem(result.stars, result.solved, result.seconds)
+        if problem is not None:
+            raise HTTPException(status_code=422, detail=problem)
+        async with state.session_factory() as session:
+            await leaderboard.submit(
+                session, date, result.player_id, name,
+                result.stars, result.solved, result.seconds,
+            )
+            return await leaderboard.board(session, date, result.player_id)
 
     @router.get("/api/app/version")
     async def app_version(request: Request) -> dict[str, object]:

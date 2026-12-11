@@ -101,7 +101,9 @@ def create_app(
             )
             scheduler.start()
             logger.info(
-                "daily-scrape scheduler started (03:00 %s)", settings.puzzle_timezone
+                "daily-scrape scheduler started (%02d:00 %s)",
+                settings.scrape_hour,
+                settings.puzzle_timezone,
             )
         app.state.scheduler = scheduler
 

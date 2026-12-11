@@ -51,6 +51,21 @@ enum class UpdatePhase {
     ERROR,
 }
 
+/** What the menu's version footer says about the installed app (D36). */
+enum class VersionStatus {
+    /** The first check has not answered yet. */
+    CHECKING,
+
+    /** The server has nothing newer (or no release yet). */
+    UP_TO_DATE,
+
+    /** A newer release is on the server: the footer offers it. */
+    UPDATE_AVAILABLE,
+
+    /** Offline, rate-limited or a server error: we could not tell. */
+    UNKNOWN,
+}
+
 /** UI state of the update flow. */
 data class UpdateUiState(
     val phase: UpdatePhase = UpdatePhase.CHECKING,
@@ -61,6 +76,10 @@ data class UpdateUiState(
     val bytesRead: Long = 0,
     val totalBytes: Long = 0,
     val errorMessage: String? = null,
+    /** The footer's view of the installed version (D36). */
+    val versionStatus: VersionStatus = VersionStatus.CHECKING,
+    /** The newer release from the last check; kept when the dialog is dismissed. */
+    val latest: UpdateCheck.UpdateAvailable? = null,
 )
 
 /**
@@ -88,7 +107,15 @@ class UpdateViewModel(
     private val downloader: UpdateDownloader,
     private val installer: ApkInstaller,
     private val installedVersionCode: Int,
+    /** Monotonic milliseconds, for spacing out re-checks. */
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : ViewModel() {
+
+    private var lastCheckAtMs: Long? = null
+    private var checking = false
+
+    /** The release whose dialog the player closed: re-checks do not pop it up again. */
+    private var dismissedFile: String? = null
 
     private val _state = MutableStateFlow(UpdateUiState())
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
@@ -117,10 +144,49 @@ class UpdateViewModel(
         }
     }
 
-    /** Launch-time version check. Call once (e.g. from a LaunchedEffect). */
+    /**
+     * Called each time the app comes to the front (D36): checks on open, and
+     * again when it was last checked [RECHECK_INTERVAL_MS] or more ago — so a
+     * phone that keeps the app open in the background still hears about a new
+     * release, without polling while nobody is looking.
+     */
+    fun checkIfStale() {
+        val last = lastCheckAtMs
+        if (last == null || nowMs() - last >= RECHECK_INTERVAL_MS) checkForUpdate()
+    }
+
+    /** The footer's "Check again" after a failed check. */
+    fun checkNow() = checkForUpdate()
+
+    /**
+     * The footer's Update button: opens the download offer for the newer
+     * release, even after its dialog was dismissed.
+     */
+    fun offerUpdate() {
+        val release = _state.value.latest ?: return
+        _state.update { state ->
+            if (state.phase in OFFERABLE_PHASES) {
+                state.copy(phase = UpdatePhase.AVAILABLE, available = release)
+            } else {
+                state
+            }
+        }
+    }
+
+    /** Version check against the server; runs on open and on [checkIfStale]. */
     fun checkForUpdate() {
+        if (checking) return
+        checking = true
+        lastCheckAtMs = nowMs()
         viewModelScope.launch {
-            _state.update { it.copy(phase = UpdatePhase.CHECKING) }
+            _state.update { state ->
+                // Only the first check shows "Checking…"; later ones keep the last answer.
+                if (state.versionStatus == VersionStatus.UNKNOWN) {
+                    state.copy(versionStatus = VersionStatus.CHECKING)
+                } else {
+                    state
+                }
+            }
             val check = try {
                 val release: VersionResponse = api.appVersion()
                 checker.check(release.toDomain(), installedVersionCode)
@@ -130,24 +196,35 @@ class UpdateViewModel(
                 // 404/429 → NoRelease; anything else → Error. Both are silent
                 // at launch: an update check must never block the game (D17).
                 checker.classifyCheckFailure(e)
+            } finally {
+                checking = false
             }
             _state.update { state ->
+                // A download, install or error dialog in progress is never interrupted.
+                val idle = state.phase in OFFERABLE_PHASES || state.phase == UpdatePhase.CHECKING
                 when (check) {
-                    is UpdateCheck.UpdateAvailable -> state.copy(
-                        // Defer while gameplay is active (rule-6 gate): the
-                        // offer is retained, not lost, and surfaces when the
-                        // user returns to a non-gameplay surface.
-                        phase = if (gameplayActive) {
-                            UpdatePhase.AVAILABLE_DEFERRED
-                        } else {
-                            UpdatePhase.AVAILABLE
-                        },
-                        available = check,
-                    )
+                    is UpdateCheck.UpdateAvailable -> {
+                        val popUp = idle && check.file != dismissedFile
+                        state.copy(
+                            // Defer while gameplay is active (rule-6 gate): the
+                            // offer is retained, not lost, and surfaces when the
+                            // user returns to a non-gameplay surface.
+                            phase = when {
+                                !popUp -> if (state.phase == UpdatePhase.CHECKING) UpdatePhase.SILENT else state.phase
+                                gameplayActive -> UpdatePhase.AVAILABLE_DEFERRED
+                                else -> UpdatePhase.AVAILABLE
+                            },
+                            available = if (popUp) check else state.available,
+                            versionStatus = VersionStatus.UPDATE_AVAILABLE,
+                            latest = check,
+                        )
+                    }
 
                     else -> state.copy(
-                        phase = UpdatePhase.SILENT,
-                        available = null,
+                        phase = if (idle) UpdatePhase.SILENT else state.phase,
+                        available = if (idle) null else state.available,
+                        versionStatus = statusAfter(check, state.versionStatus),
+                        latest = if (check is UpdateCheck.UpToDate) null else state.latest,
                     )
                 }
             }
@@ -229,6 +306,7 @@ class UpdateViewModel(
 
     /** Dismiss any update dialog — the flow goes quiet until next launch. */
     fun dismiss() {
+        _state.value.available?.let { dismissedFile = it.file }
         _state.update {
             it.copy(
                 phase = UpdatePhase.SILENT,
@@ -239,6 +317,25 @@ class UpdateViewModel(
         }
     }
 }
+
+/**
+ * The footer status after a check that found nothing newer: up to date says
+ * so; "no release" (404, or a 429 rate limit) and failures keep what an
+ * earlier check learned, and only on the first answer become up to date /
+ * unknown.
+ */
+internal fun statusAfter(check: UpdateCheck, previous: VersionStatus): VersionStatus = when {
+    check is UpdateCheck.UpToDate -> VersionStatus.UP_TO_DATE
+    previous != VersionStatus.CHECKING -> previous
+    check is UpdateCheck.NoRelease -> VersionStatus.UP_TO_DATE
+    else -> VersionStatus.UNKNOWN
+}
+
+/** Re-check at most this often when the app comes back to the front (D36). */
+const val RECHECK_INTERVAL_MS: Long = 30 * 60 * 1000L
+
+/** Phases where nothing is in progress, so an update offer may open. */
+private val OFFERABLE_PHASES = setOf(UpdatePhase.SILENT, UpdatePhase.AVAILABLE, UpdatePhase.AVAILABLE_DEFERRED)
 
 /** Simple ViewModel factory — manual DI, no Hilt (D29). */
 class UpdateViewModelFactory(

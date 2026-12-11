@@ -23,7 +23,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app import models, scraper
+from app import leaderboard, models, scraper
 from app.config import DEFAULT_SCRAPE_RETRY_DELAYS, Settings
 
 logger = logging.getLogger(__name__)
@@ -47,7 +47,9 @@ async def run_daily_scrape(
     if date is None:
         if clock is None:
             clock = lambda: datetime.now(timezone.utc)  # noqa: E731
-        date = scraper.melbourne_today(clock, settings.puzzle_timezone)
+        date = scraper.puzzle_day(clock, settings.puzzle_timezone, settings.scrape_hour)
+        # The scheduled run starts a new puzzle day: wipe older leaderboards.
+        await leaderboard.wipe_before(session_factory, date)
     if sleep is None:
         sleep = asyncio.sleep
 
@@ -117,7 +119,7 @@ def build_scheduler(settings: Settings, job_kwargs: dict) -> AsyncIOScheduler:
     """
     scheduler = AsyncIOScheduler(timezone=ZoneInfo(settings.puzzle_timezone))
     trigger = CronTrigger(
-        hour=3,
+        hour=settings.scrape_hour,
         minute=0,
         timezone=ZoneInfo(settings.puzzle_timezone),  # zone, never a fixed offset (D2)
     )

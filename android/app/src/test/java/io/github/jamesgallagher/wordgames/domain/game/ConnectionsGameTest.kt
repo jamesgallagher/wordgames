@@ -62,6 +62,19 @@ class ConnectionsGameTest {
         positions.forEach { game.toggle(it) }
     }
 
+    /**
+     * Submits [count] *different* wrong guesses (three SCUBA GEAR + a
+     * different fourth word each time, all one-away; no GLIMPSE tiles), since
+     * repeating a guess no longer costs a mistake.
+     */
+    private fun submitWrongGuesses(game: ConnectionsGame, count: Int) {
+        listOf(2, 4, 8, 13).take(count).forEach { fourth ->
+            game.deselectAll()
+            select(game, 3, 6, 9, fourth)
+            assertEquals(SubmitResult.OneAway, game.submit())
+        }
+    }
+
     // ------------------------------------------------------------------
     // Correct submissions, colour mapping, win
     // ------------------------------------------------------------------
@@ -155,12 +168,12 @@ class ConnectionsGameTest {
     @Test
     fun `fourth mistake loses the game and further input is rejected`() {
         val game = newGame()
-        select(game, 3, 6, 9, 2) // wrong: three SCUBA + one ZODIAC
-
-        repeat(3) { game.submit() } // mistakes 1–3
+        submitWrongGuesses(game, 3) // mistakes 1–3, each a different guess
         assertEquals(3, game.state.mistakes)
         assertEquals(GameOutcome.Ongoing, game.state.outcome)
 
+        game.deselectAll()
+        select(game, 3, 6, 9, 13) // a fourth, different wrong guess
         val fourth = game.submit()
         assertTrue(fourth is SubmitResult.OneAway || fourth is SubmitResult.Miss)
         assertEquals(4, game.state.mistakes)
@@ -174,6 +187,160 @@ class ConnectionsGameTest {
     // ------------------------------------------------------------------
     // Selection rules
     // ------------------------------------------------------------------
+
+    // ------------------------------------------------------------------
+    // Repeated guesses: "You've already tried that!"
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `repeating a wrong guess is already guessed — no mistake used, selection kept`() {
+        val game = newGame()
+        select(game, 0, 3, 2, 1) // one word from each category: a miss
+        assertEquals(SubmitResult.Miss, game.submit())
+        assertEquals(1, game.state.mistakes)
+
+        assertEquals(SubmitResult.AlreadyGuessed, game.submit())
+        assertEquals(GameFeedback.AlreadyGuessed, game.state.feedback)
+        assertEquals(1, game.state.mistakes)
+        assertEquals(listOf(0, 3, 2, 1), game.state.selected)
+        assertEquals(GameOutcome.Ongoing, game.state.outcome)
+    }
+
+    @Test
+    fun `the same four words in a different order are still already guessed`() {
+        val game = newGame()
+        select(game, 0, 10, 12, 3) // three GLIMPSE + one SCUBA: one away
+        assertEquals(SubmitResult.OneAway, game.submit())
+        game.deselectAll()
+        select(game, 3, 12, 0, 10)
+        game.shuffle()
+        assertEquals(SubmitResult.AlreadyGuessed, game.submit())
+        assertEquals(1, game.state.mistakes)
+    }
+
+    @Test
+    fun `a different wrong guess still costs a mistake`() {
+        val game = newGame()
+        select(game, 0, 3, 2, 1)
+        game.submit()
+        game.toggle(1)
+        game.toggle(5) // swap STRING for GOOSE: a new guess
+        assertEquals(SubmitResult.Miss, game.submit())
+        assertEquals(2, game.state.mistakes)
+        assertEquals(2, game.state.wrongGuesses.size)
+    }
+
+    @Test
+    fun `already guessed can never be the losing mistake`() {
+        val game = newGame()
+        val guesses = listOf(
+            intArrayOf(0, 3, 2, 1),
+            intArrayOf(0, 3, 2, 5),
+            intArrayOf(0, 3, 2, 7),
+        )
+        guesses.forEach { positions ->
+            game.deselectAll()
+            select(game, *positions)
+            game.submit()
+        }
+        assertEquals(3, game.state.mistakes)
+        game.deselectAll()
+        select(game, 0, 3, 2, 1)
+        assertEquals(SubmitResult.AlreadyGuessed, game.submit())
+        assertEquals(3, game.state.mistakes)
+        assertEquals(GameOutcome.Ongoing, game.state.outcome)
+    }
+
+    @Test
+    fun `already guessed feedback is cleared by the next action`() {
+        val game = newGame()
+        select(game, 0, 3, 2, 1)
+        game.submit()
+        game.submit()
+        assertEquals(GameFeedback.AlreadyGuessed, game.state.feedback)
+        game.toggle(1)
+        assertNull(game.state.feedback)
+    }
+
+    @Test
+    fun `a correct guess is not recorded as a wrong guess`() {
+        val game = newGame()
+        select(game, 0, 10, 12, 15)
+        assertEquals(SubmitResult.Solved(0), game.submit())
+        assertTrue(game.state.wrongGuesses.isEmpty())
+    }
+
+    // ------------------------------------------------------------------
+    // Stars: start with 5; the hint and each wrong guess crack one
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `a clean win keeps all five stars`() {
+        val game = newGame()
+        listOf(intArrayOf(0, 10, 12, 15), intArrayOf(3, 6, 9, 14), intArrayOf(2, 4, 8, 13), intArrayOf(1, 5, 7, 11))
+            .forEach { select(game, *it); game.submit() }
+        assertEquals(GameOutcome.Won, game.state.outcome)
+        assertEquals(5, game.state.stars)
+    }
+
+    @Test
+    fun `the first hint costs one star and later hints are free`() {
+        val game = newGame()
+        assertTrue(game.useHint())
+        assertEquals(4, game.state.stars)
+        assertFalse(game.useHint())
+        assertEquals(4, game.state.stars)
+        assertTrue(game.state.hintUsed)
+    }
+
+    @Test
+    fun `each wrong guess cracks a star and the guesses left go down`() {
+        val game = newGame()
+        assertEquals(4, game.state.guessesLeft)
+        submitWrongGuesses(game, 2)
+        assertEquals(3, game.state.stars)
+        assertEquals(2, game.state.guessesLeft)
+        game.useHint()
+        assertEquals(2, game.state.stars)
+    }
+
+    @Test
+    fun `an already tried guess does not crack a star`() {
+        val game = newGame()
+        select(game, 0, 3, 2, 1)
+        game.submit()
+        game.submit()
+        assertEquals(4, game.state.stars)
+    }
+
+    @Test
+    fun `losing breaks every star`() {
+        val game = newGame()
+        submitWrongGuesses(game, 4)
+        assertEquals(GameOutcome.Lost, game.state.outcome)
+        assertEquals(0, game.state.stars)
+        assertEquals(0, game.state.guessesLeft)
+    }
+
+    @Test
+    fun `a win with the hint and three mistakes still keeps one star`() {
+        val game = newGame()
+        game.useHint()
+        submitWrongGuesses(game, 3)
+        game.deselectAll()
+        listOf(intArrayOf(0, 10, 12, 15), intArrayOf(3, 6, 9, 14), intArrayOf(2, 4, 8, 13), intArrayOf(1, 5, 7, 11))
+            .forEach { select(game, *it); game.submit() }
+        assertEquals(GameOutcome.Won, game.state.outcome)
+        assertEquals(1, game.state.stars)
+    }
+
+    @Test
+    fun `opening the hint after the game is over costs nothing`() {
+        val game = newGame()
+        submitWrongGuesses(game, 4)
+        assertFalse(game.useHint())
+        assertFalse(game.state.hintUsed)
+    }
 
     @Test
     fun `selection rejects a fifth word and tap-to-remove deselects`() {
@@ -234,8 +401,7 @@ class ConnectionsGameTest {
         val game = newGame()
         select(game, 0, 10, 12, 15)
         game.submit() // GLIMPSE solved
-        select(game, 3, 6, 9, 2)
-        repeat(4) { game.submit() } // four wrong guesses → Lost
+        submitWrongGuesses(game, 4) // four different wrong guesses → Lost
 
         assertEquals(GameOutcome.Lost, game.state.outcome)
         val unsolved = game.state.unsolvedCategories
@@ -295,8 +461,7 @@ class ConnectionsGameTest {
         // Rejected tap: the game is already over.
         run {
             val game = newGame()
-            select(game, 3, 6, 9, 2)
-            repeat(4) { game.submit() } // fourth mistake → Lost, flash from it
+            submitWrongGuesses(game, 4) // fourth mistake → Lost, flash from it
             assertEquals(GameOutcome.Lost, game.state.outcome)
             assertEquals(GameFeedback.OneAway, game.state.feedback)
             assertFalse(game.toggle(0))
@@ -351,8 +516,7 @@ class ConnectionsGameTest {
         // Submit while the game is over → Invalid, and the leftover flash goes.
         run {
             val game = newGame()
-            select(game, 3, 6, 9, 2)
-            repeat(4) { game.submit() } // Lost, flash set by the last submission
+            submitWrongGuesses(game, 4) // Lost, flash set by the last submission
             assertEquals(GameFeedback.OneAway, game.state.feedback)
             assertEquals(SubmitResult.Invalid, game.submit())
             assertNull("invalid (game over) submit", game.state.feedback)
@@ -365,8 +529,10 @@ class ConnectionsGameTest {
         game.shuffle()
         assertNull(game.state.feedback)
 
-        // Same selection, no action in between except the shuffle: the flash
-        // is the new submission's own result, not a survivor.
+        // A new one-away guess (swap the odd word out): the flash is the new
+        // submission's own result, not a survivor.
+        select(game, 2, 4)
+        assertEquals(listOf(3, 6, 9, 4), game.state.selected)
         assertEquals(SubmitResult.OneAway, game.submit())
         assertEquals(GameFeedback.OneAway, game.state.feedback)
         assertEquals(2, game.state.mistakes)

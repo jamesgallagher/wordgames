@@ -2,6 +2,7 @@ package io.github.jamesgallagher.wordgames.ui.update
 
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import io.github.jamesgallagher.wordgames.data.update.UpdateDownloader
+import io.github.jamesgallagher.wordgames.domain.update.UpdateCheck
 import io.github.jamesgallagher.wordgames.domain.update.UpdateChecker
 import io.github.jamesgallagher.wordgames.testing.FakeApkInstaller
 import io.github.jamesgallagher.wordgames.testing.FakeReleaseServer
@@ -74,6 +75,8 @@ class UpdateViewModelTest {
         sizeBytes = payload.size.toLong(),
     )
 
+    private var nowMs = 0L
+
     private fun viewModel(installedVersionCode: Int = 1): UpdateViewModel = UpdateViewModel(
         api = api,
         checker = UpdateChecker(),
@@ -84,6 +87,7 @@ class UpdateViewModelTest {
         ),
         installer = installer,
         installedVersionCode = installedVersionCode,
+        nowMs = { nowMs },
     )
 
     /** The download runs on Dispatchers.IO: poll until the transient phases
@@ -277,5 +281,101 @@ class UpdateViewModelTest {
         val state = vm.state.value
         assertEquals(UpdatePhase.SILENT, state.phase)
         assertNull(state.available)
+    }
+
+    // ------------------------------------------------------------------
+    // D36: the menu's version footer and re-checks
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `footer says up to date when the server has nothing newer`() {
+        api.versionResponse = newerReleaseManifest(versionCode = 1)
+        val vm = viewModel()
+        assertEquals(VersionStatus.CHECKING, vm.state.value.versionStatus)
+        vm.checkIfStale()
+        assertEquals(VersionStatus.UP_TO_DATE, vm.state.value.versionStatus)
+        assertEquals(UpdatePhase.SILENT, vm.state.value.phase)
+    }
+
+    @Test
+    fun `a dismissed offer stays on the footer and Update reopens it`() {
+        api.versionResponse = newerReleaseManifest()
+        val vm = viewModel()
+        vm.checkIfStale()
+        assertEquals(UpdatePhase.AVAILABLE, vm.state.value.phase)
+        vm.dismiss()
+        assertEquals(UpdatePhase.SILENT, vm.state.value.phase)
+        assertEquals(VersionStatus.UPDATE_AVAILABLE, vm.state.value.versionStatus)
+        assertEquals("0.2.0", vm.state.value.latest?.versionName)
+
+        vm.offerUpdate()
+        assertEquals(UpdatePhase.AVAILABLE, vm.state.value.phase)
+        assertEquals("0.2.0", vm.state.value.available?.versionName)
+    }
+
+    @Test
+    fun `re-checks wait 30 minutes between tries`() {
+        api.versionResponse = newerReleaseManifest(versionCode = 1)
+        val vm = viewModel()
+        vm.checkIfStale() // on open
+        nowMs += RECHECK_INTERVAL_MS - 1
+        vm.checkIfStale() // back to the front soon after: no new check
+        assertEquals(1, api.versionCalls)
+        nowMs += 1
+        vm.checkIfStale()
+        assertEquals(2, api.versionCalls)
+    }
+
+    @Test
+    fun `a release published while the app is open is found on a re-check`() {
+        api.versionResponse = newerReleaseManifest(versionCode = 1)
+        val vm = viewModel()
+        vm.checkIfStale()
+        assertEquals(VersionStatus.UP_TO_DATE, vm.state.value.versionStatus)
+
+        api.versionResponse = newerReleaseManifest(versionCode = 2)
+        nowMs += RECHECK_INTERVAL_MS
+        vm.checkIfStale()
+        assertEquals(VersionStatus.UPDATE_AVAILABLE, vm.state.value.versionStatus)
+        assertEquals(UpdatePhase.AVAILABLE, vm.state.value.phase)
+    }
+
+    @Test
+    fun `a re-check does not pop up an offer the player already closed`() {
+        api.versionResponse = newerReleaseManifest()
+        val vm = viewModel()
+        vm.checkIfStale()
+        vm.dismiss()
+        nowMs += RECHECK_INTERVAL_MS
+        vm.checkIfStale()
+        assertEquals(UpdatePhase.SILENT, vm.state.value.phase)
+        assertEquals(VersionStatus.UPDATE_AVAILABLE, vm.state.value.versionStatus)
+    }
+
+    @Test
+    fun `offline says it could not check, and check again recovers`() {
+        api.versionFailure = FakeWordGamesApi.offline()
+        val vm = viewModel()
+        vm.checkIfStale()
+        assertEquals(VersionStatus.UNKNOWN, vm.state.value.versionStatus)
+
+        api.versionFailure = null
+        api.versionResponse = newerReleaseManifest(versionCode = 1)
+        vm.checkNow()
+        assertEquals(VersionStatus.UP_TO_DATE, vm.state.value.versionStatus)
+    }
+
+    @Test
+    fun `a failed re-check keeps what the last check found`() {
+        assertEquals(VersionStatus.UP_TO_DATE, statusAfter(UpdateCheck.Error("offline"), VersionStatus.UP_TO_DATE))
+        assertEquals(VersionStatus.UPDATE_AVAILABLE, statusAfter(UpdateCheck.NoRelease, VersionStatus.UPDATE_AVAILABLE))
+        assertEquals(VersionStatus.UP_TO_DATE, statusAfter(UpdateCheck.NoRelease, VersionStatus.CHECKING))
+        assertEquals(VersionStatus.UNKNOWN, statusAfter(UpdateCheck.Error("offline"), VersionStatus.CHECKING))
+    }
+
+    @Test
+    fun `footer text`() {
+        assertEquals("Version 0.1.0 (build 1)", installedLine("0.1.0", 1))
+        assertEquals("Version 0.2.0 is available", availableLine("0.2.0"))
     }
 }

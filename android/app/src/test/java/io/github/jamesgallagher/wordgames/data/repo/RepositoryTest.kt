@@ -156,9 +156,9 @@ class RepositoryTest {
 
     @Test
     fun `cache key follows the injected clock across the melbourne roll-over`() = runBlocking {
-        // A clock pinned past Melbourne midnight resolves "today" to the next
+        // A clock pinned past the 03:00 Melbourne roll resolves "today" to the next
         // date — the cache lookup must follow the clock, not the payload.
-        val nextDayClock = FixedAppClock(Instant.parse("2026-12-09T13:30:00Z")) // 2026-12-10 AEDT
+        val nextDayClock = FixedAppClock(Instant.parse("2026-12-09T16:30:00Z")) // 2026-12-10 03:30 AEDT, after the 03:00 roll
         val nextDayRepo =
             WordGamesRepository(
                 api,

@@ -567,6 +567,42 @@ async def test_correctly_signed_but_expired_token_rejected(auth_env):
     assert response.status_code == 401
 
 
+async def test_session_lasts_30_days_for_bearer_and_refresh(auth_env):
+    """D33: a sign-in is good for 30 days, then every path rejects it."""
+    tokens = await _bootstrap_admin(auth_env)
+    auth_env.clock.advance(29 * 24 * 60 * 60)
+    response = await auth_env.client.get(
+        "/v1/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
+    )
+    assert response.status_code == 200
+
+    auth_env.clock.advance(24 * 60 * 60 + 1)  # 30 days + 1 s after sign-in
+    response = await auth_env.client.get(
+        "/v1/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
+    )
+    assert response.status_code == 401
+    response = await auth_env.client.post(
+        "/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    )
+    assert response.status_code == 401
+
+
+async def test_refresh_never_extends_a_sign_in_past_30_days(auth_env):
+    tokens = await _bootstrap_admin(auth_env)
+    auth_env.clock.advance(20 * 24 * 60 * 60)
+    response = await auth_env.client.post(
+        "/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    )
+    assert response.status_code == 200
+    rotated = response.json()
+
+    auth_env.clock.advance(10 * 24 * 60 * 60 + 1)  # 30 days + 1 s after sign-in
+    response = await auth_env.client.post(
+        "/v1/auth/refresh", json={"refresh_token": rotated["refresh_token"]}
+    )
+    assert response.status_code == 401
+
+
 async def test_refresh_cookie_attributes(auth_env):
     """The web refresh cookie is HttpOnly, SameSite=Strict, path-scoped to
     /v1/auth, and carries the same token returned in the body."""
@@ -583,4 +619,5 @@ async def test_refresh_cookie_attributes(auth_env):
     assert "httponly" in lowered
     assert "samesite=strict" in lowered
     assert "path=/v1/auth" in lowered
+    assert "max-age=2592000" in lowered  # 30 days (D33)
     assert response.json()["refresh_token"] in set_cookie

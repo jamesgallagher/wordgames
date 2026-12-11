@@ -552,3 +552,22 @@ async def scrape_date(
         hint_words=companion.hint_words,
         image_path=image_path,
     )
+
+
+def puzzle_day(
+    clock: Callable[[], datetime],
+    timezone_name: str = "Australia/Melbourne",
+    roll_hour: int = 3,
+) -> date:
+    """The puzzle day for *now*: it starts at *roll_hour* (the scrape hour), not midnight (D35).
+
+    Before the daily scrape has run, "today" is still yesterday's puzzle, so
+    nobody lands on "no puzzle yet" between midnight and the scrape. The hour
+    is wall-clock time in the zone, so DST changes do not move it.
+    """
+    now = clock()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    local = now.astimezone(ZoneInfo(timezone_name))
+    # Aware datetime minus a timedelta is wall-clock arithmetic in Python.
+    return (local - timedelta(hours=roll_hour)).date()

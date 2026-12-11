@@ -1,6 +1,7 @@
 package io.github.jamesgallagher.wordgames.ui.menu
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,6 +43,8 @@ fun GameMenuScreen(
     state: GameMenuUiState,
     onGameClick: (Game) -> Unit,
     onRefresh: () -> Unit,
+    /** Shown under the list: the version footer (D36). */
+    footer: @Composable () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -67,15 +70,19 @@ fun GameMenuScreen(
                 OfflineIndicator()
             }
             when {
-                state.loading && state.games.isEmpty() -> LoadingIndicator()
+                state.loading && state.games.isEmpty() -> Box(Modifier.weight(1f)) { LoadingIndicator() }
 
-                state.errorMessage != null && state.games.isEmpty() -> ErrorState(
-                    message = state.errorMessage,
-                    onRetry = onRefresh,
-                )
+                state.errorMessage != null && state.games.isEmpty() -> Box(Modifier.weight(1f)) {
+                    ErrorState(
+                        message = state.errorMessage,
+                        onRetry = onRefresh,
+                    )
+                }
 
                 else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(
                         start = 12.dp,
@@ -89,6 +96,7 @@ fun GameMenuScreen(
                     }
                 }
             }
+            footer()
         }
     }
 }

@@ -64,16 +64,24 @@ MAX_CODES_PER_EMAIL_HOUR = 5
 MAX_OTP_REQUESTS_PER_IP_HOUR = 20
 ACCESS_TOKEN_TTL_SECONDS = 15 * 60
 
+# D33: one OTP sign-in lasts 30 days. A session row older than this is no
+# longer accepted anywhere (bearer, admin cookie, refresh) — checked against
+# the session's created_at with the injectable clock, so revocation (sign-out)
+# still takes effect immediately.
+SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
+
 REFRESH_COOKIE_NAME = "wg_refresh"
 REFRESH_COOKIE_PATH = "/v1/auth"
-REFRESH_COOKIE_MAX_AGE_SECONDS = 90 * 24 * 60 * 60
+REFRESH_COOKIE_MAX_AGE_SECONDS = SESSION_TTL_SECONDS
 
 # Stage A4b: browser admin-session cookie — set at OTP verify so the
 # server-rendered admin pages (app/admin.py) work without JS token plumbing.
-# Carries the same access token; dies with it (ACCESS_TOKEN_TTL_SECONDS).
+# D33: it carries its own access token for the same session, signed for the
+# whole session lifetime, so the browser stays signed in for 30 days (the
+# JSON ``access_token`` for bearer clients stays short-lived).
 ADMIN_COOKIE_NAME = "wg_admin"
 ADMIN_COOKIE_PATH = "/admin"
-ADMIN_COOKIE_MAX_AGE_SECONDS = ACCESS_TOKEN_TTL_SECONDS
+ADMIN_COOKIE_MAX_AGE_SECONDS = SESSION_TTL_SECONDS
 
 _JWT_ALGORITHM = "HS256"
 
@@ -118,7 +126,11 @@ def new_refresh_token() -> str:
 
 
 def sign_access_token(
-    secret: str, admin_id: int, session_id: int, now: datetime
+    secret: str,
+    admin_id: int,
+    session_id: int,
+    now: datetime,
+    ttl_seconds: int = ACCESS_TOKEN_TTL_SECONDS,
 ) -> str:
     """Signs an HS256 access token. Claims: ``sub`` admin id, ``sid`` session."""
     now_sec = int(now.timestamp())
@@ -126,7 +138,7 @@ def sign_access_token(
         "sub": str(admin_id),
         "sid": str(session_id),
         "iat": now_sec,
-        "exp": now_sec + ACCESS_TOKEN_TTL_SECONDS,
+        "exp": now_sec + ttl_seconds,
     }
     return jwt.encode(claims, secret, algorithm=_JWT_ALGORITHM)
 
@@ -147,6 +159,13 @@ def _utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def session_active(row: models.Session | None, now: datetime) -> bool:
+    """True for a session that is not revoked and younger than 30 days (D33)."""
+    if row is None or row.revoked_at is not None:
+        return False
+    return _utc(now) < _utc(row.created_at) + timedelta(seconds=SESSION_TTL_SECONDS)
 
 
 # --- Request bodies ----------------------------------------------------------
@@ -198,8 +217,8 @@ async def require_admin(request: Request) -> AdminContext:
                 select(models.Session).where(models.Session.id == session_id)
             )
         ).scalar_one_or_none()
-        if row is None or row.revoked_at is not None:
-            raise HTTPException(status_code=401, detail="session revoked")
+        if not session_active(row, state.clock()):
+            raise HTTPException(status_code=401, detail="session revoked or expired")
         admin = (
             await session.execute(
                 select(models.Admin).where(models.Admin.id == row.admin_id)
@@ -333,12 +352,21 @@ def create_auth_router() -> APIRouter:
                 admin_id=admin.id,
                 refresh_token_hash=hash_refresh_token(refresh),
                 client="web",
+                created_at=now,
             )
             session.add(session_row)
             await session.commit()
 
             access = sign_access_token(
                 state.settings.jwt_secret, admin.id, session_row.id, now
+            )
+            # D33: the browser cookie's token lives as long as the session.
+            browser_access = sign_access_token(
+                state.settings.jwt_secret,
+                admin.id,
+                session_row.id,
+                now,
+                ttl_seconds=SESSION_TTL_SECONDS,
             )
 
         response = JSONResponse(
@@ -356,11 +384,12 @@ def create_auth_router() -> APIRouter:
             httponly=True,
             samesite="strict",
         )
-        # Stage A4b: the same access token in a path-scoped cookie so the
-        # browser admin pages (app/admin.py) authenticate without JS.
+        # Stage A4b: an access token for this session in a path-scoped cookie
+        # so the browser admin pages (app/admin.py) authenticate without JS;
+        # D33: valid for the whole 30-day session.
         response.set_cookie(
             ADMIN_COOKIE_NAME,
-            access,
+            browser_access,
             max_age=ADMIN_COOKIE_MAX_AGE_SECONDS,
             path=ADMIN_COOKIE_PATH,
             httponly=True,
@@ -384,16 +413,19 @@ def create_auth_router() -> APIRouter:
                     )
                 )
             ).scalar_one_or_none()
-            if row is None:
+            if not session_active(row, state.clock()):
                 raise HTTPException(status_code=401, detail="invalid refresh token")
 
             # Rotation: the old hash stops working.
             row.revoked_at = state.clock()
             new_refresh = new_refresh_token()
+            # The rotated session keeps the original sign-in time: refreshing
+            # never stretches a sign-in past 30 days (D33).
             new_session = models.Session(
                 admin_id=row.admin_id,
                 refresh_token_hash=hash_refresh_token(new_refresh),
                 client=row.client,
+                created_at=row.created_at,
             )
             session.add(new_session)
             await session.commit()

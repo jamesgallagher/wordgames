@@ -1,12 +1,15 @@
 package io.github.jamesgallagher.wordgames.ui.game
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import io.github.jamesgallagher.wordgames.data.repo.PuzzleLoad
+import io.github.jamesgallagher.wordgames.data.repo.SavedOutcome
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.data.repo.matchesPuzzle
 import io.github.jamesgallagher.wordgames.data.repo.toEngineState
+import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.Puzzle
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGameState
@@ -45,6 +48,21 @@ data class GameUiState(
     val solvedBanners: List<SolvedBanner>,
     /** Transient feedback flash; null when there is nothing to show. */
     val feedback: GameFeedback?,
+    /** Stars earned so far (0–5): the hint and each wrong guess crack one. */
+    val stars: Int = ConnectionsGame.MAX_STARS,
+    /** Wrong guesses left before the game is lost. */
+    val guessesLeft: Int = ConnectionsGame.MAX_MISTAKES,
+    /**
+     * Stars the screen has already shown. When [stars] is lower, the star row
+     * animates the difference cracking and falling away — even after the
+     * player comes back from the hint screen — then reports it with
+     * [ConnectionsViewModel.onStarsShown]. A restored game starts settled.
+     */
+    val starsShown: Int = stars,
+    /** Play time so far (D35); while [timerRunning] the screen counts on from it. */
+    val elapsedMs: Long = 0,
+    /** The clock is running: the game is on screen and not finished. */
+    val timerRunning: Boolean = false,
 )
 
 /**
@@ -67,6 +85,12 @@ sealed interface ConnectionsUiState {
         val game: GameUiState,
         val outcome: GameOutcome,
         val reveal: List<RevealedCategory>,
+        /**
+         * The game finished just now (not reopened): the screen shows the
+         * Family Leaderboard by itself a few seconds later (D35), then calls
+         * [ConnectionsViewModel.onLeaderboardAutoShown].
+         */
+        val showLeaderboardSoon: Boolean = false,
     ) : ConnectionsUiState
 }
 
@@ -91,12 +115,29 @@ sealed interface ConnectionsUiState {
  */
 class ConnectionsViewModel(
     private val repository: WordGamesRepository,
+    /** This install's player (D35); null leaves the leaderboard out. */
+    private val player: suspend () -> PlayerIdentity? = { null },
+    /** Monotonic milliseconds for the play timer (never the wall clock). */
+    private val elapsedRealtime: () -> Long = { SystemClock.elapsedRealtime() },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<ConnectionsUiState>(ConnectionsUiState.Loading)
     val state: StateFlow<ConnectionsUiState> = _state.asStateFlow()
 
     private var game: ConnectionsGame? = null
+
+    /** See [GameUiState.starsShown]. */
+    private var starsShown: Int = ConnectionsGame.MAX_STARS
+
+    // Play timer (D35): it runs only while the game is on screen (the board or
+    // its hint) with the app in front, and stops for good when the game ends.
+    private var elapsedBeforeMs: Long = 0
+    private var runningSinceMs: Long? = null
+    private var visible: Boolean = false
+
+    /** The game ended during this session; see [ConnectionsUiState.Ended.showLeaderboardSoon]. */
+    private var finishedHere: Boolean = false
+    private var leaderboardAutoShown: Boolean = false
 
     init {
         load()
@@ -142,13 +183,82 @@ class ConnectionsViewModel(
         // same date (NYT correction/rescue puzzle, scraper re-run) or a
         // pre-change row without identity → the saved state is discarded and
         // the game starts fresh.
+        var restoredElapsed = 0L
+        var unsentResult = false
         repository.loadSavedGame(puzzle.date)?.let { saved ->
             if (saved.matchesPuzzle(puzzle)) {
-                saved.toEngineState(puzzle)?.let { engine.restore(it) }
+                saved.toEngineState(puzzle)?.let {
+                    engine.restore(it)
+                    restoredElapsed = saved.elapsedMs.coerceAtLeast(0)
+                    unsentResult = saved.outcome != SavedOutcome.Ongoing && !saved.resultSubmitted
+                }
             }
         }
         game = engine
+        elapsedBeforeMs = restoredElapsed
+        runningSinceMs = null
+        finishedHere = false
+        updateTimer()
+        // A restored game shows its stars as they are — nothing to animate.
+        starsShown = engine.state.stars
         publish()
+        // A finish that never reached the leaderboard (offline) goes now.
+        if (unsentResult) viewModelScope.launch { submitResult(puzzle.date) }
+    }
+
+    /**
+     * The game is on screen with the app in front (true), or it is not —
+     * another screen, minimised, or the phone locked (false). Only time on
+     * screen counts towards the solve time (D35).
+     */
+    fun onGameVisible(isVisible: Boolean) {
+        if (visible == isVisible) return
+        visible = isVisible
+        updateTimer()
+        publish()
+        if (!isVisible) persist()
+    }
+
+    /** The screen has shown the Family Leaderboard after the finish. */
+    fun onLeaderboardAutoShown() {
+        leaderboardAutoShown = true
+        publish()
+    }
+
+    /** Starts or stops the clock to match [visible] and the outcome. */
+    private fun updateTimer() {
+        val now = elapsedRealtime()
+        val shouldRun = visible && game?.state?.outcome == GameOutcome.Ongoing
+        val since = runningSinceMs
+        if (shouldRun && since == null) {
+            runningSinceMs = now
+        } else if (!shouldRun && since != null) {
+            elapsedBeforeMs += (now - since).coerceAtLeast(0)
+            runningSinceMs = null
+        }
+    }
+
+    private fun elapsedNowMs(): Long =
+        elapsedBeforeMs + (runningSinceMs?.let { (elapsedRealtime() - it).coerceAtLeast(0) } ?: 0)
+
+    private suspend fun submitResult(date: String) {
+        val me = player() ?: return
+        repository.submitResultIfNeeded(date, me)
+    }
+
+    /**
+     * The player tapped the hint bulb: the first time during play one star
+     * cracks (engine rule). Called before navigating to the hint screen.
+     */
+    fun onHintOpened() {
+        game?.useHint()
+        publish()
+        persist()
+    }
+
+    /** The star row finished animating down to [stars]. */
+    fun onStarsShown(stars: Int) {
+        starsShown = stars
     }
 
     /**
@@ -182,9 +292,18 @@ class ConnectionsViewModel(
 
     /** Submit routes through the engine (card requirement 3). */
     fun onSubmit() {
-        game?.submit()
+        val engine = game ?: return
+        val wasOngoing = engine.state.outcome == GameOutcome.Ongoing
+        engine.submit()
+        val finished = wasOngoing && engine.state.outcome != GameOutcome.Ongoing
+        if (finished) {
+            // The clock stops at the final guess; the result goes to the board.
+            updateTimer()
+            finishedHere = true
+            leaderboardAutoShown = false
+        }
         publish()
-        persist()
+        persist(sendResult = finished)
     }
 
     /**
@@ -193,11 +312,14 @@ class ConnectionsViewModel(
      * selection, mistakes, solved categories and outcome; feedback is
      * excluded by [io.github.jamesgallagher.wordgames.data.repo.toSaved].
      */
-    private fun persist() {
+    private fun persist(sendResult: Boolean = false) {
         val engine = game ?: return
         val snapshot = engine.state
+        val elapsed = elapsedNowMs()
         viewModelScope.launch {
-            repository.saveGame(snapshot.puzzle.date, snapshot)
+            repository.saveGame(snapshot.puzzle.date, snapshot, elapsed)
+            // Saved first, so the result sent is the one on disk.
+            if (sendResult) submitResult(snapshot.puzzle.date)
         }
     }
 
@@ -230,13 +352,21 @@ class ConnectionsViewModel(
             mistakes = snapshot.mistakes,
             solvedBanners = banners,
             feedback = snapshot.feedback,
+            stars = snapshot.stars,
+            guessesLeft = snapshot.guessesLeft,
+            starsShown = starsShown,
+            elapsedMs = elapsedNowMs(),
+            timerRunning = runningSinceMs != null,
         )
         _state.value = when (snapshot.outcome) {
             GameOutcome.Ongoing -> ConnectionsUiState.Playing(playing)
 
-            GameOutcome.Won -> ConnectionsUiState.Ended(playing, GameOutcome.Won, reveal(snapshot))
-
-            GameOutcome.Lost -> ConnectionsUiState.Ended(playing, GameOutcome.Lost, reveal(snapshot))
+            GameOutcome.Won, GameOutcome.Lost -> ConnectionsUiState.Ended(
+                game = playing,
+                outcome = snapshot.outcome,
+                reveal = reveal(snapshot),
+                showLeaderboardSoon = finishedHere && !leaderboardAutoShown,
+            )
         }
     }
 
@@ -259,6 +389,7 @@ class ConnectionsViewModel(
 /** Simple ViewModel factory — manual DI, no Hilt (D29). */
 class ConnectionsViewModelFactory(
     private val repository: WordGamesRepository,
+    private val player: suspend () -> PlayerIdentity? = { null },
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
@@ -266,6 +397,6 @@ class ConnectionsViewModelFactory(
         require(modelClass.isAssignableFrom(ConnectionsViewModel::class.java)) {
             "Unknown model class: ${modelClass.name}"
         }
-        return ConnectionsViewModel(repository) as T
+        return ConnectionsViewModel(repository, player) as T
     }
 }

@@ -2,11 +2,16 @@ package io.github.jamesgallagher.wordgames.data.remote
 
 import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import okhttp3.ResponseBody
+import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 /**
  * The public WordGames API (decision D20: open, no login). Shapes mirror
@@ -53,4 +58,22 @@ interface WordGamesApi {
      */
     @GET("api/app/version")
     suspend fun appVersion(): VersionResponse
+
+    /**
+     * Today's Family Leaderboard (D35), best first. [player] marks this
+     * install's own row (``is_you``); the id itself is never returned.
+     */
+    @GET("api/leaderboard/today")
+    suspend fun leaderboardToday(@Query("player") player: String?): LeaderboardResponse
+
+    /**
+     * Records a finished game for [date] and returns the board. The first
+     * result per player per day stands, so a retry is harmless; 409 means
+     * that day's board has closed (the day rolled over).
+     */
+    @POST("api/leaderboard/{date}")
+    suspend fun submitLeaderboard(
+        @Path("date") date: String,
+        @Body result: LeaderboardSubmitRequest,
+    ): LeaderboardResponse
 }
