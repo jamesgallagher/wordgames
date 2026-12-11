@@ -39,7 +39,7 @@ Sources: NYT Help Center, NYT press release, Tom's Guide, Reader's Digest.
 
 - 16 words; find **4 groups of 4** sharing a hidden theme; exactly one solution per puzzle.
 - Categories deliberately tricky — words often fit multiple categories.
-- Curated by NYT editors (Sam) using the Oxford Dictionary. Launched **2023-06-12**. Free, no account.
+- Curated by NYT editors using the Oxford Dictionary. Launched **2023-06-12**. Free, no account.
 - Released **daily at midnight US Eastern** (= 3–4 PM Melbourne).
 
 ## 2. Layout & mechanics (to re-create)
