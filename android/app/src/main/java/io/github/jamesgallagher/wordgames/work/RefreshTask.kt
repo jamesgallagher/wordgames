@@ -4,6 +4,8 @@ import io.github.jamesgallagher.wordgames.data.repo.ArtworkLoad
 import io.github.jamesgallagher.wordgames.data.repo.GamesLoad
 import io.github.jamesgallagher.wordgames.data.repo.HintLoad
 import io.github.jamesgallagher.wordgames.data.repo.PuzzleLoad
+import io.github.jamesgallagher.wordgames.data.repo.WordleHintLoad
+import io.github.jamesgallagher.wordgames.data.repo.WordlePuzzleLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 
 /** What the background refresh decided WorkManager should do next. */
@@ -22,14 +24,17 @@ sealed interface RefreshOutcome {
  * [RefreshWorker] is a thin adapter over this.
  *
  * Stage B3 extends the refresh to **today's hints + artwork** alongside the
- * registry and puzzle (D7). Rules mirror the puzzle path exactly:
+ * registry and puzzle (D7). W2 extends it to **today's Wordle puzzle + hint +
+ * artwork** as well, mirroring the Connections rules exactly. For both games:
  * - a 404 for today (puzzle, hints or artwork) is *not* a failure — the
  *   server has not scraped today yet; success, the periodic run retries later;
  * - served-from-cache or cold-cache failure → [RefreshOutcome.Retry].
  *
  * The artwork request is only made when the hint payload carries an artwork
  * URL — the server derives `image_url` from the puzzle's artwork, so a null
- * URL means the image endpoint would 404 anyway (etiquette: ~2–3 requests/day).
+ * URL means the image endpoint would 404 anyway (etiquette: keep the request
+ * count low). Connections and Wordle artwork are cached under game-prefixed
+ * keys, so the two never collide for the same date.
  */
 class RefreshTask(
     private val repository: WordGamesRepository,
@@ -46,16 +51,32 @@ class RefreshTask(
             null
         }
 
+        // W2: today's Wordle puzzle + hint, and the artwork only when the hint
+        // carries an image_url — the same rules as the Connections path above.
+        val wordlePuzzle = repository.loadTodayWordlePuzzle()
+        val wordleHint = repository.loadTodayWordleHint()
+        val wordleArtwork = if (wordleHint is WordleHintLoad.Found && wordleHint.hint.imageUrl != null) {
+            repository.loadTodayWordleArtwork()
+        } else {
+            null
+        }
+
         val networkDegraded =
             (games is GamesLoad.Loaded && games.fromCache) ||
                 (puzzle is PuzzleLoad.Found && puzzle.fromCache) ||
                 (hint is HintLoad.Found && hint.fromCache) ||
-                (artwork is ArtworkLoad.Found && artwork.fromCache)
+                (artwork is ArtworkLoad.Found && artwork.fromCache) ||
+                (wordlePuzzle is WordlePuzzleLoad.Found && wordlePuzzle.fromCache) ||
+                (wordleHint is WordleHintLoad.Found && wordleHint.fromCache) ||
+                (wordleArtwork is ArtworkLoad.Found && wordleArtwork.fromCache)
         val failed =
             games is GamesLoad.Failed ||
                 puzzle is PuzzleLoad.Failed ||
                 hint is HintLoad.Failed ||
-                artwork is ArtworkLoad.Failed
+                artwork is ArtworkLoad.Failed ||
+                wordlePuzzle is WordlePuzzleLoad.Failed ||
+                wordleHint is WordleHintLoad.Failed ||
+                wordleArtwork is ArtworkLoad.Failed
 
         return when {
             // A 404 for today is *not* a failure: the server has not scraped

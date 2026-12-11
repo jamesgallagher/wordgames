@@ -7,6 +7,8 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
 import kotlinx.coroutines.CompletableDeferred
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody
@@ -36,6 +38,14 @@ class FakeWordGamesApi : WordGamesApi {
      *  gate (rule-6 bug class: modal offer over active gameplay). */
     var versionGate: CompletableDeferred<Unit>? = null
 
+    // -- Wordle (W2): the same external-boundary seam as Connections ----------
+    var wordlePuzzleResponse: WordlePuzzleResponse? = null
+    var wordlePuzzleFailure: Exception? = null
+    var wordleHintResponse: WordleHintResponse? = null
+    var wordleHintFailure: Exception? = null
+    var wordleImageResponse: ResponseBody? = null
+    var wordleImageFailure: Exception? = null
+
     var leaderboardResponse: LeaderboardResponse? = null
     var leaderboardFailure: Exception? = null
     var submitFailure: Exception? = null
@@ -43,12 +53,17 @@ class FakeWordGamesApi : WordGamesApi {
     val submissions = mutableListOf<Pair<String, LeaderboardSubmitRequest>>()
     /** The player id each leaderboard read asked about. */
     val leaderboardPlayers = mutableListOf<String?>()
+    /** The game key each leaderboard read asked about (W2; null → connections). */
+    val leaderboardGames = mutableListOf<String?>()
 
     var gamesCalls = 0
     var puzzleCalls = 0
     var hintCalls = 0
     var imageCalls = 0
     var versionCalls = 0
+    var wordlePuzzleCalls = 0
+    var wordleHintCalls = 0
+    var wordleImageCalls = 0
 
     override suspend fun games(): GamesResponse {
         gamesCalls++
@@ -80,6 +95,32 @@ class FakeWordGamesApi : WordGamesApi {
         return imageResponse ?: error("FakeWordGamesApi: no image response configured")
     }
 
+    override suspend fun wordlePuzzleToday(): WordlePuzzleResponse {
+        wordlePuzzleCalls++
+        wordlePuzzleFailure?.let { throw it }
+        return wordlePuzzleResponse
+            ?: error("FakeWordGamesApi: no wordle puzzle response configured")
+    }
+
+    override suspend fun wordlePuzzle(date: String): WordlePuzzleResponse {
+        wordlePuzzleCalls++
+        wordlePuzzleFailure?.let { throw it }
+        return wordlePuzzleResponse
+            ?: error("FakeWordGamesApi: no wordle puzzle response configured")
+    }
+
+    override suspend fun wordleHint(date: String): WordleHintResponse {
+        wordleHintCalls++
+        wordleHintFailure?.let { throw it }
+        return wordleHintResponse ?: error("FakeWordGamesApi: no wordle hint response configured")
+    }
+
+    override suspend fun wordleHintImage(date: String): ResponseBody {
+        wordleImageCalls++
+        wordleImageFailure?.let { throw it }
+        return wordleImageResponse ?: error("FakeWordGamesApi: no wordle image response configured")
+    }
+
     override suspend fun appVersion(): VersionResponse {
         versionCalls++
         versionGate?.await()
@@ -87,8 +128,12 @@ class FakeWordGamesApi : WordGamesApi {
         return versionResponse ?: error("FakeWordGamesApi: no version response configured")
     }
 
-    override suspend fun leaderboardToday(player: String?): LeaderboardResponse {
+    override suspend fun leaderboardToday(
+        player: String?,
+        game: String?,
+    ): LeaderboardResponse {
         leaderboardPlayers += player
+        leaderboardGames += game
         leaderboardFailure?.let { throw it }
         return leaderboardResponse ?: error("FakeWordGamesApi: no leaderboard response configured")
     }

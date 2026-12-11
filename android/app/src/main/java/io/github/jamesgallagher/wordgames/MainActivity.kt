@@ -15,10 +15,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.jamesgallagher.wordgames.BuildConfig
 import io.github.jamesgallagher.wordgames.di.AppContainer
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
 import io.github.jamesgallagher.wordgames.domain.update.UpdateChecker
 import io.github.jamesgallagher.wordgames.ui.AppScreen
-import io.github.jamesgallagher.wordgames.ui.GAME_KEY_CONNECTIONS
 import io.github.jamesgallagher.wordgames.ui.backTarget
+import io.github.jamesgallagher.wordgames.ui.boardFor
+import io.github.jamesgallagher.wordgames.ui.isConnectionsGameplay
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsScreen
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsViewModel
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsViewModelFactory
@@ -94,9 +96,7 @@ class MainActivity : ComponentActivity() {
                 // screen so a late-arriving update offer is DEFERRED (retained,
                 // never lost) until the user is back on a non-gameplay surface.
                 LaunchedEffect(screen) {
-                    updateViewModel.setGameplayActive(
-                        screen == AppScreen.Connections || screen == AppScreen.Hint,
-                    )
+                    updateViewModel.setGameplayActive(screen.isConnectionsGameplay())
                 }
                 UpdateDialog(
                     state = updateState,
@@ -137,7 +137,9 @@ class MainActivity : ComponentActivity() {
                 )
                 // The clock runs only while the game is on screen with the app
                 // in front: leaving the game, minimising or locking stops it.
-                val gameOnScreen = screen == AppScreen.Connections || screen == AppScreen.Hint
+                // W2: keyed on the Connections gameplay surfaces (board or its
+                // hint), so a future Wordle hint never runs the Connections clock.
+                val gameOnScreen = screen.isConnectionsGameplay()
                 LifecycleResumeEffect(gameOnScreen) {
                     connectionsViewModel.onGameVisible(gameOnScreen)
                     onPauseOrDispose { connectionsViewModel.onGameVisible(false) }
@@ -154,13 +156,12 @@ class MainActivity : ComponentActivity() {
                     AppScreen.Menu -> GameMenuScreen(
                         state = menuState,
                         onGameClick = { game ->
-                            // Routing rule (B2 card): the connections key opens
-                            // the real game screen; other keys keep the stub.
-                            screen = if (game.key == GAME_KEY_CONNECTIONS) {
-                                AppScreen.Connections
-                            } else {
-                                AppScreen.GameStub(game.key, game.name)
-                            }
+                            // Routing rule (W2): the game key selects the board —
+                            // connections opens the real screen, every other key
+                            // (wordle until W4, strands, …) opens the stub. The
+                            // single boardFor() mapping is where W4 plugs in the
+                            // real Wordle screen.
+                            screen = boardFor(game.key, game.name)
                         },
                         onRefresh = menuViewModel::refresh,
                         footer = {
@@ -183,7 +184,10 @@ class MainActivity : ComponentActivity() {
                             onHint = {
                                 // The first hint during play cracks a star.
                                 connectionsViewModel.onHintOpened()
-                                screen = AppScreen.Hint
+                                // W2: the hint carries the game key so back
+                                // returns to the right board (Connections now,
+                                // Wordle once W4 lands its screen).
+                                screen = AppScreen.Hint(GAME_KEY_CONNECTIONS)
                             },
                             onTileTap = connectionsViewModel::onTileTap,
                             onShuffle = connectionsViewModel::onShuffle,
@@ -192,12 +196,14 @@ class MainActivity : ComponentActivity() {
                             onRetry = connectionsViewModel::load,
                             playerName = playerName,
                             onStarsShown = connectionsViewModel::onStarsShown,
-                            onShowLeaderboard = { screen = AppScreen.Leaderboard },
+                            onShowLeaderboard = {
+                                screen = AppScreen.Leaderboard(GAME_KEY_CONNECTIONS)
+                            },
                             onLeaderboardAutoShown = connectionsViewModel::onLeaderboardAutoShown,
                         )
                     }
 
-                    AppScreen.Leaderboard -> {
+                    is AppScreen.Leaderboard -> {
                         val leaderboardViewModel: LeaderboardViewModel = viewModel(
                             factory = LeaderboardViewModelFactory(container.repository, container::player),
                         )
@@ -206,19 +212,24 @@ class MainActivity : ComponentActivity() {
                             .collectAsStateWithLifecycle()
                         LeaderboardScreen(
                             state = leaderboardState,
-                            onBack = { screen = AppScreen.Connections },
+                            // W2: back returns to the board the key belongs to
+                            // (Connections now; W4's Wordle board later). The
+                            // board itself is game-aware from W4 — this screen
+                            // still loads the connections board until then.
+                            onBack = { screen = boardFor(current.gameKey) },
                             onRefresh = leaderboardViewModel::load,
                         )
                     }
 
-                    AppScreen.Hint -> {
+                    is AppScreen.Hint -> {
                         val hintViewModel: HintViewModel = viewModel(
                             factory = HintViewModelFactory(container.repository),
                         )
                         val hintState by hintViewModel.state.collectAsStateWithLifecycle()
                         HintScreen(
                             state = hintState,
-                            onBack = { screen = AppScreen.Connections },
+                            // W2: back returns to the board the key belongs to.
+                            onBack = { screen = boardFor(current.gameKey) },
                             onRevealTap = hintViewModel::onRevealTap,
                             onRetry = hintViewModel::load,
                         )

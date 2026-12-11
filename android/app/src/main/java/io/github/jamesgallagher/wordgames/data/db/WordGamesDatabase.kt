@@ -83,6 +83,67 @@ data class GameStateEntity(
     val savedAt: Long,
 )
 
+// ---------------------------------------------------------------------------
+// Wordle tables (W2 migration 2→3). The shipped Connections tables above are
+// NOT re-keyed or altered (D30 migration discipline): Wordle gets its own
+// per-date tables so a second game can coexist on the same Melbourne puzzle
+// date. The puzzle/hint caches store the raw server JSON verbatim (parse on
+// read); the game-state and hint-reveal tables use the same generic opaque-JSON
+// schema as their Connections counterparts (date PK + a JSON payload column +
+// a timestamp) so W3 (engine) and W5 (hint screen) persist into them without
+// this card forcing a Wordle payload shape (the state codec belongs to W3).
+// ---------------------------------------------------------------------------
+
+/**
+ * One cached Wordle puzzle payload, keyed by the Melbourne date
+ * (``YYYY-MM-DD``). The raw server JSON is stored verbatim; parsing happens on
+ * read so unknown fields never get lost to a lossy re-encode.
+ */
+@Entity(tableName = "wordle_puzzles")
+data class WordlePuzzleEntity(
+    @PrimaryKey val date: String,
+    val rawJson: String,
+    val fetchedAt: Long,
+)
+
+/**
+ * One cached Wordle hint payload (clues + spoiler + artwork URL), keyed by the
+ * Melbourne date. Raw server JSON stored verbatim (W5 hint screen / D7).
+ */
+@Entity(tableName = "wordle_hints")
+data class WordleHintEntity(
+    @PrimaryKey val date: String,
+    val rawJson: String,
+    val fetchedAt: Long,
+)
+
+/**
+ * Local user state (D30): the in-progress Wordle game for one Melbourne date.
+ * Generic opaque-JSON schema mirroring [GameStateEntity] — [stateJson] is the
+ * engine snapshot payload, whose shape is defined by W3's Wordle state codec
+ * (not by this card). [savedAt] is epoch millis from the injected clock.
+ */
+@Entity(tableName = "wordle_game_states")
+data class WordleGameStateEntity(
+    @PrimaryKey val date: String,
+    val stateJson: String,
+    val savedAt: Long,
+)
+
+/**
+ * Local user state (D30): the Wordle hint-screen reveal flags for one date.
+ * Generic opaque-JSON schema mirroring [HintRevealEntity]'s separate-row
+ * mechanism — [revealedJson] is the revealed-hint payload, whose shape is
+ * defined by W5 (not by this card). Kept in its own table because the write
+ * cadence differs from the server payload caches and from the game state.
+ */
+@Entity(tableName = "wordle_hint_reveals")
+data class WordleHintRevealEntity(
+    @PrimaryKey val date: String,
+    val revealedJson: String,
+    val savedAt: Long,
+)
+
 @Dao
 interface GameDao {
 
@@ -168,6 +229,62 @@ interface GameStateDao {
     suspend fun upsert(entity: GameStateEntity): Long
 }
 
+@Dao
+interface WordlePuzzleDao {
+
+    @Query("SELECT * FROM wordle_puzzles WHERE date = :date")
+    suspend fun getByDate(date: String): WordlePuzzleEntity?
+
+    @Query("SELECT COUNT(*) FROM wordle_puzzles")
+    suspend fun count(): Int
+
+    /** Re-fetching the same date overwrites the cached payload. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: WordlePuzzleEntity): Long
+}
+
+@Dao
+interface WordleHintDao {
+
+    @Query("SELECT * FROM wordle_hints WHERE date = :date")
+    suspend fun getByDate(date: String): WordleHintEntity?
+
+    @Query("SELECT COUNT(*) FROM wordle_hints")
+    suspend fun count(): Int
+
+    /** Re-fetching the same date overwrites the cached payload. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: WordleHintEntity): Long
+}
+
+@Dao
+interface WordleGameStateDao {
+
+    @Query("SELECT * FROM wordle_game_states WHERE date = :date")
+    suspend fun getByDate(date: String): WordleGameStateEntity?
+
+    @Query("SELECT COUNT(*) FROM wordle_game_states")
+    suspend fun count(): Int
+
+    /** Saving progress for a date overwrites the previous snapshot (W3). */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: WordleGameStateEntity): Long
+}
+
+@Dao
+interface WordleHintRevealDao {
+
+    @Query("SELECT * FROM wordle_hint_reveals WHERE date = :date")
+    suspend fun getByDate(date: String): WordleHintRevealEntity?
+
+    @Query("SELECT COUNT(*) FROM wordle_hint_reveals")
+    suspend fun count(): Int
+
+    /** Saving the reveal set for a date overwrites the previous set (W5). */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: WordleHintRevealEntity): Long
+}
+
 /**
  * v1 → v2 (Stage B3): adds the hint payload cache, the hint reveal flags and
  * the in-progress game state (D30). Existing v1 rows are untouched — the
@@ -190,13 +307,59 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [GameEntity::class, PuzzleEntity::class, HintEntity::class, HintRevealEntity::class, GameStateEntity::class], version = 2, exportSchema = true)
+/**
+ * v2 → v3 (W2 — Android Wordle foundation): adds the four Wordle tables
+ * (puzzle cache, hint cache, in-progress game state, hint reveal flags). The
+ * shipped Connections tables are **not** re-keyed or altered (D30 migration
+ * discipline) — Wordle gets its own per-date tables so a second game can
+ * coexist on the same Melbourne puzzle date. Existing v2 rows are untouched:
+ * the migration only creates new tables, so an upgraded install keeps its
+ * cached registry, puzzles, hints, reveals and game states.
+ *
+ * The SQL statements are exposed separately ([MIGRATION_2_3_STATEMENTS]) so
+ * the migration test can assert on the exact schema it applies; [migrate]
+ * runs the same statements through Room's real database handle. The payload
+ * columns are generic opaque JSON — the Wordle state codec (W3) and hint-screen
+ * reveal shape (W5) define what goes inside them, not this migration.
+ */
+val MIGRATION_2_3_STATEMENTS: List<String> = listOf(
+    "CREATE TABLE IF NOT EXISTS `wordle_puzzles` (`date` TEXT NOT NULL, `rawJson` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+    "CREATE TABLE IF NOT EXISTS `wordle_hints` (`date` TEXT NOT NULL, `rawJson` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+    "CREATE TABLE IF NOT EXISTS `wordle_game_states` (`date` TEXT NOT NULL, `stateJson` TEXT NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+    "CREATE TABLE IF NOT EXISTS `wordle_hint_reveals` (`date` TEXT NOT NULL, `revealedJson` TEXT NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+)
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        MIGRATION_2_3_STATEMENTS.forEach { db.execSQL(it) }
+    }
+}
+
+@Database(
+    entities = [
+        GameEntity::class,
+        PuzzleEntity::class,
+        HintEntity::class,
+        HintRevealEntity::class,
+        GameStateEntity::class,
+        WordlePuzzleEntity::class,
+        WordleHintEntity::class,
+        WordleGameStateEntity::class,
+        WordleHintRevealEntity::class,
+    ],
+    version = 3,
+    exportSchema = true,
+)
 abstract class WordGamesDatabase : RoomDatabase() {
     abstract fun gameDao(): GameDao
     abstract fun puzzleDao(): PuzzleDao
     abstract fun hintDao(): HintDao
     abstract fun hintRevealDao(): HintRevealDao
     abstract fun gameStateDao(): GameStateDao
+    abstract fun wordlePuzzleDao(): WordlePuzzleDao
+    abstract fun wordleHintDao(): WordleHintDao
+    abstract fun wordleGameStateDao(): WordleGameStateDao
+    abstract fun wordleHintRevealDao(): WordleHintRevealDao
 
     companion object {
         /** Test-only in-memory database (real SQLite, never mocked — D26). */

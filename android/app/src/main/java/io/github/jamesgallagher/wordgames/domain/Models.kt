@@ -51,6 +51,49 @@ data class HintEntry(
 )
 
 /**
+ * A Wordle puzzle (``GET /api/wordle/today`` or ``GET /api/wordle/{date}``;
+ * W1b server / W2 app foundation). The [solution] is exposed UPPERCASE for
+ * client-side guess validation — the same trust model as the Connections
+ * categories (the app holds the puzzle either way). The W3 engine keys guess
+ * correctness off [solution]; [puzzleNumber] and [nytId] identify the puzzle.
+ */
+data class WordlePuzzle(
+    val date: String,
+    val puzzleNumber: Int,
+    val editor: String?,
+    /** UPPERCASE solution word (server contract). */
+    val solution: String,
+    val nytId: Int?,
+)
+
+/**
+ * A day's Wordle hints + spoiler + artwork (``GET /api/wordle/{date}/hint``;
+ * W5 hint screen). [hints] are the review's clue/answer reveals in document
+ * order; [spoiler] is the final word + its definition text; [imageUrl] is
+ * ``null`` when the server has no artwork for the date — the UI hides the
+ * artwork block then (never a crash).
+ */
+data class WordleHint(
+    val date: String,
+    val hints: List<WordleHintEntry>,
+    val spoiler: WordleSpoiler,
+    /** Artwork URL, or null when there is no artwork (hide the block). */
+    val imageUrl: String?,
+)
+
+/** One clue/answer reveal pair, in the review's document order. */
+data class WordleHintEntry(
+    val clue: String,
+    val answer: String,
+)
+
+/** The final reveal: the solution [word] plus its definition [text]. */
+data class WordleSpoiler(
+    val word: String,
+    val text: String,
+)
+
+/**
  * The latest published release (``GET /api/app/version``; Stage B4 / D17).
  * ``versionCode`` is what the launch update check compares against
  * [io.github.jamesgallagher.wordgames.BuildConfig.VERSION_CODE]; ``sha256``

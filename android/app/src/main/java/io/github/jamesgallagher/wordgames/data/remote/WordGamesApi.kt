@@ -6,6 +6,8 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
 import okhttp3.ResponseBody
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -47,6 +49,35 @@ interface WordGamesApi {
     @GET("api/hint/{date}/image")
     suspend fun hintImage(@Path("date") date: String): ResponseBody
 
+    // -- Wordle (W1b server / W2 app foundation) ------------------------------
+    // Kept on this single interface so the one FakeWordGamesApi boundary covers
+    // every HTTP call the app makes (AGENTS.md D26). Shapes mirror
+    // ``server/app/api.py`` exactly.
+
+    /** Today's Wordle puzzle on the server's Melbourne clock; 404 until scraped. */
+    @GET("api/wordle/today")
+    suspend fun wordlePuzzleToday(): WordlePuzzleResponse
+
+    /** Wordle puzzle for an explicit ``YYYY-MM-DD``; 404 missing, 422 malformed. */
+    @GET("api/wordle/{date}")
+    suspend fun wordlePuzzle(@Path("date") date: String): WordlePuzzleResponse
+
+    /**
+     * Wordle hints + spoiler + artwork URL for a date; 404 missing. [imageUrl]
+     * is ``/api/wordle/{date}/image`` or null (no artwork → hide the block).
+     */
+    @GET("api/wordle/{date}/hint")
+    suspend fun wordleHint(@Path("date") date: String): WordleHintResponse
+
+    /**
+     * The Wordle artwork bytes for a date (server contract:
+     * ``GET /api/wordle/{date}/image`` → raw bytes, 404 missing). Returned as a
+     * raw [ResponseBody] (no JSON converter); the repository caches the bytes
+     * into the game-prefixed [io.github.jamesgallagher.wordgames.data.artwork.ArtworkCache].
+     */
+    @GET("api/wordle/{date}/image")
+    suspend fun wordleHintImage(@Path("date") date: String): ResponseBody
+
     /**
      * Latest release manifest (server contract: ``GET /api/app/version`` →
      * ``{version_code, version_name, file, sha256, size_bytes}``). 404 when
@@ -61,10 +92,15 @@ interface WordGamesApi {
 
     /**
      * Today's Family Leaderboard (D35), best first. [player] marks this
-     * install's own row (``is_you``); the id itself is never returned.
+     * install's own row (``is_you``); the id itself is never returned. [game]
+     * selects the board (W1b/W2): absent → connections (the server default),
+     * ``"wordle"`` → the Wordle board; an unknown key is a 422.
      */
     @GET("api/leaderboard/today")
-    suspend fun leaderboardToday(@Query("player") player: String?): LeaderboardResponse
+    suspend fun leaderboardToday(
+        @Query("player") player: String?,
+        @Query("game") game: String?,
+    ): LeaderboardResponse
 
     /**
      * Records a finished game for [date] and returns the board. The first

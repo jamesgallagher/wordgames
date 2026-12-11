@@ -73,6 +73,8 @@ class ConnectionsViewModelTest {
             db.hintDao(),
             db.hintRevealDao(),
             db.gameStateDao(),
+            db.wordlePuzzleDao(),
+            db.wordleHintDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             clock,
         )
@@ -627,6 +629,8 @@ class ConnectionsViewModelTest {
             db.hintDao(),
             db.hintRevealDao(),
             db.gameStateDao(),
+            db.wordlePuzzleDao(),
+            db.wordleHintDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             nextDayClock,
         )

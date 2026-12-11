@@ -12,21 +12,31 @@ import io.github.jamesgallagher.wordgames.data.db.HintRevealDao
 import io.github.jamesgallagher.wordgames.data.db.HintRevealEntity
 import io.github.jamesgallagher.wordgames.data.db.PuzzleDao
 import io.github.jamesgallagher.wordgames.data.db.PuzzleEntity
+import io.github.jamesgallagher.wordgames.data.db.WordleHintDao
+import io.github.jamesgallagher.wordgames.data.db.WordleHintEntity
+import io.github.jamesgallagher.wordgames.data.db.WordlePuzzleDao
+import io.github.jamesgallagher.wordgames.data.db.WordlePuzzleEntity
 import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
 import io.github.jamesgallagher.wordgames.data.remote.dto.EndpointsResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.domain.AppClock
 import io.github.jamesgallagher.wordgames.domain.DEFAULT_DAY_ROLL_HOUR
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.Leaderboard
 import io.github.jamesgallagher.wordgames.domain.LeaderboardEntry
 import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.Game
 import io.github.jamesgallagher.wordgames.domain.Hint
 import io.github.jamesgallagher.wordgames.domain.Puzzle
+import io.github.jamesgallagher.wordgames.domain.WordleHint
+import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGameState
 import io.github.jamesgallagher.wordgames.domain.puzzleDay
@@ -89,6 +99,33 @@ sealed interface ArtworkLoad {
 }
 
 /**
+ * Outcome of a Wordle puzzle load for one date (W2) — mirrors [PuzzleLoad]
+ * exactly (offline-first; 404 is authoritative, 429/IOException keep the cache).
+ */
+sealed interface WordlePuzzleLoad {
+    data class Found(val puzzle: WordlePuzzle, val fromCache: Boolean) : WordlePuzzleLoad
+
+    /** Server answered 404: no Wordle puzzle for that date has been scraped yet. */
+    data object NotFound : WordlePuzzleLoad
+
+    /** Network failed and nothing is cached for that date. */
+    data class Failed(val message: String) : WordlePuzzleLoad
+}
+
+/**
+ * Outcome of a Wordle hint load for one date (W2) — mirrors [HintLoad] exactly.
+ */
+sealed interface WordleHintLoad {
+    data class Found(val hint: WordleHint, val fromCache: Boolean) : WordleHintLoad
+
+    /** Server answered 404: no Wordle hints for that date (nothing scraped yet). */
+    data object NotFound : WordleHintLoad
+
+    /** Network failed and nothing is cached for that date. */
+    data class Failed(val message: String) : WordleHintLoad
+}
+
+/**
  * Offline-first repository (decision D7): every read tries the network first,
  * writes through to Room, and falls back to the cache on failure.
  *
@@ -105,6 +142,8 @@ class WordGamesRepository(
     private val hintDao: HintDao,
     private val hintRevealDao: HintRevealDao,
     private val gameStateDao: GameStateDao,
+    private val wordlePuzzleDao: WordlePuzzleDao,
+    private val wordleHintDao: WordleHintDao,
     private val artworkCache: ArtworkCache,
     private val clock: AppClock,
     /** Hour the puzzle day starts (D35), as last reported by the server. */
@@ -287,6 +326,135 @@ class WordGamesRepository(
     }
 
     // ------------------------------------------------------------------
+    // Wordle (W2): puzzle + hint + artwork, mirroring the Connections paths
+    // exactly — offline-first (network → write-through to Room → cache
+    // fallback); 404 → NotFound (authoritative); 429/IOException → keep serving
+    // cache, never crash. Artwork is game-prefixed in the cache so a date's
+    // Connections and Wordle images never collide.
+    // ------------------------------------------------------------------
+
+    /** Today's Wordle puzzle; "today" is the **Melbourne** date from the clock. */
+    suspend fun loadTodayWordlePuzzle(): WordlePuzzleLoad {
+        val today = today()
+        return fetchWordlePuzzle(today) { api.wordlePuzzleToday() }
+    }
+
+    /** Wordle puzzle for an explicit ``YYYY-MM-DD``. */
+    suspend fun loadWordlePuzzle(date: String): WordlePuzzleLoad =
+        fetchWordlePuzzle(date) { api.wordlePuzzle(date) }
+
+    private suspend fun fetchWordlePuzzle(
+        date: String,
+        call: suspend () -> WordlePuzzleResponse,
+    ): WordlePuzzleLoad {
+        return try {
+            val response = call()
+            wordlePuzzleDao.upsert(response.toEntity(clock.now().toEpochMilli()))
+            WordlePuzzleLoad.Found(response.toDomain(), fromCache = false)
+        } catch (e: HttpException) {
+            if (e.code() == HTTP_NOT_FOUND) {
+                // 404 is authoritative — the server has not scraped this date.
+                WordlePuzzleLoad.NotFound
+            } else {
+                // 429 and everything else: keep serving cache, do not crash.
+                cachedWordlePuzzleOr(date, e)
+            }
+        } catch (e: IOException) {
+            cachedWordlePuzzleOr(date, e)
+        }
+    }
+
+    private suspend fun cachedWordlePuzzleOr(date: String, cause: Exception): WordlePuzzleLoad {
+        val cached = wordlePuzzleDao.getByDate(date) ?: return WordlePuzzleLoad.Failed(
+            cause.message ?: "network error",
+        )
+        return try {
+            val parsed = WordGamesJson.json.decodeFromString<WordlePuzzleResponse>(cached.rawJson)
+            WordlePuzzleLoad.Found(parsed.toDomain(), fromCache = true)
+        } catch (e: Exception) {
+            WordlePuzzleLoad.Failed("cached wordle puzzle for $date could not be decoded")
+        }
+    }
+
+    /** Today's Wordle hints; "today" is the **Melbourne** date from the clock. */
+    suspend fun loadTodayWordleHint(): WordleHintLoad {
+        val today = today()
+        return fetchWordleHint(today) { api.wordleHint(today) }
+    }
+
+    /** Wordle hints for an explicit ``YYYY-MM-DD``. */
+    suspend fun loadWordleHint(date: String): WordleHintLoad =
+        fetchWordleHint(date) { api.wordleHint(date) }
+
+    private suspend fun fetchWordleHint(
+        date: String,
+        call: suspend () -> WordleHintResponse,
+    ): WordleHintLoad {
+        return try {
+            val response = call()
+            wordleHintDao.upsert(response.toEntity(clock.now().toEpochMilli()))
+            WordleHintLoad.Found(response.toDomain(), fromCache = false)
+        } catch (e: HttpException) {
+            if (e.code() == HTTP_NOT_FOUND) {
+                WordleHintLoad.NotFound
+            } else {
+                cachedWordleHintOr(date, e)
+            }
+        } catch (e: IOException) {
+            cachedWordleHintOr(date, e)
+        }
+    }
+
+    private suspend fun cachedWordleHintOr(date: String, cause: Exception): WordleHintLoad {
+        val cached = wordleHintDao.getByDate(date) ?: return WordleHintLoad.Failed(
+            cause.message ?: "network error",
+        )
+        return try {
+            val parsed = WordGamesJson.json.decodeFromString<WordleHintResponse>(cached.rawJson)
+            WordleHintLoad.Found(parsed.toDomain(), fromCache = true)
+        } catch (e: Exception) {
+            WordleHintLoad.Failed("cached wordle hints for $date could not be decoded")
+        }
+    }
+
+    /** Today's Wordle artwork; "today" is the **Melbourne** date from the clock. */
+    suspend fun loadTodayWordleArtwork(): ArtworkLoad {
+        val today = today()
+        return fetchWordleArtwork(today) { api.wordleHintImage(today) }
+    }
+
+    /** Wordle artwork for an explicit ``YYYY-MM-DD``. */
+    suspend fun loadWordleArtwork(date: String): ArtworkLoad =
+        fetchWordleArtwork(date) { api.wordleHintImage(date) }
+
+    private suspend fun fetchWordleArtwork(
+        date: String,
+        call: suspend () -> ResponseBody,
+    ): ArtworkLoad {
+        return try {
+            val bytes = call().bytes()
+            // Game-prefixed cache key: Wordle artwork never collides with the
+            // Connections file for the same date (see FileArtworkCache).
+            val path = artworkCache.save(date, bytes, GAME_KEY_WORDLE)
+            ArtworkLoad.Found(path, fromCache = false)
+        } catch (e: HttpException) {
+            if (e.code() == HTTP_NOT_FOUND) {
+                ArtworkLoad.NotFound
+            } else {
+                cachedWordleArtworkOr(date, e)
+            }
+        } catch (e: IOException) {
+            cachedWordleArtworkOr(date, e)
+        }
+    }
+
+    private suspend fun cachedWordleArtworkOr(date: String, cause: Exception): ArtworkLoad {
+        val cached = artworkCache.path(date, GAME_KEY_WORDLE)
+            ?: return ArtworkLoad.Failed(cause.message ?: "network error")
+        return ArtworkLoad.Found(cached, fromCache = true)
+    }
+
+    // ------------------------------------------------------------------
     // Local user state (D30): hint reveals + in-progress game, per date
     // ------------------------------------------------------------------
 
@@ -357,40 +525,92 @@ class WordGamesRepository(
     // ------------------------------------------------------------------
 
     /**
-     * Sends the finished game saved for [date] to the leaderboard, once.
-     * Returns null when there is nothing to send (still playing, or already
-     * sent). A 409 (the day rolled over) or 422 can never succeed, so the
-     * result is marked sent; offline and other failures are retried next time.
+     * Sends the finished game saved for [date] to the leaderboard, once, for
+     * [game] (D35; W2 generalises the game key). Returns null when there is
+     * nothing to send (still playing, or already sent). A 409 (the day rolled
+     * over) or 422 can never succeed, so the result is marked sent; offline and
+     * other failures are retried next time.
+     *
+     * **Connections** (the default) is unchanged: the result is derived from the
+     * saved in-progress state and the row's `resultSubmitted` flag keeps it from
+     * being sent twice; the request carries no `game` (the server defaults to
+     * connections — the deployed 0.2.0 behaviour). **Wordle**: the engine-state
+     * codec lands with W3 (see [submitWordleResultLocked]); until then there is
+     * no saved Wordle result to derive, so this has nothing to send.
      */
-    suspend fun submitResultIfNeeded(date: String, player: PlayerIdentity): LeaderboardLoad? =
+    suspend fun submitResultIfNeeded(
+        date: String,
+        player: PlayerIdentity,
+        game: String = GAME_KEY_CONNECTIONS,
+    ): LeaderboardLoad? =
         submitLock.withLock {
-            val saved = loadSavedGame(date) ?: return@withLock null
-            if (saved.outcome == SavedOutcome.Ongoing || saved.resultSubmitted) return@withLock null
-            val lost = saved.outcome == SavedOutcome.Lost
-            val request = LeaderboardSubmitRequest(
-                playerId = player.id,
-                name = player.name,
-                stars = ConnectionsGame.starsFor(lost, saved.mistakes, saved.hintUsed),
-                solved = !lost,
-                seconds = (saved.elapsedMs / 1000).coerceIn(0, MAX_RESULT_SECONDS).toInt(),
-            )
-            try {
-                val board = api.submitLeaderboard(date, request).toDomain()
-                markSubmitted(date)
-                LeaderboardLoad.Loaded(board)
-            } catch (e: HttpException) {
-                if (e.code() == HTTP_CONFLICT || e.code() == HTTP_UNPROCESSABLE) {
-                    markSubmitted(date)
+            when (game) {
+                GAME_KEY_CONNECTIONS -> {
+                    val saved = loadSavedGame(date) ?: return@withLock null
+                    if (saved.outcome == SavedOutcome.Ongoing || saved.resultSubmitted) {
+                        return@withLock null
+                    }
+                    val lost = saved.outcome == SavedOutcome.Lost
+                    val request = LeaderboardSubmitRequest(
+                        playerId = player.id,
+                        name = player.name,
+                        stars = ConnectionsGame.starsFor(lost, saved.mistakes, saved.hintUsed),
+                        solved = !lost,
+                        seconds = (saved.elapsedMs / 1000).coerceIn(0, MAX_RESULT_SECONDS).toInt(),
+                    )
+                    try {
+                        val board = api.submitLeaderboard(date, request).toDomain()
+                        markSubmitted(date)
+                        LeaderboardLoad.Loaded(board)
+                    } catch (e: HttpException) {
+                        if (e.code() == HTTP_CONFLICT || e.code() == HTTP_UNPROCESSABLE) {
+                            markSubmitted(date)
+                        }
+                        LeaderboardLoad.Failed(e.message ?: "server error")
+                    } catch (e: IOException) {
+                        LeaderboardLoad.Failed(e.message ?: "network error")
+                    }
                 }
-                LeaderboardLoad.Failed(e.message ?: "server error")
-            } catch (e: IOException) {
-                LeaderboardLoad.Failed(e.message ?: "network error")
+
+                GAME_KEY_WORDLE -> submitWordleResultLocked(date, player)
+
+                // An unknown game key never reaches the server (it would 422):
+                // there is nothing to send until that game's codec lands.
+                else -> null
             }
         }
 
-    /** Today's leaderboard, with [playerId]'s own row marked. Network only. */
-    suspend fun loadLeaderboard(playerId: String?): LeaderboardLoad = try {
-        LeaderboardLoad.Loaded(api.leaderboardToday(playerId).toDomain())
+    /**
+     * Wordle leaderboard submit (W2 seam — **dormant until W3**). The Wordle
+     * engine-state codec belongs to W3 (it depends on the engine's state shape;
+     * the W2 card provides only the `wordle_game_states` table + DAO and
+     * deliberately does not force a Wordle `SavedGameState`). Until W3 lands the
+     * codec there is no saved Wordle result to derive stars/solved/seconds from,
+     * so this returns null (nothing to send). W3 replaces the body with the
+     * saved-state read + star computation and submits with
+     * `game = GAME_KEY_WORDLE`; the request plumbing
+     * ([LeaderboardSubmitRequest.game]) is already in place and tested, so a
+     * Wordle finish will carry `game:"wordle"` the moment the codec lands — no
+     * re-architecting.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private suspend fun submitWordleResultLocked(
+        date: String,
+        player: PlayerIdentity,
+    ): LeaderboardLoad? {
+        // W3: read wordle_game_states for [date], decode with the Wordle codec,
+        // derive stars/solved/seconds, and submit with game = GAME_KEY_WORDLE.
+        return null
+    }
+
+    /**
+     * Today's leaderboard for [game], with [playerId]'s own row marked. Network
+     * only. [game] selects the board (W1b/W2): null → connections (the server
+     * default — Connections is unchanged), ``"wordle"`` → the Wordle board; an
+     * unknown key is a 422 (never sent by the app).
+     */
+    suspend fun loadLeaderboard(playerId: String?, game: String? = null): LeaderboardLoad = try {
+        LeaderboardLoad.Loaded(api.leaderboardToday(playerId, game).toDomain())
     } catch (e: HttpException) {
         LeaderboardLoad.Failed(e.message ?: "server error")
     } catch (e: IOException) {
@@ -460,6 +680,21 @@ private fun HintResponse.toEntity(fetchedAt: Long): HintEntity = HintEntity(
     // Store the wire payload verbatim: the reveal words (including nulls) and
     // the artwork URL survive cache round-trips exactly as the server sent them.
     rawJson = WordGamesJson.json.encodeToString(HintResponse.serializer(), this),
+    fetchedAt = fetchedAt,
+)
+
+private fun WordlePuzzleResponse.toEntity(fetchedAt: Long): WordlePuzzleEntity = WordlePuzzleEntity(
+    date = date,
+    // Store the wire payload verbatim: unknown fields survive cache round-trips.
+    rawJson = WordGamesJson.json.encodeToString(WordlePuzzleResponse.serializer(), this),
+    fetchedAt = fetchedAt,
+)
+
+private fun WordleHintResponse.toEntity(fetchedAt: Long): WordleHintEntity = WordleHintEntity(
+    date = date,
+    // Store the wire payload verbatim: the clues, spoiler and artwork URL
+    // survive cache round-trips exactly as the server sent them.
+    rawJson = WordGamesJson.json.encodeToString(WordleHintResponse.serializer(), this),
     fetchedAt = fetchedAt,
 )
 

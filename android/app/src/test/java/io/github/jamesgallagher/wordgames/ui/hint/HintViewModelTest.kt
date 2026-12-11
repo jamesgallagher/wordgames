@@ -71,6 +71,8 @@ class HintViewModelTest {
             db.hintDao(),
             db.hintRevealDao(),
             db.gameStateDao(),
+            db.wordlePuzzleDao(),
+            db.wordleHintDao(),
             FileArtworkCache(context.filesDir),
             clock,
         )

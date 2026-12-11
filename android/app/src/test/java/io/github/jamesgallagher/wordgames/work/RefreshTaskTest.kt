@@ -56,9 +56,18 @@ class RefreshTaskTest {
             db.hintDao(),
             db.hintRevealDao(),
             db.gameStateDao(),
+            db.wordlePuzzleDao(),
+            db.wordleHintDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             clock,
         )
+        // W2: the background refresh now also covers today's Wordle puzzle +
+        // hint (+ artwork only when the hint carries an image_url). Default the
+        // Wordle boundaries to online so the existing Connections-focused runs
+        // stay green; the Wordle-path tests below override these.
+        api.wordlePuzzleResponse = TestFixtures.wordle()
+        api.wordleHintResponse = TestFixtures.wordleHint()
+        api.wordleImageResponse = FakeWordGamesApi.imageBytes()
     }
 
     @After
@@ -209,5 +218,87 @@ class RefreshTaskTest {
 
         assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
         assertEquals(0, api.imageCalls)
+    }
+
+    // ------------------------------------------------------------------
+    // W2: the Wordle refresh path (mirrors the Connections rules exactly)
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `wordle refresh caches today's puzzle, hint and artwork when online`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        // Wordle boundaries are online by default (setUp).
+
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+        // Wordle puzzle + hint cached under the Melbourne date.
+        assertNotNull(db.wordlePuzzleDao().getByDate("2026-12-09"))
+        assertNotNull(db.wordleHintDao().getByDate("2026-12-09"))
+        // Wordle artwork lands under the GAME-PREFIXED filename, Connections
+        // artwork keeps its legacy unprefixed name — same date, no collision.
+        assertTrue(File(artworkDir, "hint-wordle-2026-12-09.jpg").isFile)
+        assertTrue(File(artworkDir, "hint-2026-12-09.jpg").isFile)
+    }
+
+    @Test
+    fun `wordle hint without an image url skips the wordle image request`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        // The server says there is no Wordle artwork for today.
+        api.wordleHintResponse = TestFixtures.wordleHint().copy(imageUrl = null)
+
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+        assertEquals(0, api.wordleImageCalls)
+        assertNotNull(db.wordlePuzzleDao().getByDate("2026-12-09"))
+        assertNotNull(db.wordleHintDao().getByDate("2026-12-09"))
+    }
+
+    @Test
+    fun `wordle not yet scraped today (404) is success, not an error`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        api.wordlePuzzleFailure = FakeWordGamesApi.httpError(404)
+        api.wordleHintFailure = FakeWordGamesApi.httpError(404)
+
+        // The server has not scraped Wordle today — not a failure worth backing
+        // off on; the periodic run tries again later.
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+        assertEquals(0, db.wordlePuzzleDao().count())
+        assertEquals(0, db.wordleHintDao().count())
+        // No Wordle artwork request was made: hints 404 → nothing to fetch.
+        assertEquals(0, api.wordleImageCalls)
+    }
+
+    @Test
+    fun `wordle network failure with a cold cache asks for a retry`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        api.wordlePuzzleFailure = FakeWordGamesApi.offline()
+        api.wordleHintFailure = FakeWordGamesApi.offline()
+
+        assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
+    }
+
+    @Test
+    fun `wordle served from cache asks for a retry`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        // Warm the Wordle caches (online by default), then drop the network.
+        repository.loadTodayWordlePuzzle()
+        repository.loadTodayWordleHint()
+        repository.loadTodayWordleArtwork()
+
+        api.wordlePuzzleFailure = FakeWordGamesApi.offline()
+        api.wordleHintFailure = FakeWordGamesApi.offline()
+        api.wordleImageFailure = FakeWordGamesApi.offline()
+
+        assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
+        assertNotNull(db.wordlePuzzleDao().getByDate("2026-12-09"))
+        assertNotNull(db.wordleHintDao().getByDate("2026-12-09"))
     }
 }
