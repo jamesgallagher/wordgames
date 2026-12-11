@@ -84,10 +84,11 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [ ] Stage C2 — Deploy: publish first APK, verify /download + update flow
 - [ ] Stage D — Verify: tests + end-to-end manual pass
 - [x] Trails T1a — Server: dictionary + blocklist + board engine (`app/trails/board.py`, `app/trails/words.py`; 34 tests) — built in Claude Code on `feature/strands`; card-reviewer not yet run
-- [ ] Trails T1b — Server: generator (word selection, layout, validation)
-- [ ] Trails T1c — Server: tables, seed theme bank, daily top-up job, low-bank alert
-- [ ] Trails T1d — Server: public API + lightbulb hint endpoint + registry + admin theme bank/preview/queue
-- [ ] Trails T2–T6 — App foundation, engine, board UI, end flow, release (after Wordle merges)
+- [x] Trails T1b — Server: generator (word selection, layout, validation; `app/trails/generator.py`; 23 tests) — card-reviewer not yet run
+- [x] Trails T1c — Server: tables, 60-theme seed bank, daily top-up job, low-bank alert (`app/trails/daily.py`; 13 tests) — card-reviewer not yet run
+- [x] Trails T1d — Server: public API + lightbulb hint endpoint + registry (v2) + admin theme bank/preview/queue (`app/trails/api.py`, `app/trails/admin.py`; 10 tests). Leaderboard `game` key comes with Wordle's W1b — card-reviewer not yet run
+- [x] Trails T3 — App engine `domain/game/TrailsGame.kt` (tracing, outcomes, earned hints, star rule, give up; 15 tests) — built before T2 because it is pure Kotlin; card-reviewer not yet run
+- [ ] Trails T2, T4–T6 — App foundation (DTOs, Room, routing), board UI, end flow, release (after Wordle merges)
 
 ## ScreenTime reference project (`C:\Users\dev\OpenCode\Testing\ScreenTime`) — read-only pattern source
 
