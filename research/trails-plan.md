@@ -218,11 +218,13 @@ Choose one crossing word plus a set of theme words whose lengths **sum to exactl
 2. The crossing path touches columns 0 and 5, or rows 0 and 7.
 3. **Uniqueness**: each answer can be traced **only on its own cell set**. A different order through the same cells is fine. This rules out "right word, wrong letters", so the app never has to handle it.
 4. There are at least 30 non-theme valid words on the board, so hints can actually be earned.
-5. No word from the blocklist can be traced on the board, so the board shows nothing offensive. Blocklisted words are never accepted as valid either.
+5. Blocklisted words are never accepted or counted. They are **not** a reason to reject a board: with 8-way adjacency, some short rude word can be traced on almost every 48-letter board (measured in T1b).
+
+If an answer can also be traced through a neighbouring identical letter, the generator first retries the same layout with words reversed and same-length words swapped, then draws a new layout. If one seed fails it tries the next (`date`, `date-1`, …). In T1b trials, 14 of 15 seeds worked first time, each in under 0.5 s.
 
 ### 5.5 Valid-word list and dictionary
 
-- Run a trie-pruned DFS from every cell, lengths 4–24, and keep the dictionary words found. This takes well under a second in Python. Then add the answers.
+- Run a prefix-pruned DFS from every cell, lengths 4–15, and keep the dictionary words found. This takes well under a second in Python. Then add the answers.
 - **Dictionary**: dwyl `words_alpha` (Unlicense, public domain). It is the source already vetted for Wordle W3. Filter it to 4–24 letters, alphabetic only, minus a **family-safe blocklist**.
 - `words_alpha` is generous and includes obscure words, which makes hints easier to earn. A curated list can replace it later without any app change.
 
