@@ -42,8 +42,10 @@ async def board_env(tmp_path, monkeypatch, make_settings):
             yield SimpleNamespace(client=client, state=app.state, now=now)
 
 
-def _result(player=ALEX, name="Alex", stars=5, solved=True, seconds=300):
-    return {"player_id": player, "name": name, "stars": stars, "solved": solved, "seconds": seconds}
+def _result(player=ALEX, name="Alex", stars=5, solved=True, seconds=300, **extra):
+    body = {"player_id": player, "name": name, "stars": stars, "solved": solved, "seconds": seconds}
+    body.update(extra)  # W1b: e.g. game="wordle"
+    return body
 
 
 async def _post(env, day="2026-12-09", **kwargs):
@@ -205,3 +207,97 @@ async def test_wipe_before_deletes_only_older_days(board_env):
     assert deleted == 1
     entries = (await board_env.client.get("/api/leaderboard/today")).json()["entries"]
     assert [e["name"] for e in entries] == ["Sam"]
+
+
+# --- per-game boards (W1b) ------------------------------------------------------------
+
+
+async def test_board_and_submit_are_per_game(session_factory):
+    """``board``/``submit`` filter and key on (date, game): a Wordle result
+    never touches the Connections board and vice versa."""
+    async with session_factory() as session:
+        await leaderboard.submit(
+            session, "2026-12-09", "connections", ALEX, "Alex", 5, True, 300
+        )
+        await leaderboard.submit(
+            session, "2026-12-09", "wordle", ALEX, "Alex", 3, True, 120
+        )
+        con = await leaderboard.board(session, "2026-12-09", "connections", ALEX)
+        wor = await leaderboard.board(session, "2026-12-09", "wordle", ALEX)
+        other_day = await leaderboard.board(session, "2026-12-10", "connections", ALEX)
+
+    assert con["date"] == "2026-12-09"
+    assert [(e["name"], e["stars"], e["seconds"], e["is_you"]) for e in con["entries"]] == [
+        ("Alex", 5, 300, True)
+    ]
+    assert [(e["name"], e["stars"], e["seconds"], e["is_you"]) for e in wor["entries"]] == [
+        ("Alex", 3, 120, True)
+    ]
+    assert other_day["entries"] == []
+
+
+async def test_first_result_stands_per_date_and_game(session_factory):
+    """The dup-check is keyed on (date, game): a repeat for the SAME game
+    changes nothing, but the same player may still post their first result
+    for a DIFFERENT game on the same day."""
+    async with session_factory() as session:
+        await leaderboard.submit(
+            session, "2026-12-09", "wordle", ALEX, "Alex", 3, True, 400
+        )
+        # Repeat for wordle: first result stands.
+        await leaderboard.submit(
+            session, "2026-12-09", "wordle", ALEX, "Alex", 5, True, 10
+        )
+        # Same player, same day, different game: accepted.
+        await leaderboard.submit(
+            session, "2026-12-09", "connections", ALEX, "Alex", 5, True, 300
+        )
+        wor = await leaderboard.board(session, "2026-12-09", "wordle", ALEX)
+        con = await leaderboard.board(session, "2026-12-09", "connections", ALEX)
+
+    assert [(e["stars"], e["seconds"]) for e in wor["entries"]] == [(3, 400)]
+    assert [(e["stars"], e["seconds"]) for e in con["entries"]] == [(5, 300)]
+
+
+async def test_api_game_defaults_to_connections_and_validates(board_env):
+    """W1b API contract: absent ``game`` → connections (deployed 0.2.0 path);
+    unknown ``game`` → 422; known ``game`` → that board."""
+    await _post(board_env, stars=4, seconds=120)  # no game → connections
+    await _post(board_env, player=SAM, name="Sam", stars=3, seconds=100, game="wordle")
+
+    con = (await board_env.client.get("/api/leaderboard/today")).json()
+    assert [(e["name"], e["stars"]) for e in con["entries"]] == [("Alex", 4)]
+    con_explicit = (await board_env.client.get("/api/leaderboard/today?game=connections")).json()
+    assert con_explicit == con
+
+    wor = (await board_env.client.get("/api/leaderboard/today?game=wordle")).json()
+    assert [(e["name"], e["stars"]) for e in wor["entries"]] == [("Sam", 3)]
+
+    assert (await board_env.client.get("/api/leaderboard/today?game=strands")).status_code == 422
+    assert (
+        await board_env.client.post(
+            "/api/leaderboard/2026-12-09", json=_result(game="strands")
+        )
+    ).status_code == 422
+
+
+async def test_unknown_game_is_422_even_on_a_closed_day(board_env):
+    """Review cycle 2, finding 1 — the ordering CLASS: game validation must
+    run BEFORE the closed-day check, so an unknown ``game`` is ALWAYS a 422;
+    a stale day may never mask it with a 409."""
+    # Closed (stale) day + unknown game → 422, not 409.
+    assert (await _post(board_env, day="2026-12-08", game="strands")).status_code == 422
+    # Future day + unknown game → 422 as well (also "not today").
+    assert (await _post(board_env, day="2026-12-10", game="strands")).status_code == 422
+    # Closed day + VALID game still → 409 (the day-closed state stands).
+    assert (await _post(board_env, day="2026-12-08")).status_code == 409
+    assert (await _post(board_env, day="2026-12-08", game="wordle")).status_code == 409
+    # Current day + valid game still accepted; current day + unknown game → 422.
+    assert (await _post(board_env, game="wordle")).status_code == 200
+    assert (await _post(board_env, game="strands")).status_code == 422
+    # Nothing unknown-game was recorded: the accepted wordle result stands on
+    # the wordle board; the connections board stays empty.
+    wor = (await board_env.client.get("/api/leaderboard/today?game=wordle")).json()
+    assert [(e["name"], e["stars"]) for e in wor["entries"]] == [("Alex", 5)]
+    con = (await board_env.client.get("/api/leaderboard/today")).json()
+    assert con["entries"] == []

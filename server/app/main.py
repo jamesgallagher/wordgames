@@ -68,7 +68,7 @@ def create_app(
         app.state.engine = engine
         app.state.session_factory = db.make_session_factory(engine)
         app.state.settings = settings
-        app.state.clock = clock_factory  # callable seam (melbourne_today, TTLs)
+        app.state.clock = clock_factory  # callable seam (puzzle_day, TTLs)
         # Stage A4b: the outbound client factory seam, so the admin manual
         # scrape trigger builds its own client (and closes it afterwards).
         app.state.client_factory = client_factory

@@ -5,8 +5,9 @@ Stage A4 card scope:
 - ``GET /api/games`` — game registry (D13): Connections first, shaped so
   future games (Wordle/Strands/Spelling Bee) are **additive** without app
   updates — the app renders whatever list the server returns.
-- ``GET /api/puzzle/today`` — the Melbourne-date puzzle via the app's
-  injectable clock + ``scraper.melbourne_today``; 404 if not yet scraped.
+- ``GET /api/puzzle/today`` — the puzzle-day puzzle via the app's
+  injectable clock + ``scraper.puzzle_day`` (D35: rolls at the scrape hour);
+  404 if not yet scraped.
 - ``GET /api/puzzle/{date}`` — same for an explicit ``YYYY-MM-DD``;
   malformed dates → 422, valid-but-missing → 404.
 - ``GET /api/hint/{date}`` — the 4 reveal words mapped to their colour
@@ -14,7 +15,15 @@ Stage A4 card scope:
   is served from ``IMAGES_DIR`` by ``GET /api/hint/{date}/image``.
 - ``GET /api/leaderboard/today`` and ``POST /api/leaderboard/{date}`` — the
   Family Leaderboard (D35, ``app/leaderboard.py``); only the current puzzle
-  day accepts results.
+  day accepts results. W1b: both are **per-game** — an optional ``game``
+  (body field on POST, query param on GET) defaults to ``"connections"``,
+  so the deployed 0.2.0 app (which sends no ``game``) keeps working.
+- Wordle (W1b): ``GET /api/wordle/today`` and ``GET /api/wordle/{date}`` —
+  the day's Wordle puzzle (``date, puzzle_number, editor, solution, nyt_id``;
+  the solution is exposed for client-side guess validation, same trust model
+  as Connections categories); ``GET /api/wordle/{date}/hint`` — the review
+  clues + spoiler + ``image_url``; ``GET /api/wordle/{date}/image`` — the
+  artwork file. Malformed dates → 422, missing → 404.
 - ``GET /api/app/version`` — the published release from
   ``RELEASES_DIR/wordgames.json`` (``app/releases.py``, D32); 404 if none.
 - ``GET /download`` — HTML page for the single published APK (or a
@@ -28,6 +37,7 @@ Light per-IP rate limiting (in-memory, single container — ``app/ratelimit.py``
 from __future__ import annotations
 
 import html
+import json
 import mimetypes
 import re
 from datetime import date
@@ -60,18 +70,51 @@ GAMES_REGISTRY: list[dict[str, object]] = [
             "hint": "/api/hint/{date}",
         },
     },
+    {
+        "key": "wordle",
+        "name": "Wordle",
+        "description": "Guess the word in six tries",
+        "available": True,
+        "endpoints": {
+            "puzzle": "/api/wordle/{date}",
+            "hint": "/api/wordle/{date}/hint",
+        },
+    },
 ]
-REGISTRY_VERSION = 1
+# Bumped 1 → 2 with W1b: the registry content changed (Wordle appended).
+# The app is registry-driven and renders whatever list is returned, so the
+# bump is informational (a client can diff it against its cached registry).
+REGISTRY_VERSION = 2
+
+# Known game keys (W1b): the leaderboard ``game`` field is validated
+# against this set. Derived from the registry so the two stay in sync.
+KNOWN_GAMES = frozenset(entry["key"] for entry in GAMES_REGISTRY)
+DEFAULT_GAME = "connections"
 
 
 class LeaderboardResult(BaseModel):
-    """A finished game the app reports (D35). Strict types: no coercion."""
+    """A finished game the app reports (D35). Strict types: no coercion.
+
+    ``game`` (W1b) is OPTIONAL and defaults to ``"connections"`` — the
+    deployed 0.2.0 app does not send it yet and must keep working. When
+    present it must be a known game key (else 422).
+    """
 
     player_id: StrictStr
     name: StrictStr
     stars: StrictInt
     solved: StrictBool
     seconds: StrictInt
+    game: StrictStr | None = None
+
+
+def _resolve_game(game: str | None) -> str:
+    """The leaderboard's game key: absent → connections; unknown → 422."""
+    if game is None:
+        return DEFAULT_GAME
+    if game not in KNOWN_GAMES:
+        raise HTTPException(status_code=422, detail="unknown game")
+    return game
 
 
 def _today(state) -> date:
@@ -158,6 +201,54 @@ async def _hint_payload(session, print_date: str) -> dict[str, object] | None:
     ]
     image_url = f"/api/hint/{print_date}/image" if puzzle.images else None
     return {"date": print_date, "hints": hints, "image_url": image_url}
+
+
+async def _wordle_payload(session, print_date: str) -> dict[str, object] | None:
+    """One Wordle puzzle by print date (W1b). The solution IS exposed for
+    client-side guess validation — same trust model as Connections
+    categories (the app holds the puzzle either way)."""
+    puzzle = (
+        await session.execute(
+            select(models.WordlePuzzle).where(
+                models.WordlePuzzle.print_date == print_date
+            )
+        )
+    ).scalar_one_or_none()
+    if puzzle is None:
+        return None
+    return {
+        "date": puzzle.print_date,
+        "puzzle_number": puzzle.puzzle_number,
+        "editor": puzzle.editor,
+        "solution": puzzle.solution,
+        "nyt_id": puzzle.nyt_id,
+    }
+
+
+async def _wordle_hint_payload(session, print_date: str) -> dict[str, object] | None:
+    """Wordle hints + spoiler (W1b). ``image_url`` is set only when the
+    artwork file actually exists on disk."""
+    puzzle = (
+        await session.execute(
+            select(models.WordlePuzzle).where(
+                models.WordlePuzzle.print_date == print_date
+            )
+        )
+    ).scalar_one_or_none()
+    if puzzle is None:
+        return None
+    hints_data = json.loads(puzzle.hints_json)
+    image_url = (
+        f"/api/wordle/{print_date}/image"
+        if puzzle.artwork_path and Path(puzzle.artwork_path).is_file()
+        else None
+    )
+    return {
+        "date": print_date,
+        "hints": hints_data["hints"],
+        "spoiler": hints_data["spoiler"],
+        "image_url": image_url,
+    }
 
 
 def _download_page(release: releases.Release | None) -> str:
@@ -251,14 +342,69 @@ def create_api_router() -> APIRouter:
         media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         return FileResponse(path, media_type=media_type)
 
+    # -- Wordle (W1b) ----------------------------------------------------------
+    # ``/today`` must be registered before ``/{date}`` so the literal path wins.
+
+    @router.get("/api/wordle/today")
+    async def wordle_today(request: Request) -> dict[str, object]:
+        state = request.app.state
+        today = _today(state)
+        async with state.session_factory() as session:
+            payload = await _wordle_payload(session, today.isoformat())
+        if payload is None:
+            raise HTTPException(status_code=404, detail="no puzzle for today yet")
+        return payload
+
+    @router.get("/api/wordle/{date}")
+    async def wordle_by_date(date: str, request: Request) -> dict[str, object]:
+        _validate_date(date)
+        state = request.app.state
+        async with state.session_factory() as session:
+            payload = await _wordle_payload(session, date)
+        if payload is None:
+            raise HTTPException(status_code=404, detail="no puzzle for that date")
+        return payload
+
+    @router.get("/api/wordle/{date}/hint")
+    async def wordle_hint(date: str, request: Request) -> dict[str, object]:
+        _validate_date(date)
+        state = request.app.state
+        async with state.session_factory() as session:
+            payload = await _wordle_hint_payload(session, date)
+        if payload is None:
+            raise HTTPException(status_code=404, detail="no puzzle for that date")
+        return payload
+
+    @router.get("/api/wordle/{date}/image")
+    async def wordle_image(date: str, request: Request) -> FileResponse:
+        _validate_date(date)
+        state = request.app.state
+        async with state.session_factory() as session:
+            puzzle = (
+                await session.execute(
+                    select(models.WordlePuzzle).where(
+                        models.WordlePuzzle.print_date == date
+                    )
+                )
+            ).scalar_one_or_none()
+        if puzzle is None:
+            raise HTTPException(status_code=404, detail="no artwork for that date")
+        path = Path(puzzle.artwork_path)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="artwork file missing")
+        media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        return FileResponse(path, media_type=media_type)
+
     @router.get("/api/leaderboard/today")
     async def leaderboard_today(
-        request: Request, player: str | None = None
+        request: Request, player: str | None = None, game: str | None = None
     ) -> dict[str, object]:
+        # W1b: optional ``game`` query param (default connections); unknown → 422.
+        resolved = _resolve_game(game)
         state = request.app.state
         async with state.session_factory() as session:
             return await leaderboard.board(
-                session, _today(state).isoformat(), _player_or_none(player)
+                session, _today(state).isoformat(), resolved, _player_or_none(player)
             )
 
     @router.post("/api/leaderboard/{date}")
@@ -266,6 +412,11 @@ def create_api_router() -> APIRouter:
         date: str, result: LeaderboardResult, request: Request
     ) -> dict[str, object]:
         day = _validate_date(date)
+        # W1b: optional ``game`` in the body (default connections — the
+        # deployed 0.2.0 app does not send it); unknown → 422. Game
+        # validation runs BEFORE the closed-day check so an unknown game is
+        # ALWAYS a 422, never a 409 (validation precedes state checks).
+        game = _resolve_game(result.game)
         state = request.app.state
         if day != _today(state):
             # Yesterday's board closed when the day rolled over.
@@ -280,10 +431,10 @@ def create_api_router() -> APIRouter:
             raise HTTPException(status_code=422, detail=problem)
         async with state.session_factory() as session:
             await leaderboard.submit(
-                session, date, result.player_id, name,
+                session, date, game, result.player_id, name,
                 result.stars, result.solved, result.seconds,
             )
-            return await leaderboard.board(session, date, result.player_id)
+            return await leaderboard.board(session, date, game, result.player_id)
 
     @router.get("/api/app/version")
     async def app_version(request: Request) -> dict[str, object]:
