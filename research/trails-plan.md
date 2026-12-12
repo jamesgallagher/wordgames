@@ -43,7 +43,7 @@ Sources: the game's How to Play panel, test words played on the live board, the 
 - In tap mode:
   - Tapping a letter that is **already in the path** cuts the path back to that letter.
   - Tapping the only selected letter again clears the selection.
-  - Tapping a letter that is **not adjacent** clears the selection.
+  - Tapping a letter that is **not adjacent** clears the selection. *(NYT clears here; Trails deliberately **starts a new path** from that letter instead — friendlier — per the engine spec §7.1. The engine implements §7.1, so T5 builds on the new-path behaviour.)*
 - Once a path has 4 or more letters, the last cell shows a "submit" ring.
 - A path longer than **24 letters** is rejected as too long.
 
@@ -127,7 +127,7 @@ available  = min(earned, cap)                       // button enabled when > 0
 
 | Area | Decision |
 |---|---|
-| Mechanics | **Keep all of §1–§2**: board size, adjacency, tap/drag, outcomes, earned hints (3 per hint), two-level hints, shortest-word-first, crossing word last, no fail state. |
+| Mechanics | **Keep all of §1–§2**: board size, adjacency, tap/drag, outcomes, earned hints (3 per hint), two-level hints, shortest-word-first, crossing word last, no fail state. *(One deliberate exception: tapping a non-adjacent letter starts a new path rather than clearing the selection, per the engine spec §7.1.)* |
 | Puzzles | **Our own.** A generator lays out each day's board from a theme bank (§5). NYT's daily boards are not scraped, copied or reused. |
 | Family themes | Family members write themes on the admin page ("Things in Alex's backpack"). Those themes live **only in the server DB, never in the repo** (privacy rules). |
 | Name and terms | "Trails" (working). The spanning word is called the **crossing word**. |
