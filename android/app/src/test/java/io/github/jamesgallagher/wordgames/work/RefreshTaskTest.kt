@@ -72,9 +72,9 @@ class RefreshTaskTest {
         api.wordlePuzzleResponse = TestFixtures.wordle()
         api.wordleHintResponse = TestFixtures.wordleHint()
         api.wordleImageResponse = FakeWordGamesApi.imageBytes()
-        // T2: the refresh also covers today's Trails puzzle + hint (no artwork
-        // — the server has no trails image endpoint until S2/S3, D43). Default
-        // the Trails boundaries to online so the existing runs stay green; the
+        // T2/T5: the refresh also covers today's Trails puzzle + hint, and the
+        // Sidekick artwork only when image_url is set (D43). Default the
+        // Trails boundaries to online so the existing runs stay green; the
         // Trails-path tests below override these.
         api.trailsPuzzleResponse = TestFixtures.trails()
         api.trailsHintResponse = TestFixtures.trailsHint()
@@ -313,9 +313,9 @@ class RefreshTaskTest {
     }
 
     // ------------------------------------------------------------------
-    // T2: the Trails refresh path (mirrors the other games' rules exactly —
-    // puzzle + hint only; there is no trails artwork request, the server has
-    // no trails image endpoint until S2/S3 wire the Sidekick artwork, D43).
+    // T2: the Trails refresh path (mirrors the other games' rules exactly).
+    // T5 added the Sidekick artwork request, gated on the hint's image_url
+    // (T2-N1/D43) — tests at the end of this section.
     // ------------------------------------------------------------------
 
     @Test
@@ -372,5 +372,64 @@ class RefreshTaskTest {
         assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
         assertNotNull(db.trailsPuzzleDao().getByDate("2026-12-09"))
         assertNotNull(db.trailsHintDao().getByDate("2026-12-09"))
+    }
+
+    // ------------------------------------------------------------------
+    // T5 / T2-N1: the Sidekick artwork refresh (gated on image_url)
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `a scraped day's image url makes the refresh fetch and cache trails artwork`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        api.trailsHintResponse = TestFixtures.trailsHintNyt()
+        api.trailsImageResponse = FakeWordGamesApi.imageBytes()
+
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+        assertEquals(1, api.trailsImageCalls)
+        // Game-prefixed file: no collision with the other games' artwork.
+        assertTrue(File(artworkDir, "hint-trails-2026-12-09.jpg").isFile)
+        assertTrue(File(artworkDir, "hint-wordle-2026-12-09.jpg").isFile)
+        assertTrue(File(artworkDir, "hint-2026-12-09.jpg").isFile)
+    }
+
+    @Test
+    fun `a null trails image url skips the trails artwork request`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        // Generated fallback day (the fixture's image_url is null).
+        api.trailsHintResponse = TestFixtures.trailsHint()
+
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+        assertEquals(0, api.trailsImageCalls)
+        assertNotNull(db.trailsHintDao().getByDate("2026-12-09"))
+    }
+
+    @Test
+    fun `a trails artwork 404 (missing article) is success, not an error`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        api.trailsHintResponse = TestFixtures.trailsHintNyt()
+        api.trailsImageFailure = FakeWordGamesApi.httpError(404)
+
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+        assertEquals(1, db.trailsHintDao().count())
+    }
+
+    @Test
+    fun `a trails artwork served from cache asks for a retry`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        api.trailsHintResponse = TestFixtures.trailsHintNyt()
+        api.trailsImageResponse = FakeWordGamesApi.imageBytes()
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+
+        api.trailsImageFailure = FakeWordGamesApi.offline()
+        assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
+        assertTrue(File(artworkDir, "hint-trails-2026-12-09.jpg").isFile)
     }
 }

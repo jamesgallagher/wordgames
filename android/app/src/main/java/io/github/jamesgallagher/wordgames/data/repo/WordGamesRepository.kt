@@ -38,6 +38,7 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.domain.AppClock
 import io.github.jamesgallagher.wordgames.domain.DEFAULT_DAY_ROLL_HOUR
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.Leaderboard
 import io.github.jamesgallagher.wordgames.domain.LeaderboardEntry
@@ -50,6 +51,8 @@ import io.github.jamesgallagher.wordgames.domain.WordleHint
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGameState
+import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
+import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGameState
 import io.github.jamesgallagher.wordgames.domain.game.TrailsPuzzle
 import io.github.jamesgallagher.wordgames.domain.game.WordleGame
@@ -509,13 +512,11 @@ class WordGamesRepository(
     }
 
     // ------------------------------------------------------------------
-    // Trails (T2): puzzle + hint, mirroring the Wordle paths exactly —
-    // offline-first (network → write-through to Room → cache fallback);
-    // 404 → NotFound (authoritative); 429/IOException → keep serving cache,
-    // never crash. There is NO trails artwork path yet: the server has no
-    // trails image endpoint until S2/S3 wire the Sidekick artwork (D43), and
-    // the hint payload's image_url is null until then — an image request
-    // would 404 by construction, so T2 fetches puzzle + hint only.
+    // Trails (T2 puzzle + hint; T5 Sidekick artwork) — mirroring the Wordle
+    // paths exactly: offline-first (network → write-through to Room → cache
+    // fallback); 404 → NotFound (authoritative); 429/IOException → keep
+    // serving cache, never crash. Artwork is game-prefixed in the cache so a
+    // date's Connections/Wordle/Trails images never collide (T2-N1/D43).
     // ------------------------------------------------------------------
 
     /** Today's Trails puzzle; "today" is the **Melbourne** date from the clock. */
@@ -600,6 +601,48 @@ class WordGamesRepository(
         } catch (e: Exception) {
             TrailsHintLoad.Failed("cached trails hints for $date could not be decoded")
         }
+    }
+
+    /**
+     * Today's Trails Sidekick artwork (T5 / T2-N1); "today" is the Melbourne
+     * date from the clock. The server only advertises ``image_url`` when the
+     * article's image exists, so callers gate the request on that (D43).
+     * Bytes over HTTP → game-prefixed file cache → local path for the UI.
+     */
+    suspend fun loadTodayTrailsArtwork(): ArtworkLoad {
+        val today = today()
+        return fetchTrailsArtwork(today) { api.trailsHintImage(today) }
+    }
+
+    /** Trails artwork for an explicit ``YYYY-MM-DD``. */
+    suspend fun loadTrailsArtwork(date: String): ArtworkLoad =
+        fetchTrailsArtwork(date) { api.trailsHintImage(date) }
+
+    private suspend fun fetchTrailsArtwork(
+        date: String,
+        call: suspend () -> ResponseBody,
+    ): ArtworkLoad {
+        return try {
+            val bytes = call().bytes()
+            val path = artworkCache.save(date, bytes, GAME_KEY_TRAILS)
+            ArtworkLoad.Found(path, fromCache = false)
+        } catch (e: HttpException) {
+            if (e.code() == HTTP_NOT_FOUND) {
+                // No Sidekick artwork for that day — documented, cache not
+                // consulted (404 is authoritative, same rule as puzzles).
+                ArtworkLoad.NotFound
+            } else {
+                cachedTrailsArtworkOr(date, e)
+            }
+        } catch (e: IOException) {
+            cachedTrailsArtworkOr(date, e)
+        }
+    }
+
+    private suspend fun cachedTrailsArtworkOr(date: String, cause: Exception): ArtworkLoad {
+        val cached = artworkCache.path(date, GAME_KEY_TRAILS)
+            ?: return ArtworkLoad.Failed(cause.message ?: "network error")
+        return ArtworkLoad.Found(cached, fromCache = true)
     }
 
     // ------------------------------------------------------------------
@@ -724,9 +767,9 @@ class WordGamesRepository(
     // date — mirrors the Wordle saved-game pattern exactly (opaque JSON
     // payload in trails_game_states; the resultSubmitted flag is kept from the
     // row being replaced so a finished game is sent to the leaderboard once).
-    // The leaderboard submit seam (with its mark-submitted step) lands with
-    // the end-of-game flow in T5 — exactly as W3 closed W2's dormant Wordle
-    // seam; until then an unknown game key submits nothing.
+    // T5 closed the dormant submit seam (with markTrailsSubmitted) — exactly
+    // as W3 closed W2's dormant Wordle seam; an unknown game key still
+    // submits nothing.
     // ------------------------------------------------------------------
 
     /** The persisted in-progress Trails game for [date], or null when none exists. */
@@ -767,6 +810,14 @@ class WordGamesRepository(
         )
     }
 
+    /** Marks the latest saved Trails row for [date] as sent to the leaderboard. */
+    private suspend fun markTrailsSubmitted(date: String) {
+        trailsGameLock.withLock {
+            val latest = loadTrailsGame(date) ?: return
+            writeSavedTrails(date, latest.copy(resultSubmitted = true))
+        }
+    }
+
     // ------------------------------------------------------------------
     // Family Leaderboard (D35)
     // ------------------------------------------------------------------
@@ -784,6 +835,8 @@ class WordGamesRepository(
      * connections — the deployed 0.2.0 behaviour). **Wordle** (W3): the result
      * is derived from the saved Wordle state in `wordle_game_states` and the
      * request carries `game = GAME_KEY_WORDLE`, so it lands on the Wordle board.
+     * **Trails** (T5): the result is derived from the saved Trails state in
+     * `trails_game_states` and the request carries `game = GAME_KEY_TRAILS`.
      */
     suspend fun submitResultIfNeeded(
         date: String,
@@ -820,6 +873,8 @@ class WordGamesRepository(
                 }
 
                 GAME_KEY_WORDLE -> submitWordleResultLocked(date, player)
+
+                GAME_KEY_TRAILS -> submitTrailsResultLocked(date, player)
 
                 // An unknown game key never reaches the server (it would 422):
                 // there is nothing to send until that game's codec lands.
@@ -871,10 +926,58 @@ class WordGamesRepository(
     }
 
     /**
+     * Trails leaderboard submit (T5 — closes T2's dormant seam). Reads the
+     * saved Trails state AND the cached puzzle for [date], then restores the
+     * real [TrailsGame] engine so its **derived** outcome and stars (D39's
+     * single source of truth, [TrailsGame.starsFor]) decide the payload — the
+     * UI never recomputes stars. Only a finished game is sent; the row's
+     * `resultSubmitted` flag keeps it to once; a 409 (the day rolled over)
+     * or 422 can never succeed, so the result is marked sent; offline and
+     * other failures are retried next time — exactly the Wordle semantics.
+     */
+    private suspend fun submitTrailsResultLocked(
+        date: String,
+        player: PlayerIdentity,
+    ): LeaderboardLoad? {
+        val saved = loadTrailsGame(date) ?: return null
+        if (saved.resultSubmitted) return null
+        val cached = trailsPuzzleDao.getByDate(date) ?: return null
+        val puzzle = runCatching {
+            WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(cached.rawJson).toDomain()
+        }.getOrNull() ?: return null
+        val engine = TrailsGame(puzzle)
+        engine.restore(saved.toEngineState(puzzle))
+        val outcome = engine.state.outcome
+        if (outcome == GameOutcome.Ongoing) return null
+
+        val request = LeaderboardSubmitRequest(
+            playerId = player.id,
+            name = player.name,
+            stars = engine.state.stars,
+            solved = outcome == GameOutcome.Won,
+            seconds = (saved.elapsedMs / 1000).coerceIn(0, MAX_RESULT_SECONDS).toInt(),
+            game = GAME_KEY_TRAILS,
+        )
+        return try {
+            val board = api.submitLeaderboard(date, request).toDomain()
+            markTrailsSubmitted(date)
+            LeaderboardLoad.Loaded(board)
+        } catch (e: HttpException) {
+            if (e.code() == HTTP_CONFLICT || e.code() == HTTP_UNPROCESSABLE) {
+                markTrailsSubmitted(date)
+            }
+            LeaderboardLoad.Failed(e.message ?: "server error")
+        } catch (e: IOException) {
+            LeaderboardLoad.Failed(e.message ?: "network error")
+        }
+    }
+
+    /**
      * Today's leaderboard for [game], with [playerId]'s own row marked. Network
-     * only. [game] selects the board (W1b/W2): null → connections (the server
-     * default — Connections is unchanged), ``"wordle"`` → the Wordle board; an
-     * unknown key is a 422 (never sent by the app).
+     * only. [game] selects the board (W1b/W2/T5): null → connections (the
+     * server default — Connections is unchanged), ``"wordle"`` → the Wordle
+     * board, ``"trails"`` → the Trails board; an unknown key is a 422 (never
+     * sent by the app).
      */
     suspend fun loadLeaderboard(playerId: String?, game: String? = null): LeaderboardLoad = try {
         LeaderboardLoad.Loaded(api.leaderboardToday(playerId, game).toDomain())

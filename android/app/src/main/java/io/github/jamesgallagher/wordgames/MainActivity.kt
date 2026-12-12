@@ -33,6 +33,9 @@ import io.github.jamesgallagher.wordgames.ui.game.WordleScreen
 import io.github.jamesgallagher.wordgames.ui.game.WordleViewModel
 import io.github.jamesgallagher.wordgames.ui.game.WordleViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.hint.HintScreen
+import io.github.jamesgallagher.wordgames.ui.hint.TrailsHintScreen
+import io.github.jamesgallagher.wordgames.ui.hint.TrailsHintViewModel
+import io.github.jamesgallagher.wordgames.ui.hint.TrailsHintViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.hint.WordleHintScreen
 import io.github.jamesgallagher.wordgames.ui.hint.WordleHintViewModel
 import io.github.jamesgallagher.wordgames.ui.hint.WordleHintViewModelFactory
@@ -165,7 +168,7 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
                 val trailsViewModel: TrailsViewModel = viewModel(
-                    factory = TrailsViewModelFactory(container.repository),
+                    factory = TrailsViewModelFactory(container.repository, container::player),
                 )
                 // The clock runs only while the game is on screen with the app
                 // in front: leaving the game, minimising or locking stops it.
@@ -280,18 +283,28 @@ class MainActivity : ComponentActivity() {
                             state = trailsState,
                             gameName = current.gameName,
                             onBack = { screen = AppScreen.Menu },
-                            // T5 wires the Trails hint screen (and the D34
-                            // star crack on open) — the board and its clock are
-                            // already gated as a trails gameplay surface.
-                            onHint = { },
+                            onHint = {
+                                // The first hint during play cracks a star
+                                // (the engine owns the D34 star rule).
+                                trailsViewModel.onHintOpened()
+                                // The key carries the game, so back returns to
+                                // the Trails board and the hint screen is
+                                // dispatched to the Trails lightbulb (T5).
+                                screen = AppScreen.Hint(GAME_KEY_TRAILS)
+                            },
                             onTap = trailsViewModel::onTap,
                             onDragStart = trailsViewModel::onDragStart,
                             onDragTo = trailsViewModel::onDragTo,
                             onRelease = trailsViewModel::onRelease,
                             onUseEarnedHint = { trailsViewModel.onUseEarnedHint() },
+                            onGiveUp = trailsViewModel::onGiveUp,
                             onRetry = trailsViewModel::load,
                             playerName = playerName,
                             onStarsShown = trailsViewModel::onStarsShown,
+                            onShowLeaderboard = {
+                                screen = AppScreen.Leaderboard(GAME_KEY_TRAILS)
+                            },
+                            onLeaderboardAutoShown = trailsViewModel::onLeaderboardAutoShown,
                         )
                     }
 
@@ -327,11 +340,26 @@ class MainActivity : ComponentActivity() {
                     }
 
                     is AppScreen.Hint -> {
-                        // W4: dispatch the hint screen BY GAME KEY — Connections
-                        // keeps its four-colour-row screen; Wordle gets its
-                        // variable clue/answer + gated-spoiler screen (W5). Any
-                        // other key keeps the Connections hint (unchanged).
+                        // W4/T5: dispatch the hint screen BY GAME KEY —
+                        // Connections keeps its four-colour-row screen; Wordle
+                        // gets its variable clue/answer + gated-spoiler screen;
+                        // Trails gets its four derived rows + Sidekick artwork.
+                        // Any other key keeps the Connections hint (unchanged).
                         when (current.gameKey) {
+                            GAME_KEY_TRAILS -> {
+                                val trailsHintViewModel: TrailsHintViewModel = viewModel(
+                                    factory = TrailsHintViewModelFactory(container.repository),
+                                )
+                                val trailsHintState by trailsHintViewModel.state
+                                    .collectAsStateWithLifecycle()
+                                TrailsHintScreen(
+                                    state = trailsHintState,
+                                    onBack = { screen = boardFor(current.gameKey) },
+                                    onRowRevealTap = trailsHintViewModel::onRowRevealTap,
+                                    onRetry = trailsHintViewModel::load,
+                                )
+                            }
+
                             GAME_KEY_WORDLE -> {
                                 val wordleHintViewModel: WordleHintViewModel = viewModel(
                                     factory = WordleHintViewModelFactory(container.repository),

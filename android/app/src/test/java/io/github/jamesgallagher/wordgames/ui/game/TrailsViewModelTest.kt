@@ -9,6 +9,7 @@ import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.repo.SavedTrailsGameState
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
+import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.game.Cell
 import io.github.jamesgallagher.wordgames.domain.game.EarnedHintResult
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
@@ -66,6 +67,9 @@ class TrailsViewModelTest {
     private lateinit var db: WordGamesDatabase
     private lateinit var api: FakeWordGamesApi
     private lateinit var repository: WordGamesRepository
+
+    /** This install's player (D35); the id is random per install in production. */
+    private val alex = PlayerIdentity(id = "player-alex-0001", name = "Alex")
 
     /** A hand-turned monotonic clock for the play timer. */
     private class TestTicker(var nowMs: Long = 1_000_000) {
@@ -132,7 +136,7 @@ class TrailsViewModelTest {
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    TrailsViewModel(repository, elapsedRealtime) as T
+                    TrailsViewModel(repository, { alex }, elapsedRealtime) as T
             },
         )[key, TrailsViewModel::class.java]
     }
@@ -185,6 +189,21 @@ class TrailsViewModelTest {
     private suspend fun TestScope.awaitSaved(date: String = melbourneToday): SavedTrailsGameState {
         advanceUntilIdle()
         return repository.loadTrailsGame(date) ?: error("no saved Trails game for $date")
+    }
+
+    /** Drains the scheduler, then asserts the submission count (no polling). */
+    private suspend fun TestScope.awaitSubmissions(count: Int) {
+        advanceUntilIdle()
+        check(api.submissions.size >= count) {
+            "expected $count submission(s), got ${api.submissions}"
+        }
+    }
+
+    /** Find all seven answers in order (the last one wins the game). */
+    private fun win(vm: TrailsViewModel) {
+        listOf(
+            "STORM", "CLOUDS", "PUDDLE", "SPLASH", "DROPLET", "UMBRELLA", "WETWEATHER",
+        ).forEach { findAnswer(vm, it) }
     }
 
     private companion object {
@@ -911,5 +930,146 @@ class TrailsViewModelTest {
                 trailsCellDescription(game.rows[7][5], 7, 5),
             )
             assertEquals("1 of 7 found", trailsCounterText(game.foundCount, game.totalCount))
+        }
+
+    // ------------------------------------------------------------------
+    // T5 end flow: bulb, give-up, leaderboard submit, 3 s auto-open, reopen
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `the first bulb open cracks one star and later opens are free, including in the result`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.onHintOpened()
+            assertEquals(4, gameOf(vm.state.value).stars)
+            vm.onHintOpened()
+            assertEquals(4, gameOf(vm.state.value).stars)
+            win(vm)
+            val ended = vm.state.value as TrailsUiState.Ended
+            assertEquals(GameOutcome.Won, ended.outcome)
+            assertEquals(4, ended.game.stars) // engine's derived value, not recomputed
+            awaitSubmissions(1)
+            assertEquals(4, api.submissions.single().second.stars)
+        }
+
+    @Test
+    fun `a win sends the result once with the trails key and marks it submitted`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val ticker = TestTicker()
+            val vm = viewModel(elapsedRealtime = ticker::read)
+            advanceUntilIdle()
+            vm.onGameVisible(true)
+            ticker.nowMs += 95_400
+            win(vm)
+
+            val ended = vm.state.value as TrailsUiState.Ended
+            assertEquals(GameOutcome.Won, ended.outcome)
+            assertFalse(ended.game.timerRunning)
+            assertTrue(ended.showEndSequence) // shared D34 celebration
+            assertTrue(ended.showLeaderboardSoon) // the 3 s auto-open signal
+            assertEquals(95_400L, ended.game.elapsedMs)
+
+            awaitSubmissions(1)
+            val (date, sent) = api.submissions.single()
+            assertEquals(melbourneToday, date)
+            assertEquals("player-alex-0001", sent.playerId)
+            assertEquals("Alex", sent.name)
+            assertEquals("trails", sent.game)
+            assertEquals(5, sent.stars) // TrailsGame.starsFor (no bulb)
+            assertTrue(sent.solved)
+            assertEquals(95, sent.seconds)
+            assertTrue(awaitSaved().resultSubmitted)
+
+            vm.onLeaderboardAutoShown()
+            assertFalse((vm.state.value as TrailsUiState.Ended).showLeaderboardSoon)
+        }
+
+    @Test
+    fun `give-up breaks every star and posts a not-solved result on the trails board`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val ticker = TestTicker()
+            val vm = viewModel(elapsedRealtime = ticker::read)
+            advanceUntilIdle()
+            vm.onGameVisible(true)
+            ticker.nowMs += 12_050
+            vm.onHintOpened() // a bulb before giving up still ends at 0 stars
+            vm.onGiveUp()
+
+            val ended = vm.state.value as TrailsUiState.Ended
+            assertEquals(GameOutcome.Lost, ended.outcome)
+            assertEquals(0, ended.game.stars)
+            assertTrue(ended.game.gaveUp)
+            assertFalse(ended.game.timerRunning)
+            assertTrue(ended.showEndSequence)
+            assertTrue(ended.showLeaderboardSoon)
+            assertEquals("0 of 7 found", trailsCounterText(ended.game.foundCount, ended.game.totalCount))
+
+            awaitSubmissions(1)
+            val sent = api.submissions.single().second
+            assertEquals("trails", sent.game)
+            assertEquals(0, sent.stars)
+            assertFalse(sent.solved)
+            assertEquals(12, sent.seconds)
+            assertTrue(awaitSaved().resultSubmitted)
+        }
+
+    @Test
+    fun `a reopened finished game neither re-sends nor auto-shows the board`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            win(vm)
+            awaitSubmissions(1)
+            vm.onLeaderboardAutoShown()
+
+            val again = viewModel()
+            advanceUntilIdle()
+            val reopened = again.state.value as TrailsUiState.Ended
+            assertFalse(reopened.showLeaderboardSoon) // no 3 s auto-open
+            assertFalse(reopened.showEndSequence) // settled result + button
+            assertEquals(VIEW_LEADERBOARD, trailsViewLeaderboardLabel())
+            assertEquals(7, reopened.game.foundCount)
+            advanceUntilIdle()
+            assertEquals(1, api.submissions.size)
+        }
+
+    @Test
+    fun `an offline finish is retried when the game is restored`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            api.submitFailure = FakeWordGamesApi.offline()
+            val vm = viewModel()
+            advanceUntilIdle()
+            win(vm)
+            advanceUntilIdle()
+            assertTrue(api.submissions.isEmpty()) // offline: nothing reached the server
+            assertFalse(awaitSaved().resultSubmitted)
+
+            // Back online: opening the board again restores the finished game
+            // and its unsent result goes out via the trails branch.
+            api.submitFailure = null
+            val again = viewModel()
+            advanceUntilIdle()
+            awaitSubmissions(1)
+            assertEquals("trails", api.submissions.single().second.game)
+            assertTrue(awaitSaved().resultSubmitted)
+            assertFalse((again.state.value as TrailsUiState.Ended).showLeaderboardSoon)
+        }
+
+    @Test
+    fun `a give-up after a bulb and a bonus word still posts zero stars`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.onHintOpened()
+            findBonus(vm, "ADDLE")
+            findAnswer(vm, "STORM")
+            vm.onGiveUp()
+            assertEquals(0, gameOf(vm.state.value).stars)
+            awaitSubmissions(1)
+            val sent = api.submissions.single().second
+            assertEquals(0, sent.stars)
+            assertFalse(sent.solved)
+            assertEquals("trails", sent.game)
         }
 }

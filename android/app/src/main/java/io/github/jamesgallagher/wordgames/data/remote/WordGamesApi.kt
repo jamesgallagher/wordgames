@@ -80,13 +80,12 @@ interface WordGamesApi {
     @GET("api/wordle/{date}/image")
     suspend fun wordleHintImage(@Path("date") date: String): ResponseBody
 
-    // -- Trails (T1d server / T2 app foundation) ------------------------------
+    // -- Trails (T1d server / T2 app foundation / T5 hint artwork) ------------
     // Kept on this single interface so the one FakeWordGamesApi boundary covers
     // every HTTP call the app makes (AGENTS.md D26). Shapes mirror
-    // ``server/app/trails/api.py`` exactly. There is deliberately NO trails
-    // image endpoint yet: the hint payload's ``image_url`` is null until S2/S3
-    // wire the Sidekick artwork download (D43), so T2 fetches puzzle + hint
-    // only — an image request would 404 by construction.
+    // ``server/app/trails/api.py`` exactly. T5 wires the Sidekick artwork
+    // endpoint below (S2 added ``GET /api/trails/{date}/image`` + the hint
+    // payload's non-null ``image_url`` when an image exists, D43).
 
     /** Today's Trails puzzle on the server's Melbourne clock; 404 until made. */
     @GET("api/trails/today")
@@ -103,6 +102,18 @@ interface WordGamesApi {
      */
     @GET("api/trails/{date}/hint")
     suspend fun trailsHint(@Path("date") date: String): TrailsHintResponse
+
+    /**
+     * The day's Sidekick artwork bytes for a date (S2 server contract:
+     * ``GET /api/trails/{date}/image`` → FileResponse, 404 when the article
+     * was missing or the artwork file is gone, D43). A raw [ResponseBody] —
+     * Retrofit handles it natively, no JSON converter involved. The repository
+     * caches the bytes under the **trails** key in the game-prefixed
+     * [io.github.jamesgallagher.wordgames.data.artwork.ArtworkCache], so a
+     * date's Connections/Wordle/Trails images never collide (T2-N1).
+     */
+    @GET("api/trails/{date}/image")
+    suspend fun trailsHintImage(@Path("date") date: String): ResponseBody
 
     /**
      * Latest release manifest (server contract: ``GET /api/app/version`` →

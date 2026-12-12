@@ -8,6 +8,8 @@ import io.github.jamesgallagher.wordgames.data.repo.TrailsPuzzleLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.data.repo.matchesPuzzle
 import io.github.jamesgallagher.wordgames.data.repo.toEngineState
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
+import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.game.Cell
 import io.github.jamesgallagher.wordgames.domain.game.EarnedHintResult
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
@@ -90,13 +92,16 @@ sealed interface TrailsUiState {
      * Game over: the board freezes and the clock stops. [showEndSequence] is
      * true only when the finish happened in THIS session — the shared D34
      * celebration/loss composables run then, while a reopened finished game
-     * shows the settled board. The results screen, leaderboard submit and
-     * lightbulb hint screen land with T5.
+     * shows the settled result with a "View Family Leaderboard" button (D35).
+     * [showLeaderboardSoon] drives the 3-second auto-open of the board after a
+     * fresh finish; [TrailsViewModel.onLeaderboardAutoShown] clears it so a
+     * return to the board never re-opens it.
      */
     data class Ended(
         val game: TrailsGameUiState,
         val outcome: GameOutcome,
         val showEndSequence: Boolean = false,
+        val showLeaderboardSoon: Boolean = false,
     ) : TrailsUiState
 }
 
@@ -121,10 +126,19 @@ sealed interface TrailsUiState {
  *
  * **Clock (D35)**: starts when the board is on screen with the app in front,
  * counts only then, and stops for good at the last answer or on give-up. The
- * elapsed value is persisted with the game. No leaderboard submit here (T5).
+ * elapsed value is persisted with the game.
+ *
+ * **T5 end flow**: a fresh finish saves first, then sends this install's
+ * result once through [WordGamesRepository.submitResultIfNeeded] with
+ * [GAME_KEY_TRAILS] (the repository derives stars from the engine's
+ * [TrailsGame.starsFor] — the single source of truth, D39). A finish that
+ * never reached the server (offline) is retried on restore. The 3-second
+ * auto-open is signalled with [TrailsUiState.Ended.showLeaderboardSoon].
  */
 class TrailsViewModel(
     private val repository: WordGamesRepository,
+    /** This install's player (D35); null leaves the leaderboard out. */
+    private val player: suspend () -> PlayerIdentity? = { null },
     /** Monotonic milliseconds for the play timer (never the wall clock). */
     private val elapsedRealtime: () -> Long = { SystemClock.elapsedRealtime() },
 ) : ViewModel() {
@@ -150,6 +164,7 @@ class TrailsViewModel(
 
     /** The game ended during this session; see [TrailsUiState.Ended.showEndSequence]. */
     private var finishedHere: Boolean = false
+    private var leaderboardAutoShown: Boolean = false
 
     init {
         load()
@@ -181,22 +196,27 @@ class TrailsViewModel(
         // the served puzzle (T2). A different Melbourne date has no row; a
         // regenerated board for the same date discards the saved state.
         var restoredElapsed = 0L
+        var unsentResult = false
         repository.loadTrailsGame(puzzle.date)?.let { saved ->
             if (saved.matchesPuzzle(puzzle)) {
                 engine.restore(saved.toEngineState(puzzle))
                 restoredElapsed = saved.elapsedMs.coerceAtLeast(0)
+                unsentResult = engine.state.outcome != GameOutcome.Ongoing && !saved.resultSubmitted
             }
         }
         game = engine
         elapsedBeforeMs = restoredElapsed
         runningSinceMs = null
         finishedHere = false
+        leaderboardAutoShown = false
         lastSubmission = null
         hintNotice = null
         updateTimer()
         // A restored game shows its stars as they are — nothing to animate.
         starsShown = engine.state.stars
         publish()
+        // A finish that never reached the leaderboard (offline) goes now (T5).
+        if (unsentResult) viewModelScope.launch { submitResult(puzzle.date) }
     }
 
     /**
@@ -216,15 +236,22 @@ class TrailsViewModel(
         starsShown = stars
     }
 
+    /** The screen has shown the Family Leaderboard after a fresh finish (D35). */
+    fun onLeaderboardAutoShown() {
+        leaderboardAutoShown = true
+        publish()
+    }
+
     /** Tap mode: extend, cut back, start a new path or submit (engine rule). */
     fun onTap(cell: Cell) {
         val engine = game ?: return
         val wasOngoing = engine.state.outcome == GameOutcome.Ongoing
         engine.tap(cell)
         clearNotice()
-        if (wasOngoing && engine.state.outcome != GameOutcome.Ongoing) finish()
+        val finished = wasOngoing && engine.state.outcome != GameOutcome.Ongoing
+        if (finished) finish()
         publish()
-        persist()
+        persist(sendResult = finished)
     }
 
     /**
@@ -255,9 +282,10 @@ class TrailsViewModel(
         val engine = game ?: return
         val wasOngoing = engine.state.outcome == GameOutcome.Ongoing
         engine.release()
-        if (wasOngoing && engine.state.outcome != GameOutcome.Ongoing) finish()
+        val finished = wasOngoing && engine.state.outcome != GameOutcome.Ongoing
+        if (finished) finish()
         publish()
-        persist()
+        persist(sendResult = finished)
     }
 
     /** The Free hint button (plan §2.2/§2.4); earned hints never cost a star. */
@@ -271,8 +299,9 @@ class TrailsViewModel(
     }
 
     /**
-     * The lightbulb was opened. The first open during play cracks one star
-     * (D34/D42); T5 wires the actual hint screen navigation.
+     * The lightbulb was opened (T5 wires the navigation). The first open
+     * during play cracks one star (D34/D42); later opens are free. Stars are
+     * the engine's derived value, never recomputed here.
      */
     fun onHintOpened() {
         val engine = game ?: return
@@ -290,13 +319,14 @@ class TrailsViewModel(
         finish()
         clearNotice()
         publish()
-        persist()
+        persist(sendResult = true)
     }
 
     /** Clock stops at the last answer / give-up (D35); the finish is fresh. */
     private fun finish() {
         updateTimer()
         finishedHere = true
+        leaderboardAutoShown = false
     }
 
     private fun clearNotice() {
@@ -318,13 +348,23 @@ class TrailsViewModel(
     private fun elapsedNowMs(): Long =
         elapsedBeforeMs + (runningSinceMs?.let { (elapsedRealtime() - it).coerceAtLeast(0) } ?: 0)
 
-    /** D30: save the current snapshot for today's date, async on the VM scope. */
-    private fun persist() {
+    private suspend fun submitResult(date: String) {
+        val me = player() ?: return
+        repository.submitResultIfNeeded(date, me, GAME_KEY_TRAILS)
+    }
+
+    /**
+     * D30: save the current snapshot for today's date, async on the VM scope.
+     * [sendResult] posts the saved result to the Trails board afterwards, so
+     * the row on disk is always the one that gets sent (D35, once only).
+     */
+    private fun persist(sendResult: Boolean = false) {
         val engine = game ?: return
         val snapshot = engine.state
         val elapsed = elapsedNowMs()
         viewModelScope.launch {
             repository.saveTrailsGame(snapshot.puzzle.date, snapshot, elapsed)
+            if (sendResult) submitResult(snapshot.puzzle.date)
         }
     }
 
@@ -389,6 +429,7 @@ class TrailsViewModel(
                 game = playing,
                 outcome = snapshot.outcome,
                 showEndSequence = finishedHere,
+                showLeaderboardSoon = finishedHere && !leaderboardAutoShown,
             )
         }
     }
@@ -397,6 +438,7 @@ class TrailsViewModel(
 /** Simple ViewModel factory — manual DI, no Hilt (D29). */
 class TrailsViewModelFactory(
     private val repository: WordGamesRepository,
+    private val player: suspend () -> PlayerIdentity? = { null },
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
@@ -404,6 +446,6 @@ class TrailsViewModelFactory(
         require(modelClass.isAssignableFrom(TrailsViewModel::class.java)) {
             "Unknown model class: ${modelClass.name}"
         }
-        return TrailsViewModel(repository) as T
+        return TrailsViewModel(repository, player) as T
     }
 }

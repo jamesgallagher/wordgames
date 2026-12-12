@@ -48,13 +48,14 @@ class FakeWordGamesApi : WordGamesApi {
     var wordleImageResponse: ResponseBody? = null
     var wordleImageFailure: Exception? = null
 
-    // -- Trails (T2): the same external-boundary seam as the other games.
-    // There is deliberately no trails image seam: the server has no trails
-    // image endpoint until S2/S3 wire the Sidekick artwork (D43).
+    // -- Trails (T2 / T5 artwork): the same external-boundary seam as the
+    // other games now that S2 serves the Sidekick image endpoint (D43).
     var trailsPuzzleResponse: TrailsPuzzleResponse? = null
     var trailsPuzzleFailure: Exception? = null
     var trailsHintResponse: TrailsHintResponse? = null
     var trailsHintFailure: Exception? = null
+    var trailsImageResponse: ResponseBody? = null
+    var trailsImageFailure: Exception? = null
 
     var leaderboardResponse: LeaderboardResponse? = null
     var leaderboardFailure: Exception? = null
@@ -76,6 +77,7 @@ class FakeWordGamesApi : WordGamesApi {
     var wordleImageCalls = 0
     var trailsPuzzleCalls = 0
     var trailsHintCalls = 0
+    var trailsImageCalls = 0
 
     override suspend fun games(): GamesResponse {
         gamesCalls++
@@ -151,6 +153,12 @@ class FakeWordGamesApi : WordGamesApi {
         trailsHintCalls++
         trailsHintFailure?.let { throw it }
         return trailsHintResponse ?: error("FakeWordGamesApi: no trails hint response configured")
+    }
+
+    override suspend fun trailsHintImage(date: String): ResponseBody {
+        trailsImageCalls++
+        trailsImageFailure?.let { throw it }
+        return trailsImageResponse ?: error("FakeWordGamesApi: no trails image response configured")
     }
 
     override suspend fun appVersion(): VersionResponse {

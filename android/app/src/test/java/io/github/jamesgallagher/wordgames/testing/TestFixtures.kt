@@ -70,6 +70,16 @@ object TestFixtures {
     /** Raw Trails puzzle JSON text, for cache round-trip assertions. */
     fun trailsRaw(): String = json("trails-2026-12-09.json")
 
+    /**
+     * Trails hint payload for a **scraped NYT day** (T5 / D43): the four
+     * derived rows gentle → strong (word count, word lengths, first letters,
+     * crossing word) and a non-null `image_url` advertising the Sidekick
+     * artwork. Compare [trailsHint] — a generated fallback day with a "The
+     * theme" row and no artwork.
+     */
+    fun trailsHintNyt(): TrailsHintResponse =
+        WordGamesJson.json.decodeFromString(json("trails-hint-nyt-2026-12-09.json"))
+
     /** Trails hint payload: the four lightbulb rows + (null) artwork URL. */
     fun trailsHint(): TrailsHintResponse =
         WordGamesJson.json.decodeFromString(json("trails-hint-2026-12-09.json"))

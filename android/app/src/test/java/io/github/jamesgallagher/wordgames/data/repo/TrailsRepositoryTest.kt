@@ -23,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.time.Instant
 
 /**
@@ -30,9 +31,9 @@ import java.time.Instant
  * boundary and a real in-memory Room database (AGENTS.md D26: repository, Room
  * and codecs run for real — only HTTP and the clock are fakes). Mirrors
  * [WordleRepositoryTest] exactly: offline-first, 404 → NotFound
- * (authoritative), 429/IOException → cache. There is no artwork section: the
- * server has no trails image endpoint until S2/S3 wire the Sidekick artwork
- * (D43), so T2 fetches puzzle + hint only.
+ * (authoritative), 429/IOException → cache. T5 added the Sidekick artwork
+ * section below (T2-N1/D43): fetch bytes → game-prefixed file cache → local
+ * path, with the same 404/cache-fallback rules.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -177,7 +178,7 @@ class TrailsRepositoryTest {
             found.hint.hints.map { it.label },
         )
         assertEquals("WET WEATHER", found.hint.hints[1].answer)
-        // No artwork yet: the server answers a null image_url until S2/S3.
+        // A generated fallback day has no Sidekick artwork (image_url null).
         assertNull(found.hint.imageUrl)
         val stored = db.trailsHintDao().getByDate(today)
         assertNotNull(stored)
@@ -228,5 +229,80 @@ class TrailsRepositoryTest {
         // The cached row is keyed by the date.
         assertNotNull(db.trailsPuzzleDao().getByDate(today))
         assertNotNull(db.trailsHintDao().getByDate(today))
+    }
+
+    // ------------------------------------------------------------------
+    // T5 / T2-N1: Sidekick artwork (mirrors the Wordle artwork path exactly)
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `trails artwork load writes through under the game-prefixed filename`() = runBlocking {
+        api.trailsImageResponse = FakeWordGamesApi.imageBytes()
+        val result = repository.loadTodayTrailsArtwork()
+        assertTrue(result is ArtworkLoad.Found)
+        val found = result as ArtworkLoad.Found
+        assertFalse(found.fromCache)
+        assertEquals("hint-trails-$today.jpg", File(found.path).name)
+        assertTrue(File(found.path).isFile)
+        assertEquals(1, api.trailsImageCalls)
+        assertEquals(2, File(found.path).readBytes().size)
+    }
+
+    @Test
+    fun `offline trails artwork load falls back to the cached file`() = runBlocking {
+        api.trailsImageResponse = FakeWordGamesApi.imageBytes()
+        val first = repository.loadTodayTrailsArtwork() as ArtworkLoad.Found
+        api.trailsImageFailure = FakeWordGamesApi.offline()
+
+        val result = repository.loadTodayTrailsArtwork()
+        assertTrue(result is ArtworkLoad.Found)
+        assertTrue((result as ArtworkLoad.Found).fromCache)
+        assertEquals(first.path, result.path)
+    }
+
+    @Test
+    fun `offline trails artwork load with a cold cache fails`() = runBlocking {
+        api.trailsImageFailure = FakeWordGamesApi.offline()
+        assertTrue(repository.loadTodayTrailsArtwork() is ArtworkLoad.Failed)
+    }
+
+    @Test
+    fun `trails artwork 404 is a distinct not-found state and ignores the cache`() = runBlocking {
+        api.trailsImageResponse = FakeWordGamesApi.imageBytes()
+        repository.loadTodayTrailsArtwork() // warm the file cache
+        api.trailsImageFailure = FakeWordGamesApi.httpError(404)
+
+        assertEquals(ArtworkLoad.NotFound, repository.loadTodayTrailsArtwork())
+    }
+
+    @Test
+    fun `rate limited (429) keeps the cached trails artwork`() = runBlocking {
+        api.trailsImageResponse = FakeWordGamesApi.imageBytes()
+        repository.loadTodayTrailsArtwork()
+        api.trailsImageFailure = FakeWordGamesApi.httpError(429)
+
+        val result = repository.loadTodayTrailsArtwork()
+        assertTrue(result is ArtworkLoad.Found)
+        assertTrue((result as ArtworkLoad.Found).fromCache)
+    }
+
+    @Test
+    fun `explicit-date trails artwork load mirrors the today load`() = runBlocking {
+        api.trailsImageResponse = FakeWordGamesApi.imageBytes()
+        val result = repository.loadTrailsArtwork(today)
+        assertTrue(result is ArtworkLoad.Found)
+        assertEquals("hint-trails-$today.jpg", File((result as ArtworkLoad.Found).path).name)
+    }
+
+    @Test
+    fun `trails artwork never collides with another game's artwork for the same date`() = runBlocking {
+        api.trailsImageResponse = FakeWordGamesApi.imageBytes(byteArrayOf(1, 2, 3))
+        api.wordleImageResponse = FakeWordGamesApi.imageBytes(byteArrayOf(4, 5, 6))
+        val trails = repository.loadTodayTrailsArtwork() as ArtworkLoad.Found
+        val wordle = repository.loadTodayWordleArtwork() as ArtworkLoad.Found
+
+        assertFalse(trails.path == wordle.path)
+        assertEquals(listOf<Byte>(1, 2, 3), File(trails.path).readBytes().toList())
+        assertEquals(listOf<Byte>(4, 5, 6), File(wordle.path).readBytes().toList())
     }
 }

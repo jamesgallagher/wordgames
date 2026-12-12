@@ -7,16 +7,20 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
+import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
 import io.github.jamesgallagher.wordgames.domain.game.WordleGameState
 import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
 import io.github.jamesgallagher.wordgames.testing.FixedAppClock
 import io.github.jamesgallagher.wordgames.testing.MainDispatcherRule
+import io.github.jamesgallagher.wordgames.testing.TestFixtures
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -224,6 +228,64 @@ class LeaderboardGameKeyingTest {
             assertEquals(melbourneToday, date)
             assertEquals(GAME_KEY_WORDLE, sent.game)
             assertEquals(5, sent.stars) // 5 - 0 wrong - 0 hint
+            assertTrue(sent.solved)
+            assertEquals(95, sent.seconds)
+        }
+
+    // ------------------------------------------------------------------
+    // T5 / D40: the Trails board is keyed like every other game's board
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `the trails leaderboard key is distinct and per-game`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            assertEquals("leaderboard-trails", leaderboardViewModelKey(GAME_KEY_TRAILS))
+            assertEquals(
+                listOf("leaderboard-connections", "leaderboard-wordle", "leaderboard-trails"),
+                listOf(GAME_KEY_CONNECTIONS, GAME_KEY_WORDLE, GAME_KEY_TRAILS)
+                    .map(::leaderboardViewModelKey),
+            )
+            val trails = mainDispatcherRule.store.leaderboardFor(GAME_KEY_TRAILS)
+            val wordle = mainDispatcherRule.store.leaderboardFor(GAME_KEY_WORDLE)
+            assertNotSame("each game needs its own leaderboard ViewModel", trails, wordle)
+        }
+
+    @Test
+    fun `the trails leaderboard reads the current day's trails board`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val trails = mainDispatcherRule.store.leaderboardFor(GAME_KEY_TRAILS)
+            trails.load()
+            assertTrue(trails.awaitSettled() is LeaderboardUiState.Loaded)
+            // D40/D35: the read carries the trails key; the server's
+            // /api/leaderboard/today endpoint only serves the current day.
+            assertEquals(listOf<String?>(GAME_KEY_TRAILS), api.leaderboardGames)
+            assertEquals(listOf<String?>("player-alex-0001"), api.leaderboardPlayers)
+        }
+
+    @Test
+    fun `the trails leaderboard sends its own finished result on the trails board`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            // Warm the trails puzzle cache the submit branch reads to rebuild
+            // the engine, then save a REAL won game through the real codec.
+            api.trailsPuzzleResponse = TestFixtures.trails()
+            repository.loadTodayTrailsPuzzle()
+            val puzzle = TestFixtures.trails().toDomain()
+            val engine = TrailsGame(puzzle)
+            puzzle.answers.forEach { answer ->
+                answer.cells.forEach { engine.dragTo(it) }
+                engine.release()
+            }
+            assertEquals(GameOutcome.Won, engine.state.outcome)
+            repository.saveTrailsGame(melbourneToday, engine.state, elapsedMs = 95_400)
+
+            val trails = mainDispatcherRule.store.leaderboardFor(GAME_KEY_TRAILS)
+            trails.load()
+            trails.awaitSettled()
+            awaitSubmissions(1)
+            val (date, sent) = api.submissions.single()
+            assertEquals(melbourneToday, date) // current day only
+            assertEquals(GAME_KEY_TRAILS, sent.game)
+            assertEquals(5, sent.stars)
             assertTrue(sent.solved)
             assertEquals(95, sent.seconds)
         }

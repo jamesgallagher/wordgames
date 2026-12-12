@@ -110,6 +110,17 @@ class AppScreenBackTest {
     }
 
     @Test
+    fun `T5 trails end-flow routing returns to the trails board from hint and leaderboard`() {
+        // The bulb (hint) and the "View Family Leaderboard" button / 3-second
+        // auto-open (leaderboard) are game-aware: back lands on Trails.
+        val board = AppScreen.Trails(GAME_KEY_TRAILS)
+        assertEquals(board, AppScreen.Hint(GAME_KEY_TRAILS).backTarget())
+        assertEquals(board, AppScreen.Leaderboard(GAME_KEY_TRAILS).backTarget())
+        assertEquals(AppScreen.Menu, board.backTarget())
+        assertFalse(AppScreen.Leaderboard(GAME_KEY_TRAILS).isGameplay(GAME_KEY_TRAILS))
+    }
+
+    @Test
     fun `isGameplay is false for every non-gameplay surface`() {
         assertFalse(AppScreen.Leaderboard(GAME_KEY_CONNECTIONS).isGameplay(GAME_KEY_CONNECTIONS))
         assertFalse(AppScreen.Leaderboard(GAME_KEY_WORDLE).isGameplay(GAME_KEY_WORDLE))

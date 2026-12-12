@@ -27,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -55,9 +58,10 @@ import io.github.jamesgallagher.wordgames.domain.game.Cell
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 import io.github.jamesgallagher.wordgames.domain.game.TrailsFeedback
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
+import kotlinx.coroutines.delay
 
 /*
- * Trails board screen (T4 designer card).
+ * Trails board screen (T4 board UI + T5 end flow).
  *
  * Layout, top to bottom: the shared star row + play clock (as in Connections
  * and Wordle), a navy clue card, the "N of M found" counter with a thin
@@ -67,10 +71,10 @@ import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
  * a star (D34). Typography is editorial: serif for the clue and letters,
  * monospaced for the traced word; no new font assets needed.
  *
- * The end-flow, lightbulb hint screen and leaderboard submit belong to T5.
- * Here a fresh finish only freezes the board, stops the clock and plays the
- * shared D34 celebration/loss composables that already exist; a reopened
- * finished game shows the settled board with no animation.
+ * T5 adds the end flow on top of the board: a give-up button, the D34 loss
+ * quote, results, a "View Family Leaderboard" button, and the D35 3-second
+ * auto-open after a fresh finish. A reopened finished game shows its settled
+ * result with no auto-open. The lightbulb hint screen is a separate T5 screen.
  */
 
 /** Reserved height for the traced-word + toast slot (no jumping). */
@@ -90,10 +94,13 @@ fun TrailsScreen(
     onDragTo: (Cell) -> Unit,
     onRelease: () -> Unit,
     onUseEarnedHint: () -> Unit,
+    onGiveUp: () -> Unit,
     onRetry: () -> Unit,
     gameName: String = "Trails",
     playerName: String = "",
     onStarsShown: (Int) -> Unit = {},
+    onShowLeaderboard: () -> Unit = {},
+    onLeaderboardAutoShown: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -137,20 +144,38 @@ fun TrailsScreen(
                     onDragTo = onDragTo,
                     onRelease = onRelease,
                     onUseEarnedHint = onUseEarnedHint,
+                    onGiveUp = onGiveUp,
                     onStarsShown = onStarsShown,
+                    onShowLeaderboard = onShowLeaderboard,
                 )
 
-                is TrailsUiState.Ended -> BoardContent(
-                    game = state.game,
-                    onTap = onTap,
-                    onDragStart = onDragStart,
-                    onDragTo = onDragTo,
-                    onRelease = onRelease,
-                    onUseEarnedHint = onUseEarnedHint,
-                    onStarsShown = onStarsShown,
-                    ended = state,
-                    playerName = playerName,
-                )
+                is TrailsUiState.Ended -> {
+                    BoardContent(
+                        game = state.game,
+                        onTap = onTap,
+                        onDragStart = onDragStart,
+                        onDragTo = onDragTo,
+                        onRelease = onRelease,
+                        onUseEarnedHint = onUseEarnedHint,
+                        onGiveUp = onGiveUp,
+                        onStarsShown = onStarsShown,
+                        onShowLeaderboard = onShowLeaderboard,
+                        ended = state,
+                        playerName = playerName,
+                    )
+                    // D35: a FRESH finish shows its result for 3 s, then the
+                    // Family Leaderboard opens by itself. A reopened finished
+                    // game (showLeaderboardSoon == false) never auto-opens.
+                    if (state.showLeaderboardSoon) {
+                        val show by rememberUpdatedState(onShowLeaderboard)
+                        val shown by rememberUpdatedState(onLeaderboardAutoShown)
+                        LaunchedEffect(Unit) {
+                            delay(TRAILS_AUTO_SHOW_DELAY_MS.toLong())
+                            shown()
+                            show()
+                        }
+                    }
+                }
             }
 
             // Shared D34 celebration: one random sequence on a fresh win,
@@ -224,7 +249,9 @@ private fun BoardContent(
     onDragTo: (Cell) -> Unit,
     onRelease: () -> Unit,
     onUseEarnedHint: () -> Unit,
+    onGiveUp: () -> Unit,
     onStarsShown: (Int) -> Unit,
+    onShowLeaderboard: () -> Unit,
     ended: TrailsUiState.Ended? = null,
     playerName: String = "",
 ) {
@@ -268,7 +295,18 @@ private fun BoardContent(
         // is ~1.33× the screen width tall and a touch on it disables page
         // scroll, so a control below it is unreachable on a short screen (B3).
         Spacer(Modifier.size(8.dp))
-        FreeHintButton(game, palette, onUseEarnedHint)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FreeHintButton(game, palette, onUseEarnedHint, Modifier.weight(1f))
+            // Give up (T5): reveals the answers, counts as a loss (0 stars).
+            // Above the board with the other controls, so it stays reachable.
+            TextButton(onClick = onGiveUp, enabled = ended == null) {
+                Text(TRAILS_GIVE_UP_LABEL)
+            }
+        }
         Text(
             text = "Earned with bonus words — never costs a star",
             style = MaterialTheme.typography.labelSmall,
@@ -288,7 +326,7 @@ private fun BoardContent(
             onGestureActive = { gestureActive = it },
         )
 
-        if (ended != null) EndStrip(ended, game, playerName, onStarsShown)
+        if (ended != null) EndStrip(ended, game, playerName, onStarsShown, onShowLeaderboard)
         Spacer(Modifier.size(12.dp))
     }
 }
@@ -442,6 +480,7 @@ private fun FreeHintButton(
     game: TrailsGameUiState,
     palette: TrailsColours.Palette,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val fill = trailsMeterFill(game.meter, game.hintsAvailable)
     val badge = trailsHintBadge(game.hintsAvailable)
@@ -452,8 +491,7 @@ private fun FreeHintButton(
     val gold = Color(palette.hintRing)
     val shape = RoundedCornerShape(12.dp)
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .height(58.dp)
             .clip(shape)
             .background(Color(palette.navy).copy(alpha = if (enabled) 1f else 0.72f))
@@ -506,8 +544,8 @@ private fun FreeHintButton(
 
 /**
  * A fresh finish stops the board and plays the shared D34 sequences; a
- * reopened finished game just says it is done. The results screen, the
- * 3-second leaderboard auto-open and the submit itself belong to T5.
+ * reopened finished game shows the settled result with a "View Family
+ * Leaderboard" button (D35). The 3-second auto-open lives in [TrailsScreen].
  */
 @Composable
 private fun EndStrip(
@@ -515,12 +553,14 @@ private fun EndStrip(
     game: TrailsGameUiState,
     playerName: String,
     onStarsShown: (Int) -> Unit,
+    onShowLeaderboard: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (!ended.showEndSequence) {
+            // Reopened finished game: settled result, no celebration.
             Text(
                 text = "Finished board",
                 style = MaterialTheme.typography.titleSmall,
@@ -533,20 +573,20 @@ private fun EndStrip(
                 onShown = onStarsShown,
                 totalStars = TrailsGame.MAX_STARS,
             )
-            return@Column
-        }
-        if (ended.outcome == GameOutcome.Won) {
+        } else if (ended.outcome == GameOutcome.Won) {
             SolvedTitle()
             Text(
-                text = wellDoneLine(playerName),
+                text = trailsResultTitle(ended.outcome, playerName),
                 style = MaterialTheme.typography.headlineSmall,
                 textAlign = TextAlign.Center,
             )
-            Text(
-                text = solvedInLine(game.elapsedMs),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            trailsResultTimeLine(ended.outcome, game.elapsedMs)?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.size(8.dp))
             StarRow(
                 stars = game.stars,
@@ -555,19 +595,43 @@ private fun EndStrip(
                 totalStars = TrailsGame.MAX_STARS,
             )
         } else {
+            // D34: a give-up breaks every star. The top star row is gated to
+            // playing screens (T4 review N1), so this is the ended screen's
+            // ONE star row — cracking from what was shown down to zero.
+            StarRow(
+                stars = game.stars,
+                startStars = game.starsShown,
+                onShown = onStarsShown,
+                totalStars = TrailsGame.MAX_STARS,
+            )
+            Spacer(Modifier.size(12.dp))
             LossAnimation()
             Spacer(Modifier.size(8.dp))
             Text(
-                text = niceTryLine(playerName),
+                text = trailsResultTitle(ended.outcome, playerName),
                 style = MaterialTheme.typography.headlineSmall,
                 textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.size(6.dp))
+            // T4-N2 / D34: the daily quote, stable for the puzzle date.
+            Text(
+                text = trailsLossQuoteLine(game.puzzleDate),
+                style = MaterialTheme.typography.bodyLarge,
+                fontStyle = FontStyle.Italic,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.size(6.dp))
             Text(
                 text = COME_BACK_TOMORROW,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
             )
+        }
+        Spacer(Modifier.size(16.dp))
+        // D35: a finished puzzle (fresh OR reopened) always offers the board.
+        OutlinedButton(onClick = onShowLeaderboard, modifier = Modifier.fillMaxWidth()) {
+            Text(trailsViewLeaderboardLabel())
         }
     }
 }

@@ -28,8 +28,8 @@ sealed interface RefreshOutcome {
  * Stage B3 extends the refresh to **today's hints + artwork** alongside the
  * registry and puzzle (D7). W2 extends it to **today's Wordle puzzle + hint +
  * artwork** as well, mirroring the Connections rules exactly. T2 extends it to
- * **today's Trails puzzle + hint** (no artwork: the server has no trails image
- * endpoint until S2/S3 wire the Sidekick artwork, D43). For all games:
+ * **today's Trails puzzle + hint**, and T5 adds the **Sidekick artwork** now
+ * that S2 serves `GET /api/trails/{date}/image` (D43/T2-N1). For all games:
  * - a 404 for today (puzzle, hints or artwork) is *not* a failure — the
  *   server has not scraped today yet; success, the periodic run retries later;
  * - served-from-cache or cold-cache failure → [RefreshOutcome.Retry].
@@ -65,13 +65,17 @@ class RefreshTask(
             null
         }
 
-        // T2: today's Trails puzzle + hint. NO artwork request: the server has
-        // no trails image endpoint until S2/S3 wire the Sidekick artwork
-        // (D43), and the hint payload's image_url is null until then — an
-        // image request would 404 by construction. The 404/degraded/failed
-        // rules mirror the other games exactly.
+        // T2/T5: today's Trails puzzle + hint, and the Sidekick artwork only
+        // when the hint carries an image_url (D43: the article can be missing,
+        // in which case image_url is null and the image endpoint would 404 by
+        // construction). The 404/degraded/failed rules mirror the other games.
         val trailsPuzzle = repository.loadTodayTrailsPuzzle()
         val trailsHint = repository.loadTodayTrailsHint()
+        val trailsArtwork = if ((trailsHint as? TrailsHintLoad.Found)?.hint?.imageUrl != null) {
+            repository.loadTodayTrailsArtwork()
+        } else {
+            null
+        }
 
         val networkDegraded =
             (games is GamesLoad.Loaded && games.fromCache) ||
@@ -82,7 +86,8 @@ class RefreshTask(
                 (wordleHint is WordleHintLoad.Found && wordleHint.fromCache) ||
                 (wordleArtwork is ArtworkLoad.Found && wordleArtwork.fromCache) ||
                 (trailsPuzzle is TrailsPuzzleLoad.Found && trailsPuzzle.fromCache) ||
-                (trailsHint is TrailsHintLoad.Found && trailsHint.fromCache)
+                (trailsHint is TrailsHintLoad.Found && trailsHint.fromCache) ||
+                (trailsArtwork is ArtworkLoad.Found && trailsArtwork.fromCache)
         val failed =
             games is GamesLoad.Failed ||
                 puzzle is PuzzleLoad.Failed ||
@@ -92,7 +97,8 @@ class RefreshTask(
                 wordleHint is WordleHintLoad.Failed ||
                 wordleArtwork is ArtworkLoad.Failed ||
                 trailsPuzzle is TrailsPuzzleLoad.Failed ||
-                trailsHint is TrailsHintLoad.Failed
+                trailsHint is TrailsHintLoad.Failed ||
+                trailsArtwork is ArtworkLoad.Failed
 
         return when {
             // A 404 for today is *not* a failure: the server has not scraped

@@ -63,7 +63,8 @@ data class LeaderboardSubmitRequest(
     /**
      * Which board the result lands on (W1b server / W2). Absent → the server
      * defaults to ``connections`` (the deployed 0.2.0 app sends no ``game`` and
-     * must keep working); Wordle sends ``"wordle"``. An unknown key is a 422.
+     * must keep working); Wordle sends ``"wordle"`` and Trails ``"trails"``
+     * (T5). An unknown key is a 422.
      */
     val game: String? = null,
 )
