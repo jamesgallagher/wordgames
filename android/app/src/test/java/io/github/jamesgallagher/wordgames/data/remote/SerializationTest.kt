@@ -298,10 +298,27 @@ class SerializationTest {
         // Graceful degradation (mirrors the state codecs): a [row, col] pair
         // with the wrong arity is dropped, the rest of the board survives.
         val payload = WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(
-            """{"date":"2026-12-09","themes":[{"word":"STORM","cells":[[7,1],[7],[7,2],[7,3]]}]}""",
+            """{"date":"2026-12-09","rows":["WTHSAL","EWSDSP","EDELRU","AUTPOM","TDOLCB","HDLEMR","EPURAE","RSTOLL"],"themes":[{"word":"STORM","cells":[[7,1],[7],[7,2],[7,3]]}]}""",
         )
         val domain = payload.toDomain()
         assertEquals(listOf(Cell(7, 1), Cell(7, 2), Cell(7, 3)), domain.themes.single().cells)
+    }
+
+    @Test
+    fun `a cell outside the served board is dropped instead of crashing the parse`() {
+        // An out-of-range [row, col] pair (e.g. [9, 9], or [7, 6] on the 8×6
+        // board) would throw at TrailsPuzzle.letter when the board renders
+        // it (T4); the mapping drops it instead. Wrong-arity pairs and
+        // in-range pairs behave as before, for themes and the crossing word
+        // alike (both call sites share toCells).
+        val payload = WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(
+            """{"date":"2026-12-09","rows":["WTHSAL","EWSDSP","EDELRU","AUTPOM","TDOLCB","HDLEMR","EPURAE","RSTOLL"],"themes":[{"word":"STORM","cells":[[7,1],[9,9],[7,2],[8,2],[7,6]]}],"crossing":{"word":"WETWEATHER","cells":[[0,0],[9,0]]}}""",
+        )
+        val domain = payload.toDomain()
+        // [9, 9] (both out), [8, 2] (row out), [7, 6] (col out) are dropped.
+        assertEquals(listOf(Cell(7, 1), Cell(7, 2)), domain.themes.single().cells)
+        // The crossing word's out-of-range cell is dropped the same way.
+        assertEquals(listOf(Cell(0, 0)), domain.crossing.cells)
     }
 
     @Test

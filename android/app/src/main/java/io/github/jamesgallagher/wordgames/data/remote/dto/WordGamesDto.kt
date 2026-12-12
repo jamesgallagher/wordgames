@@ -324,14 +324,30 @@ fun WordleSpoilerResponse.toDomain(): WordleSpoiler = WordleSpoiler(
 // Trails DTO → domain mapping (T2). The puzzle maps onto the ENGINE's domain
 // types (TrailsPuzzle / TrailsAnswer / Cell in domain/game) — the engine is
 // the consumer of the board, so there is no second domain shape to translate
-// into. Malformed cell pairs ([row, col] with the wrong arity) are dropped
-// rather than crashing the parse (graceful degradation, mirrors the state
-// codecs); themes keep the server's order — it is the earned-hint order.
+// into. Malformed cell pairs ([row, col] with the wrong arity, or outside the
+// served board) are dropped rather than crashing the parse (graceful
+// degradation, mirrors the state codecs); themes keep the server's order —
+// it is the earned-hint order.
 // ---------------------------------------------------------------------------
 
-/** Wire ``[row, col]`` pairs → engine cells; a malformed pair is dropped. */
-private fun List<List<Int>>.toCells(): List<Cell> = mapNotNull { pair ->
-    if (pair.size == 2) Cell(pair[0], pair[1]) else null
+/**
+ * Wire ``[row, col]`` pairs → engine cells. A pair with the wrong arity, or
+ * one outside the served board (beyond ``rows.size`` × ``rows[0].length``),
+ * is dropped: an out-of-range cell would throw at [TrailsPuzzle.letter] when
+ * the board renders it (T4). Validated against the same bounds the engine's
+ * [TrailsPuzzle.inBounds] uses, so a mapped puzzle can never carry a cell
+ * the engine would reject.
+ */
+private fun List<List<Int>>.toCells(rows: List<String>): List<Cell> {
+    val maxRow = rows.size
+    val maxCol = rows.firstOrNull()?.length ?: 0
+    return mapNotNull { pair ->
+        if (pair.size == 2) {
+            Cell(pair[0], pair[1]).takeIf { it.row in 0 until maxRow && it.col in 0 until maxCol }
+        } else {
+            null
+        }
+    }
 }
 
 fun TrailsPuzzleResponse.toDomain(): TrailsPuzzle = TrailsPuzzle(
@@ -341,11 +357,11 @@ fun TrailsPuzzleResponse.toDomain(): TrailsPuzzle = TrailsPuzzle(
     rows = rows,
     crossing = TrailsAnswer(
         word = crossing?.word ?: "",
-        cells = crossing?.let { it.cells.toCells() } ?: emptyList(),
+        cells = crossing?.let { it.cells.toCells(rows) } ?: emptyList(),
     ),
     // The crossing word as shown (with spaces); absent → the letters-only word.
     crossingDisplay = crossing?.display ?: crossing?.word ?: "",
-    themes = themes.map { TrailsAnswer(it.word, it.cells.toCells()) },
+    themes = themes.map { TrailsAnswer(it.word, it.cells.toCells(rows)) },
     validWords = validWords.toSet(),
     author = author,
 )

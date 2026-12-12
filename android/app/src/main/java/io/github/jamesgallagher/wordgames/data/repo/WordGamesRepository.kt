@@ -937,7 +937,8 @@ private fun GameEntity.toDomain(): Game {
 
 private fun PuzzleResponse.toEntity(fetchedAt: Long): PuzzleEntity = PuzzleEntity(
     date = date,
-    // Store the wire payload verbatim: unknown fields survive cache round-trips.
+    // The known wire payload is stored re-encoded: the fields the DTO
+    // declares round-trip through the cache; unknown fields are dropped.
     rawJson = WordGamesJson.json.encodeToString(PuzzleResponse.serializer(), this),
     fetchedAt = fetchedAt,
 )
@@ -952,7 +953,8 @@ private fun HintResponse.toEntity(fetchedAt: Long): HintEntity = HintEntity(
 
 private fun WordlePuzzleResponse.toEntity(fetchedAt: Long): WordlePuzzleEntity = WordlePuzzleEntity(
     date = date,
-    // Store the wire payload verbatim: unknown fields survive cache round-trips.
+    // The known wire payload is stored re-encoded: the fields the DTO
+    // declares round-trip through the cache; unknown fields are dropped.
     rawJson = WordGamesJson.json.encodeToString(WordlePuzzleResponse.serializer(), this),
     fetchedAt = fetchedAt,
 )
@@ -967,7 +969,8 @@ private fun WordleHintResponse.toEntity(fetchedAt: Long): WordleHintEntity = Wor
 
 private fun TrailsPuzzleResponse.toEntity(fetchedAt: Long): TrailsPuzzleEntity = TrailsPuzzleEntity(
     date = date,
-    // Store the wire payload verbatim: unknown fields survive cache round-trips.
+    // The known wire payload is stored re-encoded: the fields the DTO
+    // declares round-trip through the cache; unknown fields are dropped.
     rawJson = WordGamesJson.json.encodeToString(TrailsPuzzleResponse.serializer(), this),
     fetchedAt = fetchedAt,
 )

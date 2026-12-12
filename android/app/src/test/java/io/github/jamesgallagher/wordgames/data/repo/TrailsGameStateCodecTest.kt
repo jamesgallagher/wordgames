@@ -8,8 +8,11 @@ import io.github.jamesgallagher.wordgames.data.db.TrailsGameStateEntity
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.domain.game.ActiveHint
+import io.github.jamesgallagher.wordgames.domain.game.Cell
+import io.github.jamesgallagher.wordgames.domain.game.EarnedHintResult
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 import io.github.jamesgallagher.wordgames.domain.game.TrailsEvent
+import io.github.jamesgallagher.wordgames.domain.game.TrailsFeedback
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGameState
 import io.github.jamesgallagher.wordgames.domain.game.TrailsPuzzle
@@ -97,7 +100,15 @@ class TrailsGameStateCodecTest {
 
     /** Tap every cell of an answer, then tap the last one again to submit. */
     private fun TrailsGame.find(word: String) {
-        val cells = state.puzzle.answers.first { it.word == word }.cells
+        trace(state.puzzle.answers.first { it.word == word }.cells)
+    }
+
+    /**
+     * Trace an explicit cell path and submit it (tap the last cell again).
+     * Bonus words have no served cell paths, so the test traces them off the
+     * fixture board directly.
+     */
+    private fun TrailsGame.trace(cells: List<Cell>) {
         cells.forEach { tap(it) }
         tap(cells.last())
     }
@@ -334,16 +345,28 @@ class TrailsGameStateCodecTest {
     }
 
     // ------------------------------------------------------------------
-    // The full D30 loop: play → save → reload → validate → restore (wired to
-    // the engine's restore(), the handover's "things to know").
+    // The full D30 loop: play → save → reload → validate → restore → keep
+    // playing (wired to the engine's restore(), the handover's "things to
+    // know" — a restored game must be live, not a museum piece).
     // ------------------------------------------------------------------
 
     @Test
     fun `a saved game restores into a fresh engine through the real loop`() = runBlocking {
-        // 1. Play: find two answers through the real engine.
+        // 1. Play: find two answers through the real engine, then bank three
+        //    bonus words (the fixture board's non-theme words — bonus words
+        //    have no served cell paths, so they are traced straight off the
+        //    board) and spend one earned hint. The saved state therefore
+        //    carries a live hint, which the restored game must be able to act
+        //    on (plan §2.1: three non-theme words per earned hint).
         val game = TrailsGame(puzzle())
         game.find("STORM")
         game.find("CLOUDS")
+        game.trace(listOf(Cell(3, 0), Cell(4, 1), Cell(5, 1), Cell(6, 0), Cell(7, 0))) // ADDER
+        game.trace(listOf(Cell(3, 0), Cell(4, 1), Cell(5, 1), Cell(5, 2), Cell(5, 3))) // ADDLE
+        game.trace(listOf(Cell(3, 0), Cell(4, 1), Cell(5, 1), Cell(6, 2))) // ADDU
+        assertEquals(listOf("ADDER", "ADDLE", "ADDU"), game.state.bonusWords)
+        assertEquals(EarnedHintResult.Circled, game.useEarnedHint())
+        assertEquals(ActiveHint("PUDDLE", ordered = false), game.state.hint)
         val played = game.state
 
         // 2. Save through the repository (real Room, real codec).
@@ -366,5 +389,15 @@ class TrailsGameStateCodecTest {
         assertEquals(expected, restoredGame.state)
         assertEquals(GameOutcome.Ongoing, restoredGame.state.outcome)
         assertEquals(listOf("STORM", "CLOUDS"), restoredGame.state.found)
+
+        // 6. The restored engine is live: trace the hinted word through it
+        //    (mirrors the Connections restore-loop precedent — the restored
+        //    game keeps playing). The found list grows and the active hint
+        //    clears with the word it named.
+        restoredGame.find("PUDDLE")
+        assertEquals(TrailsFeedback.Theme, restoredGame.state.lastSubmission?.feedback)
+        assertEquals(listOf("STORM", "CLOUDS", "PUDDLE"), restoredGame.state.found)
+        assertNull(restoredGame.state.hint)
+        assertEquals(GameOutcome.Ongoing, restoredGame.state.outcome)
     }
 }
