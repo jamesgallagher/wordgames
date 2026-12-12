@@ -30,3 +30,14 @@ fun trailsResultTimeLine(outcome: GameOutcome, elapsedMs: Long): String? =
 
 /** The D35 button that reopens a finished game's board. */
 fun trailsViewLeaderboardLabel(): String = VIEW_LEADERBOARD
+
+/** Label above a revealed answer on the give-up end strip (plan §8.2). */
+fun trailsRevealLabel(crossing: Boolean): String =
+    if (crossing) "Crossing word" else "Theme word"
+
+/**
+ * The revealed answer as the player reads it: the crossing word uses its
+ * spaced display form, theme words their letters-only word.
+ */
+fun trailsRevealWord(answer: TrailsFoundWord, crossingDisplay: String): String =
+    if (answer.crossing) crossingDisplay else answer.word

@@ -628,10 +628,60 @@ private fun EndStrip(
                 textAlign = TextAlign.Center,
             )
         }
+        // Plan §8.2: a give-up REVEALS EVERY ANSWER — the ones the player
+        // missed are the whole reason for paying 0 stars. Shown on every ended
+        // screen with a reveal (fresh loss and a reopened given-up board);
+        // a win has nothing to reveal, so its found list is never duplicated.
+        RevealedAnswers(game)
         Spacer(Modifier.size(16.dp))
         // D35: a finished puzzle (fresh OR reopened) always offers the board.
         OutlinedButton(onClick = onShowLeaderboard, modifier = Modifier.fillMaxWidth()) {
             Text(trailsViewLeaderboardLabel())
+        }
+    }
+}
+
+/**
+ * The answers the player missed on a give-up, mirroring Connections'
+ * category banners: one coloured card per answer. Theme words use our teal,
+ * the crossing word our clay (D42), and its spaced display form.
+ */
+@Composable
+private fun RevealedAnswers(game: TrailsGameUiState) {
+    if (game.revealedAnswers.isEmpty()) return
+    val palette = rememberTrailsPalette()
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        Text(
+            text = "The answers",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.size(8.dp))
+        game.revealedAnswers.forEach { answer ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Color(if (answer.crossing) palette.crossing else palette.theme),
+                        RoundedCornerShape(8.dp),
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Column {
+                    Text(
+                        text = trailsRevealLabel(answer.crossing),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(palette.cream),
+                    )
+                    Text(
+                        text = trailsRevealWord(answer, game.crossingDisplay),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(palette.letterOnFill),
+                    )
+                }
+            }
+            Spacer(Modifier.size(6.dp))
         }
     }
 }

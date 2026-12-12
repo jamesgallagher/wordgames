@@ -13,6 +13,7 @@ import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.game.Cell
 import io.github.jamesgallagher.wordgames.domain.game.EarnedHintResult
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
+import io.github.jamesgallagher.wordgames.domain.game.TrailsAnswer
 import io.github.jamesgallagher.wordgames.domain.game.TrailsFeedback
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGameState
@@ -44,6 +45,13 @@ data class TrailsGameUiState(
     val foundWords: List<String>,
     /** Found answers with their cells, so the board keeps their connector lines. */
     val foundAnswers: List<TrailsFoundWord>,
+    /**
+     * Answers the player missed, revealed only on a **give-up** (plan §8.2:
+     * "Giving up reveals every answer"). Computed as the puzzle's answers
+     * minus the engine snapshot's [foundWords], so a win — where every answer
+     * was found — never duplicates its found list. Empty while playing.
+     */
+    val revealedAnswers: List<TrailsFoundWord>,
     val bonusWords: List<String>,
     /** Level-1 hint: the hinted word's letters (empty with no active hint). */
     val hintCells: List<Cell>,
@@ -383,14 +391,26 @@ class TrailsViewModel(
             if (submission != null) feedbackToken += 1
         }
 
+        /** One answer as the board/end strip draws it. */
+        fun answerUi(answer: TrailsAnswer) =
+            TrailsFoundWord(
+                word = answer.word,
+                cells = answer.cells,
+                crossing = answer == puzzle.crossing,
+            )
+
         val foundAnswers = snapshot.found.mapNotNull { word ->
-            puzzle.answers.firstOrNull { it.word == word }?.let { answer ->
-                TrailsFoundWord(
-                    word = answer.word,
-                    cells = answer.cells,
-                    crossing = answer == puzzle.crossing,
-                )
-            }
+            puzzle.answers.firstOrNull { it.word == word }?.let(::answerUi)
+        }
+
+        // B1 (T5 review): a give-up reveals EVERY answer, including the ones
+        // the player never traced. The engine itself stays untouched (T3
+        // baseline): this is a UI-state projection of the puzzle's answers
+        // minus the engine's found list. On a win that difference is empty.
+        val revealedAnswers = if (snapshot.gaveUp) {
+            puzzle.answers.filter { it.word !in snapshot.found }.map(::answerUi)
+        } else {
+            emptyList()
         }
 
         val playing = TrailsGameUiState(
@@ -403,6 +423,7 @@ class TrailsViewModel(
             pathWord = snapshot.pathWord,
             foundWords = snapshot.found,
             foundAnswers = foundAnswers,
+            revealedAnswers = revealedAnswers,
             bonusWords = snapshot.bonusWords,
             hintCells = snapshot.hintCells,
             hintOrdered = snapshot.hint?.ordered ?: false,

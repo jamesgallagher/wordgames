@@ -1072,4 +1072,88 @@ class TrailsViewModelTest {
             assertFalse(sent.solved)
             assertEquals("trails", sent.game)
         }
+
+    // ------------------------------------------------------------------
+    // T5 review B1: a give-up reveals every answer (plan §8.2)
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `a give-up exposes the complete answer set - found plus revealed`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            // The player found only two of the seven answers before giving up.
+            findAnswer(vm, "STORM")
+            findAnswer(vm, "CLOUDS")
+            assertTrue(gameOf(vm.state.value).revealedAnswers.isEmpty()) // hidden in play
+            vm.onGiveUp()
+
+            val game = gameOf(vm.state.value)
+            assertTrue(game.gaveUp)
+            assertEquals(listOf("STORM", "CLOUDS"), game.foundWords)
+            assertEquals(2, game.foundAnswers.size)
+            assertEquals(
+                listOf("PUDDLE", "SPLASH", "DROPLET", "UMBRELLA", "WETWEATHER"),
+                game.revealedAnswers.map { it.word },
+            )
+            // Found + revealed = EVERY answer on the fixture board, no gaps,
+            // no duplicates — this is the reveal the player paid 0 stars for.
+            assertEquals(
+                listOf(
+                    "STORM", "CLOUDS", "PUDDLE", "SPLASH", "DROPLET", "UMBRELLA", "WETWEATHER",
+                ),
+                game.foundWords + game.revealedAnswers.map { it.word },
+            )
+            assertEquals(game.totalCount, game.foundWords.size + game.revealedAnswers.size)
+            // The crossing answer is revealed with its cells and spaced form.
+            val crossing = game.revealedAnswers.single { it.crossing }
+            assertEquals("WETWEATHER", crossing.word)
+            assertEquals(answerCells("WETWEATHER"), crossing.cells)
+            assertEquals("WET WEATHER", trailsRevealWord(crossing, game.crossingDisplay))
+            assertEquals("Crossing word", trailsRevealLabel(true))
+            assertTrue(game.revealedAnswers.filterNot { it.crossing }.all { it.cells.isNotEmpty() })
+        }
+
+    @Test
+    fun `a win does not duplicate its found list in the reveal`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            win(vm)
+            val game = gameOf(vm.state.value)
+            assertEquals(7, game.foundWords.size)
+            assertEquals(7, game.foundAnswers.size)
+            assertEquals(emptyList<TrailsFoundWord>(), game.revealedAnswers)
+        }
+
+    @Test
+    fun `answers stay hidden while playing and only appear after a give-up`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            findAnswer(vm, "STORM")
+            assertEquals(emptyList<TrailsFoundWord>(), gameOf(vm.state.value).revealedAnswers)
+            findBonus(vm, "ADDLE", "ADDU", "ADDER")
+            assertEquals(emptyList<TrailsFoundWord>(), gameOf(vm.state.value).revealedAnswers)
+            vm.onGiveUp()
+            assertEquals(6, gameOf(vm.state.value).revealedAnswers.size)
+        }
+
+    @Test
+    fun `a reopened given-up board still reveals the missed answers`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            findAnswer(vm, "PUDDLE")
+            vm.onGiveUp()
+            awaitSaved()
+
+            val again = viewModel()
+            advanceUntilIdle()
+            val game = gameOf(settled(again))
+            assertTrue(game.gaveUp)
+            assertEquals(listOf("PUDDLE"), game.foundWords)
+            assertEquals(6, game.revealedAnswers.size)
+            assertFalse((again.state.value as TrailsUiState.Ended).showEndSequence)
+        }
 }

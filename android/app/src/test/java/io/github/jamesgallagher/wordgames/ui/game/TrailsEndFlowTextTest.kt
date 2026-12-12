@@ -46,6 +46,16 @@ class TrailsEndFlowTextTest {
     }
 
     @Test
+    fun `revealed answers are labelled and the crossing word uses its spaced form`() {
+        val theme = TrailsFoundWord("PUDDLE", emptyList(), crossing = false)
+        val crossing = TrailsFoundWord("WETWEATHER", emptyList(), crossing = true)
+        assertEquals("Theme word", trailsRevealLabel(false))
+        assertEquals("Crossing word", trailsRevealLabel(true))
+        assertEquals("PUDDLE", trailsRevealWord(theme, "WET WEATHER"))
+        assertEquals("WET WEATHER", trailsRevealWord(crossing, "WET WEATHER"))
+    }
+
+    @Test
     fun `a fresh finish dwells exactly three seconds before the leaderboard opens`() {
         assertEquals(3_000L, TRAILS_AUTO_SHOW_DELAY_MS.toLong())
         assertEquals(LEADERBOARD_AUTO_SHOW_DELAY_MS, TRAILS_AUTO_SHOW_DELAY_MS)
