@@ -2,6 +2,7 @@ package io.github.jamesgallagher.wordgames.domain.game
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -268,16 +269,18 @@ class TrailsGameTest {
     }
 
     @Test
-    fun `dismissFeedback retires a stale toast without changing the path`() {
-        // T4 input seam: a fresh drag starts outside any cell (a gap), so the
-        // previous submission's toast must not survive the gesture.
+    fun `dismissFeedback retires a stale toast`() {
+        // T4 input seam: a fresh drag can start in a gap (outside any cell),
+        // so the previous submission's toast must not survive the gesture.
+        // No intervening tap here: tap() clears lastSubmission itself, which
+        // would leave dismissFeedback() on its "nothing to do" branch.
         val game = TrailsGame(puzzle())
         game.trace(listOf(Cell(0, 0), Cell(0, 1), Cell(0, 2)))
         assertEquals(TrailsFeedback.TooShort, game.state.lastSubmission?.feedback)
-        game.tap(Cell(2, 0))
-        game.dismissFeedback()
+        assertNotNull(game.state.lastSubmission)
+        game.dismissFeedback() // actually exercised
         assertNull(game.state.lastSubmission)
-        assertEquals(listOf(Cell(2, 0)), game.state.path)
+        assertEquals(emptyList<Cell>(), game.state.path)
         game.dismissFeedback() // idempotent
         assertNull(game.state.lastSubmission)
     }

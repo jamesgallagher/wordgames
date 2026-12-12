@@ -112,6 +112,37 @@ fun trailsCellVisual(
 }
 
 /**
+ * Everything the Canvas draws for one cell, kept pure so the ring rules are
+ * unit-testable without a Compose host (AGENTS.md D26).
+ *
+ * [visual] decides the **fill** (found answers win over selection), while the
+ * rings are independent **membership** decisions. They must stay separate:
+ * a found answer's letters can be reused by a bonus word (plan §1.3), so
+ * those cells keep their answer colour AND wear a selection ring drawn on
+ * top of it (§7.2). Driving the ring off `visual == Selected` loses the
+ * ring on exactly that normal-play case (T4 review B2).
+ */
+data class TrailsCellDrawing(
+    val visual: TrailsCellVisual,
+    /** Draw the solid tan selection ring on top of the fill. */
+    val selectionRing: Boolean,
+    /** Draw the dashed amber level-1 hint ring. */
+    val hintRing: Boolean,
+)
+
+/** The drawn state of [cell] for the current path, found answers and hint. */
+fun trailsCellDrawing(
+    cell: Cell,
+    path: List<Cell>,
+    found: List<TrailsFoundWord>,
+    hintCells: List<Cell>,
+): TrailsCellDrawing = TrailsCellDrawing(
+    visual = trailsCellVisual(cell, path, found),
+    selectionRing = cell in path,
+    hintRing = cell in hintCells,
+)
+
+/**
  * TalkBack label for one cell (plan §7.2): "P, row 1 column 1", with the
  * cell's state appended so a screen-reader player can follow the board
  * without dragging. Rows and columns are 1-based for the player.

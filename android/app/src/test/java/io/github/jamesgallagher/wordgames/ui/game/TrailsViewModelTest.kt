@@ -507,6 +507,20 @@ class TrailsViewModelTest {
         }
 
     @Test
+    fun `a drag start discards a path built by taps`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            listOf(Cell(3, 0), Cell(4, 1), Cell(5, 1)).forEach { vm.onTap(it) }
+            assertEquals("ADD", gameOf(vm.state.value).pathWord)
+            vm.onDragStart(Cell(0, 0)) // a new gesture starts a NEW trace
+            assertEquals(listOf(Cell(0, 0)), gameOf(vm.state.value).path)
+            vm.onRelease()
+            assertTrue(gameOf(vm.state.value).path.isEmpty())
+            assertNull(gameOf(vm.state.value).feedback)
+        }
+
+    @Test
     fun `a drag that starts in a gap picks up the first registered cell`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val vm = viewModel()

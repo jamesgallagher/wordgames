@@ -31,7 +31,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import io.github.jamesgallagher.wordgames.domain.game.Cell
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
 
@@ -118,8 +117,7 @@ fun TrailsBoard(
             game.rows.forEachIndexed { row, letters ->
                 letters.forEachIndexed { col, letter ->
                     val cell = Cell(row, col)
-                    val visual = trailsCellVisual(cell, game.path, game.foundAnswers)
-                    val hinted = cell in game.hintCells
+                    val drawing = trailsCellDrawing(cell, game.path, game.foundAnswers, game.hintCells)
                     Box(
                         modifier = Modifier
                             .offset(
@@ -127,9 +125,11 @@ fun TrailsBoard(
                                 y = originYDp + cellDp * row.toFloat(),
                             )
                             .size(cellDp)
-                            .semantics {
+                            // One semantics node per cell: the child Text's
+                            // letter must not be announced a second time (N3).
+                            .semantics(mergeDescendants = true) {
                                 contentDescription = trailsCellDescription(
-                                    letter, row, col, visual, hinted,
+                                    letter, row, col, drawing.visual, drawing.hintRing,
                                 )
                                 onClick(label = "Select letter") {
                                     onTap(cell)
@@ -140,10 +140,12 @@ fun TrailsBoard(
                     ) {
                         Text(
                             text = letter.toString(),
-                            color = Color(TrailsColours.letterColor(visual, palette)),
+                            color = Color(TrailsColours.letterColor(drawing.visual, palette)),
                             fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold,
-                            fontSize = (cellDp.value * 0.44f).sp,
+                            // px → sp through the current density, so a large
+                            // system font scale cannot overflow the cell (N4).
+                            fontSize = with(density) { (geometry.cellWidth * 0.44f).toSp() },
                         )
                     }
                 }
@@ -223,10 +225,12 @@ private fun DrawScope.drawBoard(
         for (col in 0 until geometry.cols) {
             val cell = Cell(row, col)
             val centre = geometry.centre(cell).toOffset()
-            val visual = trailsCellVisual(cell, game.path, game.foundAnswers)
-            drawCircle(Color(TrailsColours.cellFill(visual, palette)), radius, centre)
+            val drawing = trailsCellDrawing(cell, game.path, game.foundAnswers, game.hintCells)
+            drawCircle(Color(TrailsColours.cellFill(drawing.visual, palette)), radius, centre)
 
-            if (visual == TrailsCellVisual.Selected) {
+            // Membership, not fill: a found answer's letters reused by a
+            // bonus word keep their answer colour AND get the ring (§7.2, B2).
+            if (drawing.selectionRing) {
                 drawCircle(
                     Color(palette.tan),
                     radius * 1.12f,
@@ -234,7 +238,7 @@ private fun DrawScope.drawBoard(
                     style = Stroke(width = cw * 0.045f),
                 )
             }
-            if (cell in game.hintCells) {
+            if (drawing.hintRing) {
                 // Level 1: a dashed ring, no order shown.
                 drawCircle(
                     Color(palette.hintRing),

@@ -2,7 +2,9 @@ package io.github.jamesgallagher.wordgames.ui.game
 
 import io.github.jamesgallagher.wordgames.domain.game.Cell
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -146,6 +148,55 @@ class TrailsBoardGeometryTest {
             palette.theme,
             TrailsColours.cellFill(trailsCellVisual(Cell(1, 2), listOf(Cell(1, 2)), found), palette),
         )
+    }
+
+    // --- drawn state: ring membership is separate from the fill (B2) ---------
+
+    @Test
+    fun `a found theme cell inside the trace gets a ring on top of its answer fill`() {
+        val path = listOf(Cell(2, 2), Cell(1, 2))
+        val drawing = trailsCellDrawing(Cell(1, 2), path, found, hintCells = emptyList())
+        assertTrue(drawing.selectionRing)
+        assertEquals(TrailsCellVisual.FoundTheme, drawing.visual)
+        // The answer's colour is never replaced by the selection.
+        val palette = TrailsColours.palette(isDark = false)
+        assertEquals(palette.theme, TrailsColours.cellFill(drawing.visual, palette))
+        assertEquals(palette.letterOnFill, TrailsColours.letterColor(drawing.visual, palette))
+    }
+
+    @Test
+    fun `a found crossing cell inside the trace also gets the ring`() {
+        val drawing = trailsCellDrawing(Cell(0, 2), listOf(Cell(0, 2)), found, emptyList())
+        assertTrue(drawing.selectionRing)
+        assertEquals(TrailsCellVisual.FoundCrossing, drawing.visual)
+        assertEquals(
+            TrailsColours.palette(false).crossing,
+            TrailsColours.cellFill(drawing.visual, TrailsColours.palette(false)),
+        )
+    }
+
+    @Test
+    fun `plain selected cells get a ring and untouched cells get none`() {
+        val path = listOf(Cell(2, 2), Cell(2, 3))
+        val selected = trailsCellDrawing(Cell(2, 3), path, found, emptyList())
+        assertEquals(TrailsCellVisual.Selected, selected.visual)
+        assertTrue(selected.selectionRing)
+        val untouched = trailsCellDrawing(Cell(5, 5), path, found, emptyList())
+        assertEquals(TrailsCellVisual.Plain, untouched.visual)
+        assertFalse(untouched.selectionRing)
+    }
+
+    @Test
+    fun `hint rings are independent of selection and fill`() {
+        val hintCells = listOf(Cell(1, 1), Cell(1, 2))
+        val hinted = trailsCellDrawing(Cell(1, 1), emptyList(), found, hintCells)
+        assertTrue(hinted.hintRing)
+        assertFalse(hinted.selectionRing)
+        assertEquals(TrailsCellVisual.FoundTheme, hinted.visual)
+        val hintedAndTraced = trailsCellDrawing(Cell(1, 1), listOf(Cell(1, 1)), found, hintCells)
+        assertTrue(hintedAndTraced.hintRing)
+        assertTrue(hintedAndTraced.selectionRing)
+        assertFalse(trailsCellDrawing(Cell(5, 5), emptyList(), found, hintCells).hintRing)
     }
 
     // --- TalkBack ------------------------------------------------------------

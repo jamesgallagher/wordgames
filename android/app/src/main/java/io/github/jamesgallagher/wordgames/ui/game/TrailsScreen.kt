@@ -242,13 +242,17 @@ private fun BoardContent(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Stars + play clock, placed as in Connections/Wordle (D34/D35).
-        StarRow(
-            stars = game.stars,
-            startStars = game.starsShown,
-            onShown = onStarsShown,
-            totalStars = TrailsGame.MAX_STARS,
-            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
-        )
+        // Only while playing: the ended screen's EndStrip owns the single
+        // star row there (N1 — never two rows on one screen).
+        if (ended == null) {
+            StarRow(
+                stars = game.stars,
+                startStars = game.starsShown,
+                onShown = onStarsShown,
+                totalStars = TrailsGame.MAX_STARS,
+                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+            )
+        }
         PlayClock(elapsedMs = game.elapsedMs, running = game.timerRunning)
 
         Spacer(Modifier.size(10.dp))
@@ -260,7 +264,20 @@ private fun BoardContent(
         Spacer(Modifier.size(6.dp))
         TraceSlot(game, palette)
 
+        // §7.2: everything the player needs sits ABOVE the board. The board
+        // is ~1.33× the screen width tall and a touch on it disables page
+        // scroll, so a control below it is unreachable on a short screen (B3).
         Spacer(Modifier.size(8.dp))
+        FreeHintButton(game, palette, onUseEarnedHint)
+        Text(
+            text = "Earned with bonus words — never costs a star",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp),
+            textAlign = TextAlign.Center,
+        )
+
+        Spacer(Modifier.size(10.dp))
         TrailsBoard(
             game = game,
             palette = palette,
@@ -269,16 +286,6 @@ private fun BoardContent(
             onDragTo = onDragTo,
             onRelease = onRelease,
             onGestureActive = { gestureActive = it },
-        )
-
-        Spacer(Modifier.size(12.dp))
-        FreeHintButton(game, palette, onUseEarnedHint)
-        Text(
-            text = "Earned with bonus words — never costs a star",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp),
-            textAlign = TextAlign.Center,
         )
 
         if (ended != null) EndStrip(ended, game, playerName, onStarsShown)
