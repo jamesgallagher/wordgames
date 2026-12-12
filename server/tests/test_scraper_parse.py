@@ -89,7 +89,7 @@ def test_parse_companion_prefers_square_rendition():
         "https://static01.nyt.com/images/2026/12/08/crosswords/"
         "09connections-art-1399/09connections-art-1399-mediumSquareAt3X.jpg"
     )
-    assert parsed.artwork_credit == "Calum Heath"
+    assert parsed.artwork_credit == "Sam"
 
 
 def test_verify_companion_accepts_fixture_title():

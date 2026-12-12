@@ -60,7 +60,7 @@ def test_parse_wordle_review_fixture():
         "https://static01.nyt.com/images/2026/12/10/crosswords/"
         "11wordle-review-art-2001/11wordle-review-art-2001-mediumSquareAt3X.jpg"
     )
-    assert review.artwork_credit == "Iryna Korshak"
+    assert review.artwork_credit == "Sam"
 
 
 def _synthetic_review_html(blocks: list[dict], with_artwork: bool = True) -> str:

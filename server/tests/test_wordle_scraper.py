@@ -204,7 +204,7 @@ async def test_scrape_wordle_date_writes_then_updates(session_factory, tmp_path)
         assert row.nyt_id == 2383
         assert row.editor == "Sam"
         assert row.artwork_rendition == "mediumSquareAt3X"
-        assert row.artwork_credit == "Iryna Korshak"
+        assert row.artwork_credit == "Sam"
         hints = json.loads(row.hints_json)
         assert hints["hints"] == [
             {"clue": "Give me a consonant", "answer": "C"},

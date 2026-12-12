@@ -78,7 +78,7 @@ Other endpoints: archive `/svc/games/v1/archive/connections/{start}/{end}`, late
 - Verified mapping: No. **1276** (URL date 2026-12-07) ↔ puzzle **2026-12-08** (`id 1391`); No. **1277** (URL date 2026-12-08) ↔ puzzle **2026-12-09** (`id 1399`). N increments by 1 per day.
 - **Artwork image URL is derivable from the puzzle JSON** without fetching the article:
   `https://static01.nyt.com/images/{pubDate}/crosswords/{DD}connections-art-{id}/{DD}connections-art-{id}-{rendition}.jpg`
-  where `pubDate` = puzzle date − 1, `DD` = day-of-month of puzzle date, `id` = puzzle JSON `id`; renditions include `facebookJumbo`, `videoSixteenByNine3000`, `videoSixteenByNineJumbo1600`, `googleFourByThree`, `mediumSquareAt3X` (1800×1800 square — good for app hint). Credit line (e.g. "Calum Heath") available in ld+json.
+  where `pubDate` = puzzle date − 1, `DD` = day-of-month of puzzle date, `id` = puzzle JSON `id`; renditions include `facebookJumbo`, `videoSixteenByNine3000`, `videoSixteenByNineJumbo1600`, `googleFourByThree`, `mediumSquareAt3X` (1800×1800 square — good for app hint). Credit line available in ld+json (placeholdered in recorded fixtures per the privacy rules).
 - The rendered article body is metered/paywalled (`data-paywall-inert`); metadata (og:image, JSON-LD) is public, and the full body is available in `window.__preloadedData` (§5c).
 
 ## 5b. Hint widget UI (from user screenshots, Dec 2026)

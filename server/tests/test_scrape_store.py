@@ -96,7 +96,7 @@ async def test_scrape_date_persists_puzzle_categories_words_hints_image(
         image = (await session.execute(select(models.Image))).scalar_one()
         assert image.path == str(result.image_path)
         assert image.rendition == "mediumSquareAt3X"
-        assert image.credit == "Calum Heath"
+        assert image.credit == "Sam"
 
 
 async def test_scrape_date_is_idempotent(session_factory, tmp_path):
