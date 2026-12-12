@@ -154,7 +154,14 @@ def only_on_own_cells(rows: Sequence[str], word: str, cells: Sequence[Cell]) -> 
 
 
 def blocked_words_on_board(rows: Sequence[str]) -> set[str]:
-    """Blocklisted words that can be traced on the board (plan §5.4 check 5)."""
+    """Blocklisted words that can be traced on the board.
+
+    A DIAGNOSTIC, not a gate: plan §5.4 check 5 was dropped in T1b — a board
+    that lets a blocklisted word be traced is never rejected (with 8-way
+    adjacency some short word is traceable on almost every board). Blocklisted
+    words are only excluded from ``valid_words``. Only the test-suite calls
+    this; production generation does not.
+    """
     return find_words(rows, WordList(blocklist()), min_length=MIN_WORD)
 
 

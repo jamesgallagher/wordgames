@@ -1,7 +1,9 @@
 # Family-safe blocklist for Trails (card T1a).
-# Words listed here are never accepted as valid words, never counted toward
-# earned hints, and a generated board that lets any of them be traced is
-# rejected. One lower-case word per line; lines starting with # are ignored.
+# Words listed here are never accepted as valid words and never counted
+# toward earned hints — but a generated board that lets one be traced is
+# NOT rejected (T1b: with 8-way adjacency some short word is traceable on
+# almost every board, as in the original game — see generator.py step 3).
+# One lower-case word per line; lines starting with # are ignored.
 # Add to it freely: it only ever makes the game more cautious.
 anal
 anus

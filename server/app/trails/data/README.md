@@ -12,4 +12,4 @@ It is used server-side only, to build each puzzle's `valid_words` list. The app 
 
 ## `blocklist.txt`
 
-Family-safe blocklist. Listed words are never accepted or counted, and a generated board that lets one be traced is rejected. Add to it freely.
+Family-safe blocklist. Listed words are never accepted or counted; a generated board that lets one be traced is **not** rejected — blocklisted words are only excluded from `valid_words` (plan §5.4 check 5 was dropped in T1b). Add to it freely.

@@ -4,8 +4,6 @@ Uses the real shipped dictionary and blocklist files and hand-built boards;
 nothing is mocked (D26).
 """
 
-import time
-
 from app.trails import words
 from app.trails.board import ROWS
 from app.trails.words import WordList
@@ -102,7 +100,17 @@ def test_valid_words_adds_answers_drops_blocklist_and_sorts():
     assert result == ["CATS", "COAT", "TACO"]
 
 
-def test_real_dictionary_search_on_a_dense_board_is_fast():
+def test_real_dictionary_search_on_a_dense_board():
+    """The dense-board search finds the expected words — deterministically.
+
+    Per D41 there is deliberately NO wall-clock guard here (the old
+    ``elapsed < 5`` assertion could flake on a loaded CI runner and timing
+    is not what the search promises): its cost is bounded by construction —
+    a prefix-pruned DFS over a fixed board with attempt counts, never
+    seconds (generator.py's docstring). The assertions below are the
+    machine-independent contract: richness (>200 words), specific traces
+    and the length window.
+    """
     rows = [
         "STARED",
         "LINESO",
@@ -113,11 +121,7 @@ def test_real_dictionary_search_on_a_dense_board_is_fast():
         "UNITED",
         "HOMERS",
     ]
-    words.dictionary()  # load outside the timed part
-    start = time.perf_counter()
     found = words.valid_words(rows, answers=[])
-    elapsed = time.perf_counter() - start
     assert len(found) > 200
     assert {"STARE", "STARED", "LINES", "CORAL", "UNITED"} <= set(found)
     assert all(4 <= len(w) <= 15 for w in found)
-    assert elapsed < 5, f"word search took {elapsed:.2f}s"

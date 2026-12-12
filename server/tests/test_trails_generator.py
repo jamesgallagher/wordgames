@@ -126,3 +126,26 @@ def test_an_impossible_theme_raises():
     bad = with_(RAINY, words=("PUDDLE",))
     with pytest.raises(GenerationError, match="at least 5"):
         generator.generate_any(bad, "2026-12-20")
+
+
+#: Review test-gap (T1a–T1d): ``generate_any``'s SEED loop was never
+#: exercised — the test above only reaches the invalid-theme re-raise. This
+#: theme is valid for the bank table (letters, lengths, the 48-letter sum,
+#: no nesting, nothing blocklisted) but no board it can lay out ever
+#: validates: the A–X crossing leaves Y/Z regions where every answer is
+#: traceable on other cells, so every word set × layout × variant is
+#: rejected and all seeds fail. Deterministic (seeded search, no wall-clock;
+#: verified on two different base seeds, ~1s each).
+YZ_IMPOSSIBLE = Theme(
+    id="yz-impossible",
+    clue="Bank-valid stress theme",
+    explain="Every board it lays out is ambiguous",
+    crossing=("ABCDEFGHIJKLMNOPQRSTUVWX",),
+    words=("YYYY", "YYYZ", "YYZY", "YYZZ", "YZYZ", "YZZY"),
+)
+
+
+def test_generate_any_exhausts_all_seeds_and_raises():
+    assert generator.theme_problems(YZ_IMPOSSIBLE) == []
+    with pytest.raises(GenerationError, match="8 seeds failed for theme 'yz-impossible'"):
+        generator.generate_any(YZ_IMPOSSIBLE, "2026-12-20")

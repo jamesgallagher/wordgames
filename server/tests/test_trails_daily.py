@@ -6,6 +6,7 @@ the clock are faked (D26). The 7-day top-up QUEUE is retired (S2, D43 §6):
 fallback), and the low-bank signal is ``check_fallback_bank``.
 """
 
+import asyncio
 import json
 from datetime import date
 
@@ -115,6 +116,43 @@ async def test_ensure_day_keeps_a_given_number(session_factory):
         result = await daily.ensure_day(s, DAY, number=1011)
     assert result.created
     assert (await puzzles(session_factory))[0].number == 1011
+
+
+async def test_concurrent_first_ever_ensure_day_is_idempotent(session_factory, caplog):
+    """Review finding 5: two concurrent first-ever requests for the same
+    fresh day can BOTH pass the exists check and race on the ``puzzle_date``
+    unique constraint — previously a 500. Both calls must succeed: one
+    inserts, the loser catches the IntegrityError, rolls back and reloads
+    the winner's row.
+
+    Real temp SQLite + real generator (D26 — no SQLite mocking); the race is
+    driven with ``asyncio.gather`` over two independent sessions, with the
+    slow board generation (``asyncio.to_thread``) between the two exists
+    checks so they genuinely overlap. No sleeps, no timing (D41); the caplog
+    assertion proves the IntegrityError reload branch really ran.
+    """
+    async with session_factory() as s:
+        await daily.import_seed_themes(s)
+
+    async def make_day():
+        async with session_factory() as s:
+            return await daily.ensure_day(s, DAY)
+
+    results = await asyncio.gather(make_day(), make_day())
+    rows = await puzzles(session_factory)
+    assert len(rows) == 1  # exactly one board — never a double insert
+    assert sum(1 for r in results if r.created) == 1  # one inserted, one reloaded
+    winner = rows[0].theme_slug
+    assert {r.theme for r in results} == {winner}  # the reload reports the real board
+    # The loser's rolled-back theme change is gone: exactly one theme was
+    # marked used for the day (the winner's).
+    used = [t.slug for t in await themes(session_factory) if t.last_used == DAY.isoformat()]
+    assert used == [winner]
+    # The race really happened: the loser went through the IntegrityError
+    # reload branch, not merely a serialised second exists check.
+    races = [r for r in caplog.records if "raced on the unique constraint" in r.getMessage()]
+    assert len(races) == 1
+    assert "reloaded the existing row=True" in races[0].getMessage()
 
 
 async def test_same_day_and_theme_give_the_same_board(session_factory):

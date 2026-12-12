@@ -11,7 +11,9 @@
 - ``POST /admin/trails/themes/{slug}`` — save edits (status, words, …).
 - ``POST /admin/trails/puzzles/{date}/regenerate`` — remake an unserved
   GENERATED day (served days and NYT rows stay frozen), optionally with a
-  chosen theme, keeping the day's puzzle number.
+  chosen theme, keeping the day's puzzle number. Regeneration is atomic
+  (review finding 1): if no theme lays out, the day's original board and the
+  theme's ``last_used`` are restored — the day is never left empty.
 
 Family themes (and the names in ``author``) are stored only in the database.
 Every POST carries the admin CSRF token (see ``app.admin``).
@@ -22,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import html
 import json
+import logging
 import re
 from datetime import date
 from urllib.parse import quote_plus
@@ -43,6 +46,8 @@ from app.admin import (
 from app.api import _today
 from app.trails import daily, generator
 from app.trails.generator import GenerationError, Theme
+
+logger = logging.getLogger(__name__)
 
 STATUSES = ("draft", "ready", "retired")
 PREVIEW_SEED = "admin-preview"
@@ -334,8 +339,13 @@ def create_trails_admin_router() -> APIRouter:
             raise _csrf_denied()
         if not _DATE_RE.match(day):
             raise HTTPException(status_code=404, detail="no such day")
+        try:
+            # Review finding 4: the shape regex lets impossible dates through
+            # ("2026-13-45"); ``fromisoformat`` must not turn them into a 500.
+            target = date.fromisoformat(day)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="no such day")
         state = request.app.state
-        target = date.fromisoformat(day)
         wanted = (await request.form()).get("theme") or None
         async with state.session_factory() as session:
             row = (await session.execute(
@@ -350,16 +360,54 @@ def create_trails_admin_router() -> APIRouter:
             if row.source != "generated":
                 return _redirect("/admin/trails", error=f"{day} is a scraped NYT day and is frozen")
             number, old_slug = row.number, row.theme_slug
+            # Review finding 1 (atomic regenerate): remember the day's row
+            # BEFORE deleting it, so a failed regenerate can put the day back
+            # exactly — regenerate must never leave the day empty with the
+            # theme back in the pool.
+            saved = {
+                column: getattr(row, column)
+                for column in (
+                    "puzzle_date", "number", "theme_slug", "board_json",
+                    "hints_json", "seed", "generator_version", "source",
+                    "artwork_path", "artwork_rendition",
+                )
+            }
             await session.execute(delete(models.TrailsPuzzle).where(models.TrailsPuzzle.id == row.id))
             old = (await session.execute(
                 select(models.TrailsTheme).where(models.TrailsTheme.slug == old_slug)
             )).scalar_one_or_none()
+            old_last_used = old.last_used if old is not None else None
             if old is not None and old.last_used == day:
                 old.last_used = None
             await session.commit()
-            result = await daily.ensure_day(session, target, prefer=wanted, number=number)
-        if not result.created:
-            return _redirect("/admin/trails", error=f"could not regenerate {day}: {result.error}")
-        return _redirect("/admin/trails", ok=f"{day} now uses {result.theme}")
+            result = None
+            crash = None
+            try:
+                result = await daily.ensure_day(session, target, prefer=wanted, number=number)
+            except Exception as exc:  # noqa: BLE001 — regenerate must never lose the day
+                await session.rollback()
+                crash = exc
+                logger.exception("trails: regenerate for %s crashed", day)
+            if result is not None and result.created:
+                return _redirect("/admin/trails", ok=f"{day} now uses {result.theme}")
+            # Failure path: a concurrent caller may have made the day first
+            # (review finding 5 — ensure_day reloads it); leave that board
+            # alone. Otherwise restore the saved row and the theme's
+            # last_used, so the day is exactly as it was before.
+            again = (await session.execute(
+                select(models.TrailsPuzzle).where(models.TrailsPuzzle.puzzle_date == day)
+            )).scalar_one_or_none()
+            if again is not None:
+                theme = (result.theme if result is not None else None) or again.theme_slug
+                return _redirect("/admin/trails", ok=f"{day} now uses {theme}")
+            session.add(models.TrailsPuzzle(**saved))
+            if old is not None and old_last_used is not None:
+                old.last_used = old_last_used
+            await session.commit()
+            if crash is not None:
+                detail = f"{type(crash).__name__}: {crash}"
+            else:
+                detail = result.error or "no theme could lay out"
+            return _redirect("/admin/trails", error=f"could not regenerate {day}: {detail}")
 
     return router

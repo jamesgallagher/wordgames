@@ -12,7 +12,11 @@
 - ``GET /api/trails/{date}/image`` — the artwork file itself.
 
 Future days are never served (they would spoil the queue). Serving a day
-sets ``served_at``, which freezes it: the admin can no longer regenerate it.
+sets ``served_at``, which freezes it: the admin can no longer regenerate it
+— except a GENERATED row is only frozen once the day's scrape has settled
+(review finding 2, the day-roll race), so a board generated on demand in
+the seconds between the day roll and the scrape completing can still be
+replaced by the NYT board.
 Open and rate-limited like the other public endpoints (D20).
 """
 
@@ -48,6 +52,28 @@ def hint_payload(row: models.TrailsPuzzle) -> dict[str, object]:
     return {"date": row.puzzle_date, "hints": json.loads(row.hints_json), "image_url": image_url}
 
 
+async def _scrape_settled(session, day: date) -> bool:
+    """True once the daily trails scrape for *day* has finished.
+
+    ``jobs._scrape_game_with_retry`` writes ONE ``ScrapeRun`` row per game
+    per date AFTER the retry loop ends, with a terminal status — so a row
+    with ``status`` success or failed means the scrape's outcome is known.
+
+    Review finding 2 (the day-roll race): the retry loop runs for a while
+    after the 3 AM roll, and ``strands.scrape_strands_date`` only replaces
+    UNSERVED rows. A board generated on demand inside that window must not
+    be frozen, or the generated board would win the day for everyone and
+    the scraped NYT board would be discarded.
+    """
+    return (await session.execute(
+        select(models.ScrapeRun).where(
+            models.ScrapeRun.puzzle_date == day.isoformat(),
+            models.ScrapeRun.game == "trails",
+            models.ScrapeRun.status.in_(("success", "failed")),
+        )
+    )).first() is not None
+
+
 async def _serve(state, day: date, today: date) -> models.TrailsPuzzle:
     if day > today:
         raise HTTPException(status_code=404, detail="that puzzle is not out yet")
@@ -63,7 +89,12 @@ async def _serve(state, day: date, today: date) -> models.TrailsPuzzle:
             row = await _load(session, day)
         if row is None:
             raise HTTPException(status_code=404, detail="no puzzle for that date")
-        if row.served_at is None:
+        if row.served_at is None and (
+            row.source == "nyt" or await _scrape_settled(session, day)
+        ):
+            # Review finding 2: a GENERATED row is frozen only once the day's
+            # scrape has settled — until then the scrape can still replace it
+            # with the NYT board. NYT rows freeze on serving, as before.
             row.served_at = datetime.now(timezone.utc)
             await session.commit()
         return row

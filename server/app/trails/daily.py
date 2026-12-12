@@ -35,6 +35,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import models
@@ -146,6 +147,11 @@ async def ensure_day(session: AsyncSession, day: date, prefer: str | None = None
 
     *prefer* (admin regenerate) tries that ready theme first; *number* keeps
     a regenerated day's puzzle number instead of taking the next one.
+
+    Concurrent first-ever creation of the same day is idempotent (review
+    finding 5): two callers can both pass the exists check and race on the
+    ``puzzle_date`` unique constraint — the loser rolls back and reloads the
+    winner's row instead of raising.
     """
     result = DayResult(day=day.isoformat())
     exists = (await session.execute(
@@ -171,19 +177,38 @@ async def ensure_day(session: AsyncSession, day: date, prefer: str | None = None
             errors.append(f"{row.slug}: {exc}")
             logger.warning("trails: theme %s failed for %s: %s", row.slug, day, exc)
             continue
-        session.add(
-            models.TrailsPuzzle(
-                puzzle_date=day.isoformat(),
-                number=number if number is not None else await _next_number(session),
-                theme_slug=row.slug,
-                board_json=json.dumps(puzzle.board_payload()),
-                hints_json=json.dumps(puzzle.lightbulb_hints()),
-                seed=puzzle.seed,
-                generator_version=puzzle.generator_version,
+        try:
+            session.add(
+                models.TrailsPuzzle(
+                    puzzle_date=day.isoformat(),
+                    number=number if number is not None else await _next_number(session),
+                    theme_slug=row.slug,
+                    board_json=json.dumps(puzzle.board_payload()),
+                    hints_json=json.dumps(puzzle.lightbulb_hints()),
+                    seed=puzzle.seed,
+                    generator_version=puzzle.generator_version,
+                )
             )
-        )
-        row.last_used = day.isoformat()
-        await session.commit()
+            row.last_used = day.isoformat()
+            await session.commit()
+        except IntegrityError:
+            # Review finding 5: the loser of the unique-constraint race rolls
+            # back — its theme's ``last_used`` change goes with it — and
+            # reloads the winner's row. Idempotent, no 500.
+            await session.rollback()
+            existing = (await session.execute(
+                select(models.TrailsPuzzle).where(
+                    models.TrailsPuzzle.puzzle_date == day.isoformat()
+                )
+            )).scalar_one_or_none()
+            if existing is not None:
+                result.theme = existing.theme_slug
+            logger.warning(
+                "trails: concurrent first-ever ensure_day for %s raced on the "
+                "unique constraint; reloaded the existing row=%s",
+                day, existing is not None,
+            )
+            return result
         result.created, result.theme, result.reused = True, row.slug, reused
         return result
     result.error = "; ".join(errors)

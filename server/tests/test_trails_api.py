@@ -37,7 +37,11 @@ async def puzzle_rows(env):
 # --- public API ----------------------------------------------------------------
 
 
-async def test_today_is_generated_on_demand_and_frozen_once_served(admin_env):
+async def test_today_is_generated_on_demand_and_frozen_once_the_day_settles(admin_env):
+    """S2 review N1: on-demand generation keeps the computed NYT-style
+    number. Review finding 2: the on-demand GENERATED board is NOT frozen
+    while the day's scrape is still pending — it freezes once the day's
+    ScrapeRun has settled (see the day-roll race test below)."""
     env = admin_env
     env.state.clock = lambda: NOON_20_DEC
     response = await env.client.get("/api/trails/today")
@@ -54,11 +58,75 @@ async def test_today_is_generated_on_demand_and_frozen_once_served(admin_env):
     lengths = [len(t["word"]) for t in data["themes"]]
     assert lengths == sorted(lengths)
     (row,) = await puzzle_rows(env)
-    assert row.served_at is not None
+    # Review finding 2: no trails ScrapeRun for the day has settled yet, so
+    # the generated board stays UNFROZEN — the scrape can still replace it
+    # with the NYT board instead of being refused by the freeze rule.
+    assert row.source == "generated"
+    assert row.served_at is None
     # Same answer by date, and no second puzzle is made.
     again = await env.client.get("/api/trails/2026-12-20")
     assert again.json() == data
     assert len(await puzzle_rows(env)) == 1
+    # Once the day's scrape has settled (the ScrapeRun row jobs writes after
+    # the retry loop, success or final failure), serving freezes the row as
+    # before.
+    async with env.state.session_factory() as s:
+        s.add(
+            models.ScrapeRun(
+                puzzle_date="2026-12-20", game="trails", status="failed",
+                attempts=5, started_at=NOON_20_DEC, finished_at=NOON_20_DEC,
+                error="strands fetch failed: HTTP 404",
+            )
+        )
+        await s.commit()
+    settled = await env.client.get("/api/trails/2026-12-20")
+    assert settled.json() == data
+    (row,) = await puzzle_rows(env)
+    assert row.served_at is not None
+
+
+async def test_day_roll_race_the_scrape_still_replaces_an_unserved_generated_board(admin_env):
+    """Review finding 2: a request in the seconds between the day roll and
+    the scrape completing must not win the day permanently. The on-demand
+    GENERATED board is served but stays UNFROZEN until the day's ScrapeRun
+    settles, so the scrape that lands afterwards REPLACES it with the NYT
+    board instead of being refused by the freeze rule (which only spares
+    served rows)."""
+    env = admin_env
+    # 12:00 Melbourne on 9 Dec 2026 -> puzzle day 2026-12-09, the date the
+    # recorded Strands fixture is pinned to (test_admin._mock_client).
+    env.state.clock = lambda: datetime(2026, 12, 9, 1, 0, tzinfo=timezone.utc)
+    # A request arrives mid-roll: today's board is generated on demand and
+    # served — but NOT frozen (no trails ScrapeRun for the day yet).
+    response = await env.client.get("/api/trails/today")
+    assert response.status_code == 200
+    generated = response.json()
+    assert generated["date"] == "2026-12-09"
+    (row,) = await puzzle_rows(env)
+    assert row.source == "generated" and row.served_at is None
+    generated_board = row.board_json
+
+    # The daily scrape then lands (recorded fixture through the app's
+    # MockTransport client — the only mocked boundary, D26). The unfrozen
+    # generated row is replaced by the NYT board, not frozen around it.
+    client = env.state.client_factory()
+    try:
+        async with env.state.session_factory() as s:
+            scraped = await strands.scrape_strands_date(
+                s, client, date(2026, 12, 9), env.images_dir
+            )
+    finally:
+        await client.aclose()
+    assert scraped.source == "nyt"
+    (row,) = await puzzle_rows(env)
+    assert row.source == "nyt" and row.served_at is None  # still unserved
+    assert row.board_json != generated_board
+
+    # Serving the settled NYT day freezes it, as before.
+    served = (await env.client.get("/api/trails/2026-12-09")).json()
+    assert served["rows"] != generated["rows"]  # the NYT board won the day
+    (row,) = await puzzle_rows(env)
+    assert row.served_at is not None
 
 
 async def test_future_missing_and_bad_dates(admin_env):
@@ -256,6 +324,59 @@ async def test_regenerate_an_unserved_generated_day_with_a_chosen_theme(admin_en
         old = (await s.execute(select(models.TrailsTheme).where(
             models.TrailsTheme.slug == before[target].theme_slug))).scalar_one()
     assert old.last_used is None  # the replaced theme goes back in the pool
+
+
+async def test_regenerate_failure_restores_the_day_exactly(admin_env):
+    """Review finding 1: regenerate deletes the day's row before the new
+    board is made — if no theme can lay out, the day must come back EXACTLY
+    as it was (same board, number, theme and source), with the theme's
+    ``last_used`` restored. Previously the day was left gone with the theme
+    back in the pool and the admin only got an error banner."""
+    env = await signed_in(admin_env)
+    csrf = await _csrf_from_page(env, "/admin/trails")  # also imports the seed bank
+    target = "2026-12-23"
+    async with env.state.session_factory() as s:
+        result = await daily.ensure_day(s, date.fromisoformat(target))
+    assert result.created
+    before = {p.puzzle_date: p for p in await puzzle_rows(env)}
+    before_theme = before[target].theme_slug
+
+    # Retire every theme: the bank has no ready theme, so ensure_day cannot
+    # make a board — the regenerate-failure path.
+    async with env.state.session_factory() as s:
+        for theme in (await s.execute(select(models.TrailsTheme))).scalars():
+            theme.status = "retired"
+        await s.commit()
+
+    response = await env.client.post(f"/admin/trails/puzzles/{target}/regenerate",
+                                     data={"csrf_token": csrf}, follow_redirects=False)
+    assert "could+not+regenerate" in response.headers["location"]
+    assert "no+ready+themes" in response.headers["location"]
+
+    # Finding 1: the day is back exactly as it was, and the theme's
+    # last_used is restored (not left None as the failed attempt set it).
+    after = {p.puzzle_date: p for p in await puzzle_rows(env)}
+    assert after[target].board_json == before[target].board_json
+    assert after[target].number == before[target].number
+    assert after[target].theme_slug == before_theme
+    assert after[target].source == "generated"
+    async with env.state.session_factory() as s:
+        old = (await s.execute(select(models.TrailsTheme).where(
+            models.TrailsTheme.slug == before_theme))).scalar_one()
+    assert old.last_used == target
+
+
+async def test_regenerate_with_an_impossible_date_is_404(admin_env):
+    """Review finding 4: "2026-13-45" passes the shape regex but is not a
+    real date — ``date.fromisoformat`` must not turn it into a 500."""
+    env = await signed_in(admin_env)
+    csrf = await _csrf_from_page(env, "/admin/trails")
+    for bad in ("2026-13-45", "2026-02-30", "2026-00-10", "2026-12-32"):
+        response = await env.client.post(
+            f"/admin/trails/puzzles/{bad}/regenerate",
+            data={"csrf_token": csrf}, follow_redirects=False,
+        )
+        assert response.status_code == 404, bad
 
 
 async def test_freeze_rules_only_unserved_generated_days_regenerate(admin_env):
