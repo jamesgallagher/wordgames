@@ -52,13 +52,17 @@ def _explicit_index_names(sync_conn, table: str) -> list[str]:
 
 
 def _migrate(sync_conn) -> None:
-    """Lightweight in-place migrations for databases created before W1a.
+    """Lightweight in-place migrations for databases created before W1a/S1.
 
     ``create_all`` only creates missing tables; it never ALTERs existing ones.
     The deployed Unraid DB has ``leaderboard_entries`` (old unique constraint,
-    no ``game``) and ``scrape_runs`` (no ``game``), so:
+    no ``game``), ``scrape_runs`` (no ``game``) and ``trails_puzzles`` (no
+    ``source``/artwork columns), so:
 
     - ``scrape_runs``: ``ADD COLUMN game`` is enough (constraint unchanged).
+    - ``trails_puzzles``: ``ADD COLUMN source`` (+ nullable artwork columns)
+      for S1's NYT Strands days (D43); existing rows keep the ``generated``
+      default.
     - ``leaderboard_entries``: the unique constraint changed to
       (puzzle_date, game, player_id), which SQLite cannot ALTER — rebuild the
       table SQLite-style (rename → drop the old table's explicit indexes →
@@ -79,6 +83,27 @@ def _migrate(sync_conn) -> None:
         sync_conn.exec_driver_sql(
             "ALTER TABLE scrape_runs ADD COLUMN game VARCHAR(20) DEFAULT 'connections'"
         )
+
+    # S1 (D43): NYT Strands days live in trails_puzzles too. ``source``
+    # distinguishes scraped ("nyt") from generated ("generated") rows; the
+    # artwork columns are best-effort Sidekick artwork (nullable). Same
+    # guarded ADD COLUMN pattern as scrape_runs above — new DBs get all
+    # three from create_all, deployed DBs gain them here.
+    if _table_exists(sync_conn, "trails_puzzles"):
+        trails_columns = _table_columns(sync_conn, "trails_puzzles")
+        if "source" not in trails_columns:
+            sync_conn.exec_driver_sql(
+                "ALTER TABLE trails_puzzles ADD COLUMN source "
+                "VARCHAR(10) NOT NULL DEFAULT 'generated'"
+            )
+        if "artwork_path" not in trails_columns:
+            sync_conn.exec_driver_sql(
+                "ALTER TABLE trails_puzzles ADD COLUMN artwork_path TEXT"
+            )
+        if "artwork_rendition" not in trails_columns:
+            sync_conn.exec_driver_sql(
+                "ALTER TABLE trails_puzzles ADD COLUMN artwork_rendition VARCHAR(40)"
+            )
 
     if not _table_exists(sync_conn, "leaderboard_entries"):
         return  # create_all will make it with the new schema.

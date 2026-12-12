@@ -215,11 +215,17 @@ class TrailsTheme(Base):
 
 
 class TrailsPuzzle(Base):
-    """One day's generated Trails board (D42; plan §4).
+    """One day's Trails board (D42; plan §4; D43 — NYT Strands days).
 
     ``board_json`` is the board payload (clue, rows, crossing, themes,
     valid_words, author) and ``hints_json`` the four lightbulb rows. A puzzle
     is frozen once ``served_at`` is set: it is never regenerated.
+
+    ``source`` is ``generated`` (our own theme bank) or ``nyt`` (scraped
+    Strands JSON, D43). NYT rows carry sentinels for the generator columns
+    (``theme_slug="nyt"``, ``seed=<date>``, ``generator_version=0``) and
+    store the Sidekick artwork best-effort (``artwork_path``/
+    ``artwork_rendition`` nullable; credits are never stored — D43 privacy).
     """
 
     __tablename__ = "trails_puzzles"
@@ -233,4 +239,7 @@ class TrailsPuzzle(Base):
     seed: Mapped[str] = mapped_column(String(40))
     generator_version: Mapped[int] = mapped_column(Integer)
     served_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    source: Mapped[str] = mapped_column(String(10), default="generated")
+    artwork_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artwork_rendition: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=_utcnow)
