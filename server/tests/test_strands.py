@@ -18,7 +18,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app import db, http as http_module, models
 from app.scraper import ScraperError
@@ -704,6 +704,25 @@ async def _columns(engine, table: str) -> set[str]:
         return await conn.run_sync(_cols)
 
 
+async def _column_default(engine, table: str, column: str):
+    """The DDL DEFAULT expression for a column (PRAGMA table_info ``dflt_value``).
+
+    Returns ``None`` when the column has no DDL default. Unlike an ORM insert
+    (which fires the column's client-side ``default`` and never consults the
+    DDL DEFAULT), this reads the schema directly, so it fails if
+    ``server_default`` is dropped from the model.
+    """
+    async with engine.connect() as conn:
+        def _default(sync_conn):
+            rows = sync_conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+            for row in rows:  # (cid, name, type, notnull, dflt_value, pk)
+                if row[1] == column:
+                    return row[4]
+            return None
+
+        return await conn.run_sync(_default)
+
+
 async def test_migration_adds_source_and_artwork_columns(tmp_path):
     """A deployed DB created before S1 gains source/artwork columns via
     ``_migrate``; existing rows keep the 'generated' default (test_migration
@@ -745,25 +764,39 @@ async def test_migration_adds_source_and_artwork_columns(tmp_path):
 
 
 async def test_fresh_db_has_source_and_artwork_columns(engine):
-    """A brand-new database gets the columns from create_all (no migration)."""
+    """A brand-new database gets the columns from create_all (no migration),
+    and the DDL-level ``source`` default matches the migration ALTER."""
     cols = await _columns(engine, "trails_puzzles")
     assert {"source", "artwork_path", "artwork_rendition"} <= cols
 
-    # The DDL-level default must match the migration ALTER: an insert that
-    # omits `source` lands on 'generated' (review cycle 2, non-blocking N5).
+    # Pin the DDL default directly (PRAGMA). An ORM insert fires the column's
+    # client-side ``default`` and never consults the DDL DEFAULT, so this is
+    # the assertion that fails if ``server_default`` is dropped from the model
+    # (review cycle 2, blocking N5).
+    assert await _column_default(engine, "trails_puzzles", "source") == "'generated'"
+
+    # Runtime proof: a raw-SQL insert that omits ``source`` (bypassing the ORM
+    # client default) lands on 'generated' from the DDL DEFAULT. ``created_at``
+    # is supplied explicitly — it is NOT NULL with only a client-side default.
     factory = db.make_session_factory(engine)
     async with factory() as session:
-        session.add(
-            models.TrailsPuzzle(
-                puzzle_date="2026-12-12",
-                number=1014,
-                theme_slug="nyt",
-                board_json="{}",
-                hints_json="[]",
-                seed="2026-12-12",
-                generator_version=0,
+        await session.execute(
+            text(
+                "INSERT INTO trails_puzzles "
+                "(puzzle_date, number, theme_slug, board_json, hints_json, "
+                "seed, generator_version, created_at) VALUES "
+                "('2026-12-13', 1015, 'nyt', '{}', '[]', '2026-12-13', 0, "
+                "'2026-12-13 00:00:00')"
             )
         )
         await session.commit()
-        row = (await session.execute(select(models.TrailsPuzzle))).scalar_one()
+        row = (
+            await session.execute(
+                select(models.TrailsPuzzle).where(
+                    models.TrailsPuzzle.puzzle_date == "2026-12-13"
+                )
+            )
+        ).scalar_one()
         assert row.source == "generated"
+        assert row.artwork_path is None
+        assert row.artwork_rendition is None
