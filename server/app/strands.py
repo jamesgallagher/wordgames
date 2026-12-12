@@ -237,9 +237,13 @@ def _validate_cell(cell: object, label: str) -> tuple[int, int]:
     return row, col
 
 
-def _validate_path(coords: object, word: str, label: str) -> tuple[tuple[int, int], ...]:
-    """Cells spelling *word*: consecutive 8-adjacent, never repeating a cell
-    (research §2.1 rules 2–3)."""
+def _validate_path(
+    rows: tuple[str, ...], coords: object, word: str, label: str
+) -> tuple[tuple[int, int], ...]:
+    """Cells spelling *word*: consecutive 8-adjacent, never repeating a cell,
+    and the BOARD LETTERS at those cells equal the word in order
+    (research §2.1 rules 2–3 — a structurally valid path over the wrong
+    letters is an unsolvable board and must be rejected)."""
     if not isinstance(coords, list) or len(coords) != len(word):
         raise ScraperError(
             f"strands {label} {word!r} has {len(coords) if isinstance(coords, list) else coords!r} "
@@ -262,6 +266,12 @@ def _validate_path(coords: object, word: str, label: str) -> tuple[tuple[int, in
             )
         seen.add((row, col))
         cells.append((row, col))
+    spelled = "".join(rows[row][col] for row, col in cells)
+    if spelled != word.upper():
+        raise ScraperError(
+            f"strands {label} {word!r} cells spell {spelled!r}, not the word "
+            f"(ordered letters must match)"
+        )
     return tuple(cells)
 
 
@@ -345,7 +355,7 @@ def parse_strands(payload: dict, puzzle_date: date) -> ParsedStrands:
     if not isinstance(spangram, str) or not spangram:
         raise ScraperError(f"strands spangram is not a string: {spangram!r}")
     crossing_cells = _validate_path(
-        _require(payload, "spangramCoords"), spangram, "spangram"
+        rows, _require(payload, "spangramCoords"), spangram, "spangram"
     )
     _validate_opposite_sides(crossing_cells)
 
@@ -357,7 +367,7 @@ def parse_strands(payload: dict, puzzle_date: date) -> ParsedStrands:
         coords = raw_theme_coords.get(word)
         if coords is None:
             raise ScraperError(f"strands themeCoords is missing {word!r}")
-        cells = _validate_path(coords, word, "theme")
+        cells = _validate_path(rows, coords, word, "theme")
         themes.append(Theme(word=word, cells=cells))
         theme_cells.append(cells)
 
@@ -393,10 +403,11 @@ def derived_hint_rows(puzzle: ParsedStrands) -> list[dict[str, str]]:
     words = [theme.word for theme in puzzle.themes]
     lengths = sorted(len(word) for word in words)
     initials = sorted(word[0] for word in words)
+    word_label = "theme word" if len(words) == 1 else "theme words"
     return [
         {
             "label": "Word count",
-            "answer": f"{len(words)} theme words plus the crossing word",
+            "answer": f"{len(words)} {word_label} plus the crossing word",
         },
         {"label": "Word lengths", "answer": ", ".join(str(n) for n in lengths)},
         {"label": "First letters", "answer": ", ".join(initials)},
@@ -489,8 +500,11 @@ async def scrape_strands_date(
         existing.seed = puzzle_date.isoformat()
         existing.generator_version = 0
         existing.source = "nyt"
-        existing.artwork_path = artwork_path
-        existing.artwork_rendition = artwork_rendition
+        if artwork is not None:
+            # Best-effort miss (Sidekick 404 / download failure) must NOT
+            # wipe artwork a previous scrape already stored.
+            existing.artwork_path = artwork_path
+            existing.artwork_rendition = artwork_rendition
         row = existing
 
     await session.commit()

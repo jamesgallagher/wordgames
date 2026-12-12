@@ -23,6 +23,9 @@ from sqlalchemy import func, select
 from app import db, http as http_module, models
 from app.scraper import ScraperError
 from app.strands import (
+    Crossing,
+    ParsedStrands,
+    Theme,
     derived_hint_rows,
     fetch_strands_json,
     parse_strands,
@@ -231,6 +234,30 @@ def test_parse_rejects_corrupt_board_size():
         parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
+def test_parse_rejects_short_board_row():
+    """N3: rule 1 is 8 rows of EXACTLY 6 letters — a 5-letter row must fail
+    even though the row count is right."""
+    def mutate(p):
+        p["startingBoard"][0] = "YTHAR"
+
+    with pytest.raises(ScraperError, match="row 0 must be 6 letters"):
+        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+
+
+def test_parse_rejects_non_azel_board_row():
+    """N3: rule 1 is A–Z only — a digit and a lowercase row must both fail."""
+    def mutate_digit(p):
+        p["startingBoard"][0] = "YTHAR1"
+
+    def mutate_lower(p):
+        p["startingBoard"][0] = "ythard"
+
+    with pytest.raises(ScraperError, match="row 0 is not A"):
+        parse_strands(_corrupt(mutate_digit), PUZZLE_DATE)
+    with pytest.raises(ScraperError, match="row 0 is not A"):
+        parse_strands(_corrupt(mutate_lower), PUZZLE_DATE)
+
+
 def test_parse_rejects_non_adjacent_coords():
     def mutate(p):
         # ARID's third cell jumps from (1,5) to (5,1): not 8-adjacent.
@@ -250,15 +277,42 @@ def test_parse_rejects_repeated_cell():
         parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
+def test_parse_rejects_swapped_theme_coords():
+    """Blocking 1 (review cycle 1): swapping the ARID and TALL coord entries
+    — both 4 letters, structurally valid, tiling intact — yields ARID with
+    cells spelling TALL on the board. Ordered letter equality must reject
+    it (an unsolvable, frozen day otherwise)."""
+    def mutate(p):
+        p["themeCoords"]["ARID"], p["themeCoords"]["TALL"] = (
+            p["themeCoords"]["TALL"],
+            p["themeCoords"]["ARID"],
+        )
+
+    with pytest.raises(ScraperError, match="spell"):
+        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+
+
+def test_parse_rejects_spangram_coords_not_spelling_spangram():
+    """Blocking 1 (review cycle 1): swapping the spangram's last two cells
+    keeps the path 8-adjacent and repeat-free, but spells HIGHANDDYR — the
+    board letters must equal the spangram IN ORDER."""
+    def mutate(p):
+        p["spangramCoords"][8], p["spangramCoords"][9] = (
+            p["spangramCoords"][9],
+            p["spangramCoords"][8],
+        )
+
+    with pytest.raises(ScraperError, match="spell"):
+        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+
+
 def test_parse_rejects_spangram_not_touching_opposite_sides():
     def mutate(p):
-        # A valid 10-cell path confined to rows 1–3 and cols 1–4: touches
-        # neither opposite rows {0,7} nor opposite cols {0,5}.
-        p["spangramCoords"] = [
-            [1, 1], [1, 2], [1, 3], [1, 4],
-            [2, 4], [2, 3], [2, 2], [2, 1],
-            [3, 1], [3, 2],
-        ]
+        # Re-use DEHYDRATED's own cells as the spangram's path: it spells
+        # correctly and is 8-adjacent, but stays in rows 1–4 / cols 3–5 —
+        # it touches neither opposite rows {0,7} nor opposite cols {0,5}.
+        p["spangram"] = "DEHYDRATED"
+        p["spangramCoords"] = p["themeCoords"]["DEHYDRATED"]
 
     with pytest.raises(ScraperError, match="opposite sides"):
         parse_strands(_corrupt(mutate), PUZZLE_DATE)
@@ -274,14 +328,63 @@ def test_parse_rejects_tiling_gap():
         parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
-def test_parse_rejects_tiling_overlap():
-    def mutate(p):
-        # ARID's last cell moves onto DEHYDRATED's cell (1,4): still a valid
-        # path, but the board now double-covers (1,4) and leaves (0,5) empty.
-        p["themeCoords"]["ARID"][3] = [1, 4]
+def _overlap_payload() -> dict:
+    """A hand-built 8x6 payload whose ONLY defect is a tiling OVERLAP.
 
+    The recorded fixture admits no overlap mutation that survives the
+    letter-consistency check (brute-forced: single-cell moves, swaps and
+    every alternate spelling path), so this synthetic board exercises the
+    rule directly: theme NIGHT starts on the spangram's cell (3,0), so one
+    cell is covered twice and (3,5) is left empty — 48 cells total, 47
+    unique. Every path passes structure + ordered-letter validation and the
+    spangram touches rows {0,7}, so the overlap check is what fires.
+    """
+    return {
+        "status": "OK",
+        "id": 1,
+        "printDate": "2026-12-12",
+        "themeWords": [
+            "APPLE", "BEACH", "CRANE", "NIGHT",
+            "EAGLE", "FROST", "HOUSE", "GLOBE",
+        ],
+        "editor": "Sam",
+        "constructors": "Alex",
+        "spangram": "SPANGRAM",
+        "clue": "Test board",
+        # Column 0 spells SPANGRAM top to bottom; each other row spells its
+        # theme word horizontally (row 3's theme starts on the spangram).
+        "startingBoard": [
+            "SAPPLE",
+            "PBEACH",
+            "ACRANE",
+            "NIGHTX",
+            "GEAGLE",
+            "RFROST",
+            "AHOUSE",
+            "MGLOBE",
+        ],
+        "solutions": [
+            "APPLE", "BEACH", "CRANE", "NIGHT",
+            "EAGLE", "FROST", "HOUSE", "GLOBE",
+        ],
+        "themeCoords": {
+            "APPLE": [[0, c] for c in range(1, 6)],
+            "BEACH": [[1, c] for c in range(1, 6)],
+            "CRANE": [[2, c] for c in range(1, 6)],
+            "NIGHT": [[3, 0], [3, 1], [3, 2], [3, 3], [3, 4]],
+            "EAGLE": [[4, c] for c in range(1, 6)],
+            "FROST": [[5, c] for c in range(1, 6)],
+            "HOUSE": [[6, c] for c in range(1, 6)],
+            "GLOBE": [[7, c] for c in range(1, 6)],
+        },
+        "spangramCoords": [[r, 0] for r in range(8)],
+        "makeFree": False,
+    }
+
+
+def test_parse_rejects_tiling_overlap():
     with pytest.raises(ScraperError, match="overlap"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+        parse_strands(_overlap_payload(), PUZZLE_DATE)
 
 
 def test_parse_rejects_theme_missing_from_solutions():
@@ -304,6 +407,22 @@ def test_parse_rejects_print_date_mismatch():
     payload = _fixture_payload()
     payload["printDate"] = "2026-12-11"
     with pytest.raises(ScraperError, match="printDate mismatch"):
+        parse_strands(payload, PUZZLE_DATE)
+
+
+def test_parse_rejects_missing_editor():
+    """N4: ``editor`` exists only to prove the credits field was seen before
+    being discarded — a payload missing it must raise, not slip through."""
+    payload = _fixture_payload()
+    del payload["editor"]
+    with pytest.raises(ScraperError, match="missing 'editor'"):
+        parse_strands(payload, PUZZLE_DATE)
+
+
+def test_parse_rejects_missing_constructors():
+    payload = _fixture_payload()
+    del payload["constructors"]
+    with pytest.raises(ScraperError, match="missing 'constructors'"):
         parse_strands(payload, PUZZLE_DATE)
 
 
@@ -331,6 +450,20 @@ def test_derived_hint_rows_gentle_to_strong():
         {"label": "First letters", "answer": "A, D, E, L, P, T"},
         {"label": "Crossing word", "answer": "HIGHANDDRY"},
     ]
+
+
+def test_derived_hint_rows_single_theme_word_is_singular():
+    """N6: the word-count row must read "1 theme word", not "1 theme words"."""
+    parsed = ParsedStrands(
+        clue="Test",
+        rows=("AAAAAA",) * 8,
+        crossing=Crossing(word="AB", display="AB", cells=((0, 0), (1, 0))),
+        themes=(Theme(word="ABC", cells=((0, 1), (0, 2), (0, 3))),),
+        valid_words=("ABCD",),
+        number=1,
+    )
+    rows = derived_hint_rows(parsed)
+    assert rows[0]["answer"] == "1 theme word plus the crossing word"
 
 
 # --------------------------------------------------------------------------
@@ -419,6 +552,28 @@ async def test_scrape_strands_date_artwork_download_failure_is_best_effort(
 
     assert row.source == "nyt"
     assert row.artwork_path is None
+
+
+async def test_scrape_strands_date_keeps_existing_artwork_on_best_effort_miss(
+    session_factory, tmp_path
+):
+    """N1 (review cycle 1): a re-scrape whose Sidekick fetch fails must NOT
+    wipe artwork a previous scrape already stored — the artwork columns are
+    only assigned when the fresh artwork is not None."""
+    images_dir = tmp_path / "images"
+    async with session_factory() as session:
+        async with _fixture_client() as client:
+            first = await scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
+    assert first.artwork_path is not None
+    assert first.artwork_rendition == "mediumSquareAt3X"
+
+    async with session_factory() as session:
+        async with _fixture_client(sidekick_status=404) as client:
+            second = await scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
+
+    assert second.artwork_path == first.artwork_path
+    assert second.artwork_rendition == first.artwork_rendition
+    assert second.source == "nyt"  # the board itself was still refreshed
 
 
 async def test_scrape_strands_date_served_row_is_frozen(session_factory, tmp_path):
