@@ -107,7 +107,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Trails T2 — App foundation: DTOs, Room 3→4, offline-first repository + refresh, routing stub, D30 state codec (commit `43c9029`; 476 tests; card-reviewer PASS)
 - [ ] Trails T4, T5, T6 — Board UI; end flow + hint screen (incl. Sidekick artwork fetch, review N1); release; then S3 flips `available: True`
 - [ ] Trails S1 — Server: Strands scrape module (`server/app/strands.py`: URLs, fetch+validate, parse→payload, Sidekick artwork, `source` column) + sanitised fixtures + tests — code complete + all cycle-1 findings fixed (cycle-2 review confirmed the code); privacy-cleanup follow-up (fixture names `206f01a`, fresh-DB test `d6aad95`) awaiting user accept/confirm
-- [x] Trails S2 — Server: `trails` in `jobs.GAMES` (retry/backoff/ScrapeRun/D8 alert), generator fallback on final failure, retire the 7-day top-up, admin surface — done (commit `13b545e`; 500 tests; card-reviewer PASS; non-blocking N1–N5 follow-up in progress)
+- [x] Trails S2 — Server: `trails` in `jobs.GAMES` (retry/backoff/ScrapeRun/D8 alert), generator fallback on final failure, retire the 7-day top-up, admin surface — done (commit `13b545e`; 500 tests; card-reviewer PASS; N1–N5 follow-up `386beaa`; 503 tests; review PASS)
 - [ ] Trails S3 — Server: registry `available: True` + REGISTRY_VERSION bump when the app screens ship; API/leaderboard checks
 
 ## ScreenTime reference project (`C:\Users\dev\OpenCode\Testing\ScreenTime`) — read-only pattern source
