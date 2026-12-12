@@ -3,6 +3,12 @@
 A word-search game where every letter belongs to a hidden themed word. It plays like NYT Strands, with our own puzzles, name and look.
 Created 2026-12-11 · Status: **draft, waiting on the decisions in §11** · Context: `AGENTS.md`, `PLAN.md`
 
+> **2026-12-12 — content source changed (D43).** Trails now serves NYT's daily Strands
+> board, scraped the same way as Wordle and Connections. §3's "our own puzzles" row, §5
+> (the generator) and §5.6/§9's queue work are re-read as: the generator and theme bank
+> remain as the **fallback** when a day's scrape fails, and the 7-day top-up is retired.
+> Full findings and the new cards (S1–S3): `research/strands-research.md`.
+
 "Trails" is a working name. The game key `trails` is used below. Renaming before card T1a costs nothing.
 
 ---
