@@ -2,7 +2,9 @@ package io.github.jamesgallagher.wordgames.data.remote
 
 import io.github.jamesgallagher.wordgames.data.WordGamesJson
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
+import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
+import io.github.jamesgallagher.wordgames.domain.game.Cell
 import io.github.jamesgallagher.wordgames.testing.TestFixtures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -218,5 +220,114 @@ class SerializationTest {
         // the server defaults to connections — the shipped behaviour is kept.
         assertFalse(connectionsJson.contains("\"game\""))
         assertFalse(connectionsJson.contains("wordle"))
+    }
+
+    // ------------------------------------------------------------------
+    // Trails DTOs (T1d server shape / T2 app foundation): the real parser
+    // runs, snake_case keys map, unknown fields are ignored (AGENTS.md
+    // D26). The puzzle maps onto the ENGINE's domain types (TrailsPuzzle).
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `trails puzzle fixture maps the board onto the engine domain types`() {
+        val response = TestFixtures.trails()
+        assertEquals("2026-12-09", response.date)
+        assertEquals(1, response.number)
+        assertEquals("Bring a brolly", response.clue)
+        assertEquals(8, response.rows.size)
+        assertEquals("WTHSAL", response.rows.first())
+        // The crossing word carries its display form ("WET WEATHER") next to
+        // the letters-only matching word.
+        assertEquals("WETWEATHER", response.crossing?.word)
+        assertEquals("WET WEATHER", response.crossing?.display)
+        assertEquals(listOf(0, 0), response.crossing?.cells?.first())
+        // Themes keep the server's order — shortest first, the hint order.
+        assertEquals(
+            listOf("STORM", "CLOUDS", "PUDDLE", "SPLASH", "DROPLET", "UMBRELLA"),
+            response.themes.map { it.word },
+        )
+        assertEquals(13, response.validWords.size)
+        assertNull(response.author)
+
+        val domain = response.toDomain()
+        assertEquals("2026-12-09", domain.date)
+        assertEquals(1, domain.number)
+        assertEquals("Bring a brolly", domain.clue)
+        assertEquals("WETWEATHER", domain.crossing.word)
+        assertEquals("WET WEATHER", domain.crossingDisplay)
+        assertEquals(Cell(0, 0), domain.crossing.cells.first())
+        assertEquals(Cell(7, 0), domain.crossing.cells.last())
+        assertEquals(listOf("STORM", "CLOUDS", "PUDDLE", "SPLASH", "DROPLET", "UMBRELLA"), domain.themes.map { it.word })
+        // Cell paths map onto engine cells in spelling order.
+        assertEquals(Cell(7, 1), domain.themes.first().cells.first())
+        assertEquals(5, domain.themes.first().cells.size) // STORM
+        assertEquals(8, domain.themes.last().cells.size) // UMBRELLA
+        assertTrue("WETWEATHER" in domain.validWords)
+        assertTrue("ADDER" in domain.validWords)
+        assertNull(domain.author)
+        // The engine's answer list: themes (hint order) then the crossing word.
+        assertEquals(7, domain.answers.size)
+        assertEquals("WETWEATHER", domain.answers.last().word)
+    }
+
+    @Test
+    fun `a trails payload with missing optional fields falls back to defaults`() {
+        // Only `date` is required — the defensive style mirrors the other
+        // payloads: a server that stops sending a field never crashes parsing.
+        val minimal = WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(
+            """{"date":"2026-12-09"}""",
+        )
+        assertEquals(0, minimal.number)
+        assertEquals("", minimal.clue)
+        assertTrue(minimal.rows.isEmpty())
+        assertNull(minimal.crossing)
+        assertTrue(minimal.themes.isEmpty())
+        assertTrue(minimal.validWords.isEmpty())
+        assertNull(minimal.author)
+
+        val domain = minimal.toDomain()
+        assertEquals("", domain.crossing.word)
+        assertEquals("", domain.crossingDisplay)
+        assertTrue(domain.crossing.cells.isEmpty())
+        assertTrue(domain.themes.isEmpty())
+        assertTrue(domain.validWords.isEmpty())
+    }
+
+    @Test
+    fun `a malformed cell pair is dropped instead of crashing the parse`() {
+        // Graceful degradation (mirrors the state codecs): a [row, col] pair
+        // with the wrong arity is dropped, the rest of the board survives.
+        val payload = WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(
+            """{"date":"2026-12-09","themes":[{"word":"STORM","cells":[[7,1],[7],[7,2],[7,3]]}]}""",
+        )
+        val domain = payload.toDomain()
+        assertEquals(listOf(Cell(7, 1), Cell(7, 2), Cell(7, 3)), domain.themes.single().cells)
+    }
+
+    @Test
+    fun `trails hint fixture maps the four rows and the null artwork url`() {
+        val response = TestFixtures.trailsHint()
+        assertEquals("2026-12-09", response.date)
+        // Rows keep the server's document order (gentle → strong).
+        assertEquals(
+            listOf("The theme", "Crossing word", "Word lengths", "First letters"),
+            response.hints.map { it.label },
+        )
+        assertEquals("Things for wet weather", response.hints[0].answer)
+        assertEquals("WET WEATHER", response.hints[1].answer)
+        // No artwork yet: the server answers null until S2/S3 (D43).
+        assertNull(response.imageUrl)
+
+        val domain = response.toDomain()
+        assertEquals("2026-12-09", domain.date)
+        assertEquals(listOf("The theme", "Crossing word", "Word lengths", "First letters"), domain.hints.map { it.label })
+        assertEquals(listOf("Things for wet weather", "WET WEATHER", "5, 6, 6, 6, 7, 8", "C, D, P, S, S, U"), domain.hints.map { it.answer })
+        assertNull(domain.imageUrl)
+    }
+
+    @Test
+    fun `a trails hint with an artwork url maps it through`() {
+        val domain = TestFixtures.trailsHint().copy(imageUrl = "/api/trails/2026-12-09/image").toDomain()
+        assertEquals("/api/trails/2026-12-09/image", domain.imageUrl)
     }
 }

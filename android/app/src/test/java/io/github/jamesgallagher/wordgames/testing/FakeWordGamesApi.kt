@@ -6,6 +6,8 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
@@ -46,6 +48,14 @@ class FakeWordGamesApi : WordGamesApi {
     var wordleImageResponse: ResponseBody? = null
     var wordleImageFailure: Exception? = null
 
+    // -- Trails (T2): the same external-boundary seam as the other games.
+    // There is deliberately no trails image seam: the server has no trails
+    // image endpoint until S2/S3 wire the Sidekick artwork (D43).
+    var trailsPuzzleResponse: TrailsPuzzleResponse? = null
+    var trailsPuzzleFailure: Exception? = null
+    var trailsHintResponse: TrailsHintResponse? = null
+    var trailsHintFailure: Exception? = null
+
     var leaderboardResponse: LeaderboardResponse? = null
     var leaderboardFailure: Exception? = null
     var submitFailure: Exception? = null
@@ -64,6 +74,8 @@ class FakeWordGamesApi : WordGamesApi {
     var wordlePuzzleCalls = 0
     var wordleHintCalls = 0
     var wordleImageCalls = 0
+    var trailsPuzzleCalls = 0
+    var trailsHintCalls = 0
 
     override suspend fun games(): GamesResponse {
         gamesCalls++
@@ -119,6 +131,26 @@ class FakeWordGamesApi : WordGamesApi {
         wordleImageCalls++
         wordleImageFailure?.let { throw it }
         return wordleImageResponse ?: error("FakeWordGamesApi: no wordle image response configured")
+    }
+
+    override suspend fun trailsPuzzleToday(): TrailsPuzzleResponse {
+        trailsPuzzleCalls++
+        trailsPuzzleFailure?.let { throw it }
+        return trailsPuzzleResponse
+            ?: error("FakeWordGamesApi: no trails puzzle response configured")
+    }
+
+    override suspend fun trailsPuzzle(date: String): TrailsPuzzleResponse {
+        trailsPuzzleCalls++
+        trailsPuzzleFailure?.let { throw it }
+        return trailsPuzzleResponse
+            ?: error("FakeWordGamesApi: no trails puzzle response configured")
+    }
+
+    override suspend fun trailsHint(date: String): TrailsHintResponse {
+        trailsHintCalls++
+        trailsHintFailure?.let { throw it }
+        return trailsHintResponse ?: error("FakeWordGamesApi: no trails hint response configured")
     }
 
     override suspend fun appVersion(): VersionResponse {

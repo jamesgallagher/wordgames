@@ -6,11 +6,16 @@ import io.github.jamesgallagher.wordgames.domain.Hint
 import io.github.jamesgallagher.wordgames.domain.HintEntry
 import io.github.jamesgallagher.wordgames.domain.Puzzle
 import io.github.jamesgallagher.wordgames.domain.ReleaseInfo
+import io.github.jamesgallagher.wordgames.domain.TrailsHint
+import io.github.jamesgallagher.wordgames.domain.TrailsHintEntry
 import io.github.jamesgallagher.wordgames.domain.Word
 import io.github.jamesgallagher.wordgames.domain.WordleHint
 import io.github.jamesgallagher.wordgames.domain.WordleHintEntry
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.WordleSpoiler
+import io.github.jamesgallagher.wordgames.domain.game.Cell
+import io.github.jamesgallagher.wordgames.domain.game.TrailsAnswer
+import io.github.jamesgallagher.wordgames.domain.game.TrailsPuzzle
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -155,6 +160,66 @@ data class WordleSpoilerResponse(
 )
 
 /**
+ * A Trails puzzle payload (``GET /api/trails/today`` / ``GET /api/trails/{date}``;
+ * T1d server, plan §4). Defensive defaults mirror [WordlePuzzleResponse]: only
+ * ``date`` is required, so a payload missing an optional field never crashes
+ * parsing (``ignoreUnknownKeys`` + ``coerceInputValues`` in [WordGamesJson]).
+ * The board ships every answer with its exact cell path, so the app never
+ * searches for answers itself; [validWords] is every word that counts (the app
+ * needs no dictionary of its own).
+ */
+@Serializable
+data class TrailsPuzzleResponse(
+    val date: String,
+    /** Puzzle #1, #2, …; 0 only if the server omits it. */
+    val number: Int = 0,
+    val clue: String = "",
+    /** 8 strings of 6 upper-case letters, top row first. */
+    val rows: List<String> = emptyList(),
+    /** The crossing word; null only if the server omits it. */
+    val crossing: TrailsAnswerResponse? = null,
+    /** Theme words, shortest first — the earned-hint order (plan §2.3). */
+    val themes: List<TrailsAnswerResponse> = emptyList(),
+    @SerialName("valid_words") val validWords: List<String> = emptyList(),
+    /** "Puzzle by …" credit, or null (privacy: real names stay in the DB). */
+    val author: String? = null,
+)
+
+/**
+ * One hidden answer and its cell path. [cells] are ``[row, col]`` pairs, row 0
+ * at the top, in spelling order. [display] (with spaces, e.g. "RAINY DAY") is
+ * carried by the crossing word only — themes omit it.
+ */
+@Serializable
+data class TrailsAnswerResponse(
+    val word: String = "",
+    val display: String? = null,
+    val cells: List<List<Int>> = emptyList(),
+)
+
+/**
+ * A Trails hint payload (``GET /api/trails/{date}/hint``; T1d server, plan
+ * §8.3) — the same shape as the Wordle hint payload minus the spoiler, so the
+ * lightbulb screen (T5) can reuse its rendering. [imageUrl] is the Sidekick
+ * artwork URL or null (no artwork → hide it; the server answers null until
+ * S2/S3 wire the artwork download, D43).
+ */
+@Serializable
+data class TrailsHintResponse(
+    val date: String,
+    /** The four rows gentle → strong, in the server's document order. */
+    val hints: List<TrailsHintEntryResponse> = emptyList(),
+    @SerialName("image_url") val imageUrl: String? = null,
+)
+
+/** One lightbulb hint row: a label ("Word lengths") and its reveal text. */
+@Serializable
+data class TrailsHintEntryResponse(
+    val label: String = "",
+    val answer: String = "",
+)
+
+/**
  * Latest release manifest (``GET /api/app/version``). The server answers 404
  * until a release is published — the launch update check treats that as
  * "no release yet" and skips silently (Stage B4 / D17).
@@ -253,4 +318,46 @@ fun WordleHintEntryResponse.toDomain(): WordleHintEntry = WordleHintEntry(
 fun WordleSpoilerResponse.toDomain(): WordleSpoiler = WordleSpoiler(
     word = word,
     text = text,
+)
+
+// ---------------------------------------------------------------------------
+// Trails DTO → domain mapping (T2). The puzzle maps onto the ENGINE's domain
+// types (TrailsPuzzle / TrailsAnswer / Cell in domain/game) — the engine is
+// the consumer of the board, so there is no second domain shape to translate
+// into. Malformed cell pairs ([row, col] with the wrong arity) are dropped
+// rather than crashing the parse (graceful degradation, mirrors the state
+// codecs); themes keep the server's order — it is the earned-hint order.
+// ---------------------------------------------------------------------------
+
+/** Wire ``[row, col]`` pairs → engine cells; a malformed pair is dropped. */
+private fun List<List<Int>>.toCells(): List<Cell> = mapNotNull { pair ->
+    if (pair.size == 2) Cell(pair[0], pair[1]) else null
+}
+
+fun TrailsPuzzleResponse.toDomain(): TrailsPuzzle = TrailsPuzzle(
+    date = date,
+    number = number,
+    clue = clue,
+    rows = rows,
+    crossing = TrailsAnswer(
+        word = crossing?.word ?: "",
+        cells = crossing?.let { it.cells.toCells() } ?: emptyList(),
+    ),
+    // The crossing word as shown (with spaces); absent → the letters-only word.
+    crossingDisplay = crossing?.display ?: crossing?.word ?: "",
+    themes = themes.map { TrailsAnswer(it.word, it.cells.toCells()) },
+    validWords = validWords.toSet(),
+    author = author,
+)
+
+fun TrailsHintResponse.toDomain(): TrailsHint = TrailsHint(
+    date = date,
+    // Rows keep the server's document order (gentle → strong).
+    hints = hints.map { TrailsHintEntry(label = it.label, answer = it.answer) },
+    imageUrl = imageUrl,
+)
+
+fun TrailsHintEntryResponse.toDomain(): TrailsHintEntry = TrailsHintEntry(
+    label = label,
+    answer = answer,
 )

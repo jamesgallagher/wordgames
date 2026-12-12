@@ -59,6 +59,9 @@ class RefreshTaskTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
+            db.trailsPuzzleDao(),
+            db.trailsHintDao(),
+            db.trailsGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             clock,
         )
@@ -69,6 +72,12 @@ class RefreshTaskTest {
         api.wordlePuzzleResponse = TestFixtures.wordle()
         api.wordleHintResponse = TestFixtures.wordleHint()
         api.wordleImageResponse = FakeWordGamesApi.imageBytes()
+        // T2: the refresh also covers today's Trails puzzle + hint (no artwork
+        // — the server has no trails image endpoint until S2/S3, D43). Default
+        // the Trails boundaries to online so the existing runs stay green; the
+        // Trails-path tests below override these.
+        api.trailsPuzzleResponse = TestFixtures.trails()
+        api.trailsHintResponse = TestFixtures.trailsHint()
     }
 
     @After
@@ -301,5 +310,67 @@ class RefreshTaskTest {
         assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
         assertNotNull(db.wordlePuzzleDao().getByDate("2026-12-09"))
         assertNotNull(db.wordleHintDao().getByDate("2026-12-09"))
+    }
+
+    // ------------------------------------------------------------------
+    // T2: the Trails refresh path (mirrors the other games' rules exactly —
+    // puzzle + hint only; there is no trails artwork request, the server has
+    // no trails image endpoint until S2/S3 wire the Sidekick artwork, D43).
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `trails refresh caches today's puzzle and hint when online`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        // Trails boundaries are online by default (setUp).
+
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+        // Trails puzzle + hint cached under the Melbourne date.
+        assertNotNull(db.trailsPuzzleDao().getByDate("2026-12-09"))
+        assertNotNull(db.trailsHintDao().getByDate("2026-12-09"))
+    }
+
+    @Test
+    fun `trails not yet made today (404) is success, not an error`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        api.trailsPuzzleFailure = FakeWordGamesApi.httpError(404)
+        api.trailsHintFailure = FakeWordGamesApi.httpError(404)
+
+        // The server has not made the Trails board today — not a failure worth
+        // backing off on; the periodic run tries again later.
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+        assertEquals(0, db.trailsPuzzleDao().count())
+        assertEquals(0, db.trailsHintDao().count())
+    }
+
+    @Test
+    fun `trails network failure with a cold cache asks for a retry`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        api.trailsPuzzleFailure = FakeWordGamesApi.offline()
+        api.trailsHintFailure = FakeWordGamesApi.offline()
+
+        assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
+    }
+
+    @Test
+    fun `trails served from cache asks for a retry`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        // Warm the Trails caches (online by default), then drop the network.
+        repository.loadTodayTrailsPuzzle()
+        repository.loadTodayTrailsHint()
+
+        api.trailsPuzzleFailure = FakeWordGamesApi.offline()
+        api.trailsHintFailure = FakeWordGamesApi.offline()
+
+        assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
+        assertNotNull(db.trailsPuzzleDao().getByDate("2026-12-09"))
+        assertNotNull(db.trailsHintDao().getByDate("2026-12-09"))
     }
 }

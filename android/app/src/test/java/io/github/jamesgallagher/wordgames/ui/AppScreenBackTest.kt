@@ -1,6 +1,7 @@
 package io.github.jamesgallagher.wordgames.ui
 
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +56,21 @@ class AppScreenBackTest {
         // An unknown key still navigates without crashing (D13) — a stub titled
         // with the registry name.
         assertEquals(AppScreen.GameStub("strands", "Strands"), boardFor("strands", "Strands"))
+    }
+
+    @Test
+    fun `boardFor routes the trails key to the stub until the T4 board ships`() {
+        // T2: trails is a known key (the registry lists it available=false →
+        // "Coming soon" in the menu), but its board ships in T4 — until then
+        // it routes to the stub, the minimal screen. Coming back from a
+        // hint/leaderboard only the key is known, so the title falls back to
+        // the key itself (boardFor's gameName default).
+        assertEquals(AppScreen.GameStub("trails", "Trails"), boardFor(GAME_KEY_TRAILS, "Trails"))
+        assertEquals(AppScreen.GameStub(GAME_KEY_TRAILS, GAME_KEY_TRAILS), boardFor(GAME_KEY_TRAILS))
+        // The stub is not a gameplay surface for any game (no play clock, no
+        // update-deferral gate), and Back from it leaves to the menu.
+        assertFalse(AppScreen.GameStub(GAME_KEY_TRAILS, "Trails").isGameplay(GAME_KEY_TRAILS))
+        assertEquals(AppScreen.Menu, AppScreen.GameStub(GAME_KEY_TRAILS, "Trails").backTarget())
     }
 
     @Test

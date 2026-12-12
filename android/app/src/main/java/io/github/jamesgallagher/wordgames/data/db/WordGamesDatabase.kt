@@ -144,6 +144,57 @@ data class WordleHintRevealEntity(
     val savedAt: Long,
 )
 
+// ---------------------------------------------------------------------------
+// Trails tables (T2 migration 3→4). Same discipline as the Wordle tables:
+// Trails gets its own per-date tables so the third game coexists on the same
+// Melbourne puzzle date without touching any shipped table. The puzzle/hint
+// caches store the raw server JSON verbatim (parse on read); the game-state
+// table uses the same generic opaque-JSON schema (date PK + JSON payload +
+// timestamp) — the Trails state codec (TrailsGameStateCodec) defines what goes
+// inside it. There is no trails hint-reveal table: the T2 persistence list
+// (handover/trails-data-store.md) does not include hint-screen reveal flags —
+// T5 defines that shape when the hint screen ships.
+// ---------------------------------------------------------------------------
+
+/**
+ * One cached Trails puzzle payload, keyed by the Melbourne date
+ * (``YYYY-MM-DD``). The raw server JSON is stored verbatim; parsing happens on
+ * read so unknown fields never get lost to a lossy re-encode.
+ */
+@Entity(tableName = "trails_puzzles")
+data class TrailsPuzzleEntity(
+    @PrimaryKey val date: String,
+    val rawJson: String,
+    val fetchedAt: Long,
+)
+
+/**
+ * One cached Trails hint payload (the four lightbulb rows + artwork URL),
+ * keyed by the Melbourne date. Raw server JSON stored verbatim (T5 hint
+ * screen / D7).
+ */
+@Entity(tableName = "trails_hints")
+data class TrailsHintEntity(
+    @PrimaryKey val date: String,
+    val rawJson: String,
+    val fetchedAt: Long,
+)
+
+/**
+ * Local user state (D30): the in-progress Trails game for one Melbourne date.
+ * Generic opaque-JSON schema mirroring [WordleGameStateEntity] — [stateJson]
+ * is the engine snapshot payload defined by [TrailsGameStateCodec] (found
+ * answers, bonus words, active hint, hintsUsed, bulbUsed, gaveUp, elapsedMs
+ * and the event log — see that file for the exact shape). [savedAt] is epoch
+ * millis from the injected clock.
+ */
+@Entity(tableName = "trails_game_states")
+data class TrailsGameStateEntity(
+    @PrimaryKey val date: String,
+    val stateJson: String,
+    val savedAt: Long,
+)
+
 @Dao
 interface GameDao {
 
@@ -285,6 +336,48 @@ interface WordleHintRevealDao {
     suspend fun upsert(entity: WordleHintRevealEntity): Long
 }
 
+@Dao
+interface TrailsPuzzleDao {
+
+    @Query("SELECT * FROM trails_puzzles WHERE date = :date")
+    suspend fun getByDate(date: String): TrailsPuzzleEntity?
+
+    @Query("SELECT COUNT(*) FROM trails_puzzles")
+    suspend fun count(): Int
+
+    /** Re-fetching the same date overwrites the cached payload. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TrailsPuzzleEntity): Long
+}
+
+@Dao
+interface TrailsHintDao {
+
+    @Query("SELECT * FROM trails_hints WHERE date = :date")
+    suspend fun getByDate(date: String): TrailsHintEntity?
+
+    @Query("SELECT COUNT(*) FROM trails_hints")
+    suspend fun count(): Int
+
+    /** Re-fetching the same date overwrites the cached payload. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TrailsHintEntity): Long
+}
+
+@Dao
+interface TrailsGameStateDao {
+
+    @Query("SELECT * FROM trails_game_states WHERE date = :date")
+    suspend fun getByDate(date: String): TrailsGameStateEntity?
+
+    @Query("SELECT COUNT(*) FROM trails_game_states")
+    suspend fun count(): Int
+
+    /** Saving progress for a date overwrites the previous snapshot (T2). */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TrailsGameStateEntity): Long
+}
+
 /**
  * v1 → v2 (Stage B3): adds the hint payload cache, the hint reveal flags and
  * the in-progress game state (D30). Existing v1 rows are untouched — the
@@ -335,6 +428,36 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+/**
+ * v3 → v4 (T2 — Trails app foundation): adds the three Trails tables (puzzle
+ * cache, hint cache, in-progress game state). The shipped Connections and
+ * Wordle tables are **not** re-keyed or altered (D30 migration discipline) —
+ * Trails gets its own per-date tables so a third game can coexist on the same
+ * Melbourne puzzle date. Existing v3 rows are untouched: the migration only
+ * creates new tables, so an upgraded install keeps its cached registry,
+ * puzzles, hints, reveals and game states.
+ *
+ * The SQL statements are exposed separately ([MIGRATION_3_4_STATEMENTS]) so
+ * the migration test can assert on the exact schema it applies; [migrate]
+ * runs the same statements through Room's real database handle. The payload
+ * columns are generic opaque JSON — the Trails state codec
+ * ([io.github.jamesgallagher.wordgames.data.repo.TrailsGameStateCodec]) defines
+ * what goes inside the game-state payload, not this migration. There is no
+ * trails hint-reveal table: the T2 persistence list does not include
+ * hint-screen reveal flags (T5 defines that shape when the hint screen ships).
+ */
+val MIGRATION_3_4_STATEMENTS: List<String> = listOf(
+    "CREATE TABLE IF NOT EXISTS `trails_puzzles` (`date` TEXT NOT NULL, `rawJson` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+    "CREATE TABLE IF NOT EXISTS `trails_hints` (`date` TEXT NOT NULL, `rawJson` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+    "CREATE TABLE IF NOT EXISTS `trails_game_states` (`date` TEXT NOT NULL, `stateJson` TEXT NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`date`))",
+)
+
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        MIGRATION_3_4_STATEMENTS.forEach { db.execSQL(it) }
+    }
+}
+
 @Database(
     entities = [
         GameEntity::class,
@@ -346,8 +469,11 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         WordleHintEntity::class,
         WordleGameStateEntity::class,
         WordleHintRevealEntity::class,
+        TrailsPuzzleEntity::class,
+        TrailsHintEntity::class,
+        TrailsGameStateEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class WordGamesDatabase : RoomDatabase() {
@@ -360,6 +486,9 @@ abstract class WordGamesDatabase : RoomDatabase() {
     abstract fun wordleHintDao(): WordleHintDao
     abstract fun wordleGameStateDao(): WordleGameStateDao
     abstract fun wordleHintRevealDao(): WordleHintRevealDao
+    abstract fun trailsPuzzleDao(): TrailsPuzzleDao
+    abstract fun trailsHintDao(): TrailsHintDao
+    abstract fun trailsGameStateDao(): TrailsGameStateDao
 
     companion object {
         /**

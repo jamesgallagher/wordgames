@@ -94,6 +94,27 @@ data class WordleSpoiler(
 )
 
 /**
+ * A day's Trails lightbulb hints + artwork (``GET /api/trails/{date}/hint``;
+ * T2 app foundation, hint screen lands in T5). [hints] are the four rows
+ * gentle → strong in the server's document order (plan §8.3); [imageUrl] is
+ * ``null`` when the server has no artwork for the date — the UI hides the
+ * artwork block then (never a crash), exactly like [WordleHint.imageUrl].
+ */
+data class TrailsHint(
+    val date: String,
+    /** The four lightbulb rows, gentle → strong, in the server's order. */
+    val hints: List<TrailsHintEntry>,
+    /** Artwork URL, or null when there is no artwork (hide the block). */
+    val imageUrl: String?,
+)
+
+/** One lightbulb hint row: a label ("Word lengths") and its reveal text. */
+data class TrailsHintEntry(
+    val label: String,
+    val answer: String,
+)
+
+/**
  * The latest published release (``GET /api/app/version``; Stage B4 / D17).
  * ``versionCode`` is what the launch update check compares against
  * [io.github.jamesgallagher.wordgames.BuildConfig.VERSION_CODE]; ``sha256``

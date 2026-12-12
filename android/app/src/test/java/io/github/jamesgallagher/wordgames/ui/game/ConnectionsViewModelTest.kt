@@ -97,6 +97,9 @@ class ConnectionsViewModelTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
+            db.trailsPuzzleDao(),
+            db.trailsHintDao(),
+            db.trailsGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             clock,
         )
@@ -699,6 +702,9 @@ class ConnectionsViewModelTest {
                 db.wordlePuzzleDao(),
                 db.wordleHintDao(),
                 db.wordleGameStateDao(),
+                db.trailsPuzzleDao(),
+                db.trailsHintDao(),
+                db.trailsGameStateDao(),
                 FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
                 nextDayClock,
             )

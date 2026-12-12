@@ -1,6 +1,7 @@
 package io.github.jamesgallagher.wordgames.ui
 
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 
 /**
@@ -66,6 +67,11 @@ sealed interface AppScreen {
 fun boardFor(gameKey: String, gameName: String = gameKey): AppScreen = when (gameKey) {
     GAME_KEY_CONNECTIONS -> AppScreen.Connections
     GAME_KEY_WORDLE -> AppScreen.Wordle(gameName)
+    // T2: Trails is a known key but its board ships in T4 — it routes to the
+    // stub until then (the menu shows "Coming soon" while the registry lists
+    // it available=false; T4 replaces this branch with the real screen, the
+    // single routing point W4 established for Wordle).
+    GAME_KEY_TRAILS -> AppScreen.GameStub(gameKey, gameName)
     else -> AppScreen.GameStub(gameKey, gameName)
 }
 

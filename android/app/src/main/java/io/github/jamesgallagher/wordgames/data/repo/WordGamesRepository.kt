@@ -18,12 +18,20 @@ import io.github.jamesgallagher.wordgames.data.db.WordleHintDao
 import io.github.jamesgallagher.wordgames.data.db.WordleHintEntity
 import io.github.jamesgallagher.wordgames.data.db.WordlePuzzleDao
 import io.github.jamesgallagher.wordgames.data.db.WordlePuzzleEntity
+import io.github.jamesgallagher.wordgames.data.db.TrailsGameStateDao
+import io.github.jamesgallagher.wordgames.data.db.TrailsGameStateEntity
+import io.github.jamesgallagher.wordgames.data.db.TrailsHintDao
+import io.github.jamesgallagher.wordgames.data.db.TrailsHintEntity
+import io.github.jamesgallagher.wordgames.data.db.TrailsPuzzleDao
+import io.github.jamesgallagher.wordgames.data.db.TrailsPuzzleEntity
 import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
 import io.github.jamesgallagher.wordgames.data.remote.dto.EndpointsResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
@@ -37,10 +45,13 @@ import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.Game
 import io.github.jamesgallagher.wordgames.domain.Hint
 import io.github.jamesgallagher.wordgames.domain.Puzzle
+import io.github.jamesgallagher.wordgames.domain.TrailsHint
 import io.github.jamesgallagher.wordgames.domain.WordleHint
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGameState
+import io.github.jamesgallagher.wordgames.domain.game.TrailsGameState
+import io.github.jamesgallagher.wordgames.domain.game.TrailsPuzzle
 import io.github.jamesgallagher.wordgames.domain.game.WordleGame
 import io.github.jamesgallagher.wordgames.domain.game.WordleGameState
 import io.github.jamesgallagher.wordgames.domain.puzzleDay
@@ -130,6 +141,35 @@ sealed interface WordleHintLoad {
 }
 
 /**
+ * Outcome of a Trails puzzle load for one date (T2) — mirrors
+ * [WordlePuzzleLoad] exactly (offline-first; 404 is authoritative,
+ * 429/IOException keep the cache).
+ */
+sealed interface TrailsPuzzleLoad {
+    data class Found(val puzzle: TrailsPuzzle, val fromCache: Boolean) : TrailsPuzzleLoad
+
+    /** Server answered 404: no Trails puzzle for that date has been made yet. */
+    data object NotFound : TrailsPuzzleLoad
+
+    /** Network failed and nothing is cached for that date. */
+    data class Failed(val message: String) : TrailsPuzzleLoad
+}
+
+/**
+ * Outcome of a Trails hint load for one date (T2) — mirrors [WordleHintLoad]
+ * exactly.
+ */
+sealed interface TrailsHintLoad {
+    data class Found(val hint: TrailsHint, val fromCache: Boolean) : TrailsHintLoad
+
+    /** Server answered 404: no Trails hints for that date (nothing made yet). */
+    data object NotFound : TrailsHintLoad
+
+    /** Network failed and nothing is cached for that date. */
+    data class Failed(val message: String) : TrailsHintLoad
+}
+
+/**
  * Offline-first repository (decision D7): every read tries the network first,
  * writes through to Room, and falls back to the cache on failure.
  *
@@ -149,6 +189,9 @@ class WordGamesRepository(
     private val wordlePuzzleDao: WordlePuzzleDao,
     private val wordleHintDao: WordleHintDao,
     private val wordleGameStateDao: WordleGameStateDao,
+    private val trailsPuzzleDao: TrailsPuzzleDao,
+    private val trailsHintDao: TrailsHintDao,
+    private val trailsGameStateDao: TrailsGameStateDao,
     private val artworkCache: ArtworkCache,
     private val clock: AppClock,
     /** Hour the puzzle day starts (D35), as last reported by the server. */
@@ -172,6 +215,9 @@ class WordGamesRepository(
 
     /** Wordle saves read the row they replace (W3), so they run one at a time, in order. */
     private val wordleGameLock = Mutex()
+
+    /** Trails saves read the row they replace (T2), so they run one at a time, in order. */
+    private val trailsGameLock = Mutex()
 
     /** Load the game registry: network first, cache fallback. */
     suspend fun loadGames(): GamesLoad {
@@ -463,6 +509,100 @@ class WordGamesRepository(
     }
 
     // ------------------------------------------------------------------
+    // Trails (T2): puzzle + hint, mirroring the Wordle paths exactly —
+    // offline-first (network → write-through to Room → cache fallback);
+    // 404 → NotFound (authoritative); 429/IOException → keep serving cache,
+    // never crash. There is NO trails artwork path yet: the server has no
+    // trails image endpoint until S2/S3 wire the Sidekick artwork (D43), and
+    // the hint payload's image_url is null until then — an image request
+    // would 404 by construction, so T2 fetches puzzle + hint only.
+    // ------------------------------------------------------------------
+
+    /** Today's Trails puzzle; "today" is the **Melbourne** date from the clock. */
+    suspend fun loadTodayTrailsPuzzle(): TrailsPuzzleLoad {
+        val today = today()
+        return fetchTrailsPuzzle(today) { api.trailsPuzzleToday() }
+    }
+
+    /** Trails puzzle for an explicit ``YYYY-MM-DD``. */
+    suspend fun loadTrailsPuzzle(date: String): TrailsPuzzleLoad =
+        fetchTrailsPuzzle(date) { api.trailsPuzzle(date) }
+
+    private suspend fun fetchTrailsPuzzle(
+        date: String,
+        call: suspend () -> TrailsPuzzleResponse,
+    ): TrailsPuzzleLoad {
+        return try {
+            val response = call()
+            trailsPuzzleDao.upsert(response.toEntity(clock.now().toEpochMilli()))
+            TrailsPuzzleLoad.Found(response.toDomain(), fromCache = false)
+        } catch (e: HttpException) {
+            if (e.code() == HTTP_NOT_FOUND) {
+                // 404 is authoritative — the server has not made this date.
+                TrailsPuzzleLoad.NotFound
+            } else {
+                // 429 and everything else: keep serving cache, do not crash.
+                cachedTrailsPuzzleOr(date, e)
+            }
+        } catch (e: IOException) {
+            cachedTrailsPuzzleOr(date, e)
+        }
+    }
+
+    private suspend fun cachedTrailsPuzzleOr(date: String, cause: Exception): TrailsPuzzleLoad {
+        val cached = trailsPuzzleDao.getByDate(date) ?: return TrailsPuzzleLoad.Failed(
+            cause.message ?: "network error",
+        )
+        return try {
+            val parsed = WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(cached.rawJson)
+            TrailsPuzzleLoad.Found(parsed.toDomain(), fromCache = true)
+        } catch (e: Exception) {
+            TrailsPuzzleLoad.Failed("cached trails puzzle for $date could not be decoded")
+        }
+    }
+
+    /** Today's Trails hints; "today" is the **Melbourne** date from the clock. */
+    suspend fun loadTodayTrailsHint(): TrailsHintLoad {
+        val today = today()
+        return fetchTrailsHint(today) { api.trailsHint(today) }
+    }
+
+    /** Trails hints for an explicit ``YYYY-MM-DD``. */
+    suspend fun loadTrailsHint(date: String): TrailsHintLoad =
+        fetchTrailsHint(date) { api.trailsHint(date) }
+
+    private suspend fun fetchTrailsHint(
+        date: String,
+        call: suspend () -> TrailsHintResponse,
+    ): TrailsHintLoad {
+        return try {
+            val response = call()
+            trailsHintDao.upsert(response.toEntity(clock.now().toEpochMilli()))
+            TrailsHintLoad.Found(response.toDomain(), fromCache = false)
+        } catch (e: HttpException) {
+            if (e.code() == HTTP_NOT_FOUND) {
+                TrailsHintLoad.NotFound
+            } else {
+                cachedTrailsHintOr(date, e)
+            }
+        } catch (e: IOException) {
+            cachedTrailsHintOr(date, e)
+        }
+    }
+
+    private suspend fun cachedTrailsHintOr(date: String, cause: Exception): TrailsHintLoad {
+        val cached = trailsHintDao.getByDate(date) ?: return TrailsHintLoad.Failed(
+            cause.message ?: "network error",
+        )
+        return try {
+            val parsed = WordGamesJson.json.decodeFromString<TrailsHintResponse>(cached.rawJson)
+            TrailsHintLoad.Found(parsed.toDomain(), fromCache = true)
+        } catch (e: Exception) {
+            TrailsHintLoad.Failed("cached trails hints for $date could not be decoded")
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Local user state (D30): hint reveals + in-progress game, per date
     // ------------------------------------------------------------------
 
@@ -572,6 +712,54 @@ class WordGamesRepository(
                 date = date,
                 stateJson = WordGamesJson.json.encodeToString(
                     SavedWordleGameState.serializer(),
+                    saved,
+                ),
+                savedAt = clock.now().toEpochMilli(),
+            ),
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Trails local user state (T2 / D30): the in-progress Trails game, per
+    // date — mirrors the Wordle saved-game pattern exactly (opaque JSON
+    // payload in trails_game_states; the resultSubmitted flag is kept from the
+    // row being replaced so a finished game is sent to the leaderboard once).
+    // The leaderboard submit seam (with its mark-submitted step) lands with
+    // the end-of-game flow in T5 — exactly as W3 closed W2's dormant Wordle
+    // seam; until then an unknown game key submits nothing.
+    // ------------------------------------------------------------------
+
+    /** The persisted in-progress Trails game for [date], or null when none exists. */
+    suspend fun loadTrailsGame(date: String): SavedTrailsGameState? {
+        val stored = trailsGameStateDao.getByDate(date) ?: return null
+        return runCatching {
+            WordGamesJson.json.decodeFromString(SavedTrailsGameState.serializer(), stored.stateJson)
+        }.getOrNull()
+    }
+
+    /**
+     * Persists the Trails engine snapshot for [date] with the play time so far
+     * (D35); whether the result already reached the leaderboard is kept from
+     * the row being replaced (mirrors [saveWordleGame]). Transient engine
+     * state (the path being traced, the last submission's feedback) is dropped
+     * by [TrailsGameState.toSaved] — a restore never resurrects a flash.
+     */
+    suspend fun saveTrailsGame(date: String, state: TrailsGameState, elapsedMs: Long = 0) {
+        trailsGameLock.withLock {
+            val submitted = loadTrailsGame(date)?.resultSubmitted ?: false
+            writeSavedTrails(
+                date,
+                state.toSaved().copy(elapsedMs = elapsedMs, resultSubmitted = submitted),
+            )
+        }
+    }
+
+    private suspend fun writeSavedTrails(date: String, saved: SavedTrailsGameState) {
+        trailsGameStateDao.upsert(
+            TrailsGameStateEntity(
+                date = date,
+                stateJson = WordGamesJson.json.encodeToString(
+                    SavedTrailsGameState.serializer(),
                     saved,
                 ),
                 savedAt = clock.now().toEpochMilli(),
@@ -774,6 +962,21 @@ private fun WordleHintResponse.toEntity(fetchedAt: Long): WordleHintEntity = Wor
     // Store the wire payload verbatim: the clues, spoiler and artwork URL
     // survive cache round-trips exactly as the server sent them.
     rawJson = WordGamesJson.json.encodeToString(WordleHintResponse.serializer(), this),
+    fetchedAt = fetchedAt,
+)
+
+private fun TrailsPuzzleResponse.toEntity(fetchedAt: Long): TrailsPuzzleEntity = TrailsPuzzleEntity(
+    date = date,
+    // Store the wire payload verbatim: unknown fields survive cache round-trips.
+    rawJson = WordGamesJson.json.encodeToString(TrailsPuzzleResponse.serializer(), this),
+    fetchedAt = fetchedAt,
+)
+
+private fun TrailsHintResponse.toEntity(fetchedAt: Long): TrailsHintEntity = TrailsHintEntity(
+    date = date,
+    // Store the wire payload verbatim: the four rows (including a null
+    // image_url) survive cache round-trips exactly as the server sent them.
+    rawJson = WordGamesJson.json.encodeToString(TrailsHintResponse.serializer(), this),
     fetchedAt = fetchedAt,
 )
 

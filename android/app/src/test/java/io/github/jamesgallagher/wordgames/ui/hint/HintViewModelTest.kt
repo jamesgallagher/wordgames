@@ -89,6 +89,9 @@ class HintViewModelTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
+            db.trailsPuzzleDao(),
+            db.trailsHintDao(),
+            db.trailsGameStateDao(),
             // The artwork cache runs on the test dispatcher, so its file work
             // is drained by advanceUntilIdle() instead of a real IO thread.
             FileArtworkCache(context.filesDir, mainDispatcherRule.testDispatcher),

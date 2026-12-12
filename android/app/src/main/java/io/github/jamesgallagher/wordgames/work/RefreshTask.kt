@@ -4,6 +4,8 @@ import io.github.jamesgallagher.wordgames.data.repo.ArtworkLoad
 import io.github.jamesgallagher.wordgames.data.repo.GamesLoad
 import io.github.jamesgallagher.wordgames.data.repo.HintLoad
 import io.github.jamesgallagher.wordgames.data.repo.PuzzleLoad
+import io.github.jamesgallagher.wordgames.data.repo.TrailsHintLoad
+import io.github.jamesgallagher.wordgames.data.repo.TrailsPuzzleLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordleHintLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordlePuzzleLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
@@ -25,7 +27,9 @@ sealed interface RefreshOutcome {
  *
  * Stage B3 extends the refresh to **today's hints + artwork** alongside the
  * registry and puzzle (D7). W2 extends it to **today's Wordle puzzle + hint +
- * artwork** as well, mirroring the Connections rules exactly. For both games:
+ * artwork** as well, mirroring the Connections rules exactly. T2 extends it to
+ * **today's Trails puzzle + hint** (no artwork: the server has no trails image
+ * endpoint until S2/S3 wire the Sidekick artwork, D43). For all games:
  * - a 404 for today (puzzle, hints or artwork) is *not* a failure — the
  *   server has not scraped today yet; success, the periodic run retries later;
  * - served-from-cache or cold-cache failure → [RefreshOutcome.Retry].
@@ -61,6 +65,14 @@ class RefreshTask(
             null
         }
 
+        // T2: today's Trails puzzle + hint. NO artwork request: the server has
+        // no trails image endpoint until S2/S3 wire the Sidekick artwork
+        // (D43), and the hint payload's image_url is null until then — an
+        // image request would 404 by construction. The 404/degraded/failed
+        // rules mirror the other games exactly.
+        val trailsPuzzle = repository.loadTodayTrailsPuzzle()
+        val trailsHint = repository.loadTodayTrailsHint()
+
         val networkDegraded =
             (games is GamesLoad.Loaded && games.fromCache) ||
                 (puzzle is PuzzleLoad.Found && puzzle.fromCache) ||
@@ -68,7 +80,9 @@ class RefreshTask(
                 (artwork is ArtworkLoad.Found && artwork.fromCache) ||
                 (wordlePuzzle is WordlePuzzleLoad.Found && wordlePuzzle.fromCache) ||
                 (wordleHint is WordleHintLoad.Found && wordleHint.fromCache) ||
-                (wordleArtwork is ArtworkLoad.Found && wordleArtwork.fromCache)
+                (wordleArtwork is ArtworkLoad.Found && wordleArtwork.fromCache) ||
+                (trailsPuzzle is TrailsPuzzleLoad.Found && trailsPuzzle.fromCache) ||
+                (trailsHint is TrailsHintLoad.Found && trailsHint.fromCache)
         val failed =
             games is GamesLoad.Failed ||
                 puzzle is PuzzleLoad.Failed ||
@@ -76,7 +90,9 @@ class RefreshTask(
                 artwork is ArtworkLoad.Failed ||
                 wordlePuzzle is WordlePuzzleLoad.Failed ||
                 wordleHint is WordleHintLoad.Failed ||
-                wordleArtwork is ArtworkLoad.Failed
+                wordleArtwork is ArtworkLoad.Failed ||
+                trailsPuzzle is TrailsPuzzleLoad.Failed ||
+                trailsHint is TrailsHintLoad.Failed
 
         return when {
             // A 404 for today is *not* a failure: the server has not scraped

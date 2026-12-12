@@ -16,3 +16,11 @@ const val GAME_KEY_CONNECTIONS: String = "connections"
 
 /** Wordle — the second game (W1b server, W2 app foundation). */
 const val GAME_KEY_WORDLE: String = "wordle"
+
+/**
+ * Trails — the third game (D42/D43 server; T2 app foundation). Listed in the
+ * server registry as `available: false` ("Coming soon" in the menu) until the
+ * app screens ship (T4/T5); the key already routes (stub board) and carries
+ * the data layer.
+ */
+const val GAME_KEY_TRAILS: String = "trails"

@@ -65,6 +65,9 @@ class WordleRepositoryTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
+            db.trailsPuzzleDao(),
+            db.trailsHintDao(),
+            db.trailsGameStateDao(),
             FileArtworkCache(context.filesDir),
             clock,
         )

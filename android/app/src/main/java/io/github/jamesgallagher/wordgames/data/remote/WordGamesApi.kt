@@ -5,6 +5,8 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
@@ -77,6 +79,30 @@ interface WordGamesApi {
      */
     @GET("api/wordle/{date}/image")
     suspend fun wordleHintImage(@Path("date") date: String): ResponseBody
+
+    // -- Trails (T1d server / T2 app foundation) ------------------------------
+    // Kept on this single interface so the one FakeWordGamesApi boundary covers
+    // every HTTP call the app makes (AGENTS.md D26). Shapes mirror
+    // ``server/app/trails/api.py`` exactly. There is deliberately NO trails
+    // image endpoint yet: the hint payload's ``image_url`` is null until S2/S3
+    // wire the Sidekick artwork download (D43), so T2 fetches puzzle + hint
+    // only — an image request would 404 by construction.
+
+    /** Today's Trails puzzle on the server's Melbourne clock; 404 until made. */
+    @GET("api/trails/today")
+    suspend fun trailsPuzzleToday(): TrailsPuzzleResponse
+
+    /** Trails puzzle for an explicit ``YYYY-MM-DD``; 404 when missing. */
+    @GET("api/trails/{date}")
+    suspend fun trailsPuzzle(@Path("date") date: String): TrailsPuzzleResponse
+
+    /**
+     * The four Trails lightbulb rows + artwork URL for a date; 404 missing.
+     * [TrailsHintResponse.imageUrl] is null until the server has artwork for
+     * the date (no artwork → the hint screen hides the block).
+     */
+    @GET("api/trails/{date}/hint")
+    suspend fun trailsHint(@Path("date") date: String): TrailsHintResponse
 
     /**
      * Latest release manifest (server contract: ``GET /api/app/version`` →

@@ -4,6 +4,8 @@ import io.github.jamesgallagher.wordgames.data.WordGamesJson
 import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
@@ -59,6 +61,21 @@ object TestFixtures {
 
     /** Raw Wordle hint JSON text, for cache round-trip assertions. */
     fun wordleHintRaw(): String = json("wordle-hint-2026-12-09.json")
+
+    /** Trails puzzle payload (T1d server shape: date, number, clue, rows,
+     *  crossing/themes with cell paths, valid_words, author). */
+    fun trails(): TrailsPuzzleResponse =
+        WordGamesJson.json.decodeFromString(json("trails-2026-12-09.json"))
+
+    /** Raw Trails puzzle JSON text, for cache round-trip assertions. */
+    fun trailsRaw(): String = json("trails-2026-12-09.json")
+
+    /** Trails hint payload: the four lightbulb rows + (null) artwork URL. */
+    fun trailsHint(): TrailsHintResponse =
+        WordGamesJson.json.decodeFromString(json("trails-hint-2026-12-09.json"))
+
+    /** Raw Trails hint JSON text, for cache round-trip assertions. */
+    fun trailsHintRaw(): String = json("trails-hint-2026-12-09.json")
 
     /** Latest release manifest (``GET /api/app/version``; Stage B4). */
     fun appVersion(): VersionResponse =
