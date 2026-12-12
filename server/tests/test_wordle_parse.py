@@ -30,7 +30,7 @@ def test_parse_wordle_fixture():
     assert parsed.solution == "ZILCH"  # stored UPPERCASE
     assert parsed.puzzle_number == 2001  # days_since_launch
     assert parsed.nyt_id == 2383
-    assert parsed.editor == "Tracy Bennett"
+    assert parsed.editor == "Sam"
 
 
 def test_parse_wordle_rejects_non_five_letter_solution():

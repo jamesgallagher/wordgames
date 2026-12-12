@@ -40,7 +40,7 @@ def _wordle_payload(print_date: str = "2026-12-11") -> dict:
         "solution": "zilch",
         "print_date": print_date,
         "days_since_launch": 2001,
-        "editor": "Tracy Bennett",
+        "editor": "Sam",
     }
 
 
@@ -202,7 +202,7 @@ async def test_scrape_wordle_date_writes_then_updates(session_factory, tmp_path)
         assert row.solution == "ZILCH"
         assert row.puzzle_number == 2001
         assert row.nyt_id == 2383
-        assert row.editor == "Tracy Bennett"
+        assert row.editor == "Sam"
         assert row.artwork_rendition == "mediumSquareAt3X"
         assert row.artwork_credit == "Iryna Korshak"
         hints = json.loads(row.hints_json)
