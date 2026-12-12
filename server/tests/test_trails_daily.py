@@ -1,11 +1,13 @@
-"""Trails theme bank + daily queue (card T1c).
+"""Trails theme bank + daily puzzle generation (card T1c; card S2).
 
 Real temp-file SQLite, real generator, real seed file; only the mailer and
-the clock are faked (D26).
+the clock are faked (D26). The 7-day top-up QUEUE is retired (S2, D43 §6):
+``ensure_day`` is the on-demand path (API + the daily job's trails
+fallback), and the low-bank signal is ``check_fallback_bank``.
 """
 
 import json
-from datetime import date, datetime, timezone
+from datetime import date
 
 import pytest
 from sqlalchemy import select
@@ -14,14 +16,6 @@ from app import jobs, models
 from app.trails import daily, generator
 
 DAY = date(2026, 12, 20)
-
-
-class CapturingMailer:
-    def __init__(self):
-        self.sent = []
-
-    async def send_alert(self, to, subject, text):
-        self.sent.append((to, subject, text))
 
 
 async def themes(session_factory):
@@ -85,38 +79,48 @@ async def test_import_is_idempotent_and_keeps_admin_edits(session_factory):
     assert {t.source for t in rows.values()} == {"seed"}
 
 
-# --- queue -------------------------------------------------------------------
+# --- on-demand day generation (the fallback path; the queue is retired, S2) ------
 
 
-async def test_top_up_queues_a_week_and_never_replaces_a_day(session_factory):
-    report = await daily.top_up(session_factory, DAY)
-    assert report.created == [f"2026-12-{d}" for d in range(20, 27)]
-    assert not report.failed and not report.reused
+async def test_ensure_day_creates_once_and_never_replaces_a_day(session_factory):
+    async with session_factory() as s:
+        await daily.import_seed_themes(s)
+        first = await daily.ensure_day(s, DAY)
+    assert first.created and not first.reused
     rows = await puzzles(session_factory)
-    assert [p.number for p in rows] == list(range(1, 8))
-    assert len({p.theme_slug for p in rows}) == 7
-    first = rows[0]
-    board = json.loads(first.board_json)
+    assert len(rows) == 1 and rows[0].number == 1
+    assert rows[0].source == "generated"  # the default: fallback rows are generated
+    board = json.loads(rows[0].board_json)
     assert len(board["rows"]) == 8 and board["valid_words"]
-    assert [h["label"] for h in json.loads(first.hints_json)][0] == "The theme"
+    assert [h["label"] for h in json.loads(rows[0].hints_json)][0] == "The theme"
     used = {t.slug: t.last_used for t in await themes(session_factory) if t.last_used}
-    assert used[first.theme_slug] == "2026-12-20"
+    assert used[rows[0].theme_slug] == "2026-12-20"
 
-    # Freeze: an existing day is never regenerated, even if its row changed.
+    # Freeze: a second call never replaces the day, even if its row changed.
     async with session_factory() as s:
         row = (await s.execute(select(models.TrailsPuzzle).where(
             models.TrailsPuzzle.puzzle_date == "2026-12-20"))).scalar_one()
         row.board_json = '{"frozen": true}'
         await s.commit()
-    again = await daily.top_up(session_factory, date(2026, 12, 21))
-    assert again.created == ["2026-12-27"]
-    rows = await puzzles(session_factory)
-    assert rows[0].board_json == '{"frozen": true}'
-    assert rows[-1].number == 8
+        again = await daily.ensure_day(s, DAY)
+    assert not again.created
+    assert (await puzzles(session_factory))[0].board_json == '{"frozen": true}'
 
 
-async def test_same_day_and_theme_give_the_same_board(session_factory, tmp_path):
-    await daily.top_up(session_factory, DAY, days=1)
+async def test_ensure_day_keeps_a_given_number(session_factory):
+    """The daily job's fallback passes the computed NYT-style number; the
+    generator's default (max+1) must NOT override it."""
+    async with session_factory() as s:
+        await daily.import_seed_themes(s)
+        result = await daily.ensure_day(s, DAY, number=1011)
+    assert result.created
+    assert (await puzzles(session_factory))[0].number == 1011
+
+
+async def test_same_day_and_theme_give_the_same_board(session_factory):
+    async with session_factory() as s:
+        await daily.import_seed_themes(s)
+        await daily.ensure_day(s, DAY)
     first = (await puzzles(session_factory))[0]
     theme = next(t for t in await themes(session_factory) if t.slug == first.theme_slug)
     again = generator.generate_any(daily.theme_from_row(theme), "2026-12-20")
@@ -134,8 +138,9 @@ async def test_family_themes_go_first_and_inactive_themes_never(session_factory)
     assert not reused
     assert chosen[0].slug == "family-ready"
     assert {"family-retired", "family-draft"}.isdisjoint(c.slug for c in chosen)
-    report = await daily.top_up(session_factory, DAY, days=1)
-    assert report.days[0].theme == "family-ready"
+    async with session_factory() as s:
+        result = await daily.ensure_day(s, DAY)
+    assert result.theme == "family-ready"
     board = json.loads((await puzzles(session_factory))[0].board_json)
     assert board["author"] == "Sam"
 
@@ -172,54 +177,50 @@ async def test_no_ready_themes_is_an_error_not_a_crash(session_factory):
     assert not result.created and "broken" in result.error
 
 
-# --- alerts + scheduling -----------------------------------------------------
+# --- low-bank health signal + scheduling (S2: the top-up job is retired) ---------
 
 
-def test_alert_text():
-    healthy = daily.TopUpReport(days=[daily.DayResult("2026-12-20", created=True)],
-                                fresh_themes_left=40)
-    assert daily.alert_text(healthy) is None
-    low = daily.TopUpReport(fresh_themes_left=3)
-    assert "Only 3 fresh themes" in daily.alert_text(low)
-    broken = daily.TopUpReport(days=[daily.DayResult("2026-12-20", error="boom")],
-                               fresh_themes_left=40)
-    assert "No puzzle for 2026-12-20: boom" in daily.alert_text(broken)
+def test_bank_alert_text():
+    # Healthy: at or above the threshold, no alert.
+    assert daily.bank_alert_text(daily.LOW_BANK) is None
+    assert daily.bank_alert_text(40) is None
+    # Low: fallback-readiness wording (not queueing).
+    text = daily.bank_alert_text(3)
+    assert text is not None
+    assert "only 3 fresh theme" in text
+    assert "fallback" in text
+    assert str(daily.LOW_BANK) in text
 
 
-async def test_run_top_up_uses_the_puzzle_day_and_alerts_when_low(session_factory, make_settings):
+async def test_check_fallback_bank_imports_seeds_and_counts_fresh(session_factory):
+    fresh, text = await daily.check_fallback_bank(session_factory, DAY)
+    assert fresh == 60 and text is None
+    # Idempotent: the seed bank is never imported twice, still healthy.
+    fresh, text = await daily.check_fallback_bank(session_factory, DAY)
+    assert fresh == 60 and text is None
+
+
+async def test_check_fallback_bank_alerts_when_few_fresh_themes(session_factory):
     async with session_factory() as s:
         await daily.import_seed_themes(s)
+        kept = 0
         for row in (await s.execute(select(models.TrailsTheme))).scalars():
-            if row.slug not in {"beach", "pets", "fruit", "trees", "birds", "snow", "ocean", "pizza", "post"}:
-                row.status = "retired"
+            if kept < 2:
+                kept += 1
+                continue
+            row.status = "retired"
         await s.commit()
-    mailer = CapturingMailer()
-    settings = make_settings(admin_email="admin@example.com")
-    # 02:00 Melbourne on 21 Dec is still the 20 Dec puzzle day (scrape hour 3).
-    clock = lambda: datetime(2026, 12, 20, 15, 0, tzinfo=timezone.utc)  # noqa: E731
-    report = await daily.run_top_up(session_factory, mailer, settings, clock=clock)
-    assert report.days[0].day == "2026-12-20"
-    assert report.fresh_themes_left == 2
-    (to, subject, text), = mailer.sent
-    assert to == "admin@example.com" and "Trails" in subject
-    assert "Only 2 fresh themes" in text
+    fresh, text = await daily.check_fallback_bank(session_factory, DAY)
+    assert fresh == 2  # retired slugs are never re-imported
+    assert text is not None and "only 2 fresh theme" in text
 
 
-async def test_run_top_up_sends_nothing_when_healthy(session_factory, make_settings):
-    mailer = CapturingMailer()
-    clock = lambda: datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc)  # noqa: E731
-    await daily.run_top_up(session_factory, mailer, make_settings(), clock=clock)
-    assert mailer.sent == []
-
-
-def test_scheduler_runs_the_top_up_after_the_scrape(make_settings):
+def test_scheduler_has_no_trails_top_up_job(make_settings):
+    """S2 (D43 §6): the 7-day top-up job is retired — the scheduler holds
+    only the daily scrape (trails is part of ``jobs.GAMES`` now)."""
     settings = make_settings()
     kwargs = {"session_factory": object(), "client": object(), "mailer": object(),
               "settings": settings}
     scheduler = jobs.build_scheduler(settings, job_kwargs=kwargs)
-    trails = scheduler.get_job("trails-top-up")
-    assert trails is not None
-    fields = {f.name: str(f) for f in trails.trigger.fields}
-    assert fields["hour"] == str(settings.scrape_hour) and fields["minute"] == "5"
-    assert set(trails.kwargs) == {"session_factory", "mailer", "settings"}
-    assert scheduler.get_jobs()[0].id == "daily-scrape"
+    assert scheduler.get_job("trails-top-up") is None
+    assert [job.id for job in scheduler.get_jobs()] == ["daily-scrape"]

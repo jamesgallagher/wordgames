@@ -50,13 +50,18 @@ def _mock_client() -> httpx.AsyncClient:
 
     W1b: serves BOTH games for the fixture date — Connections (puzzle JSON +
     companion + artwork) and Wordle (svc JSON pinned to the fixture date +
-    the recorded Wordle Review + its artwork).
+    the recorded Wordle Review + its artwork). S2: Trails joins the daily
+    job, so the Strands svc JSON (pinned to the fixture date) + the recorded
+    Sidekick article + its artwork are served too.
     """
     from datetime import date as _date
+
+    from app import strands
 
     puzzle_bytes = (FIXTURES / "connections-2026-12-09.json").read_bytes()
     companion_bytes = (FIXTURES / "companion-2026-12-09.html").read_bytes()
     review_bytes = (FIXTURES / "wordle-review-2001.html").read_bytes()
+    sidekick_bytes = (FIXTURES / "strands-sidekick-1014.html").read_bytes()
     artwork_url = scraper.parse_companion(companion_bytes.decode("utf-8")).artwork_url
     wordle_artwork_url = wordle.parse_wordle_review(review_bytes.decode("utf-8")).artwork_url
     fixture_date = _date(2026, 12, 9)
@@ -72,6 +77,12 @@ def _mock_client() -> httpx.AsyncClient:
             "editor": "Sam",
         }
     ).encode("utf-8")
+    # The recorded Strands fixture is for 2026-12-12; pin ``printDate`` the
+    # same way (board + placeholder credits unchanged).
+    strands_payload = json.loads(
+        (FIXTURES / "strands-2026-12-12.json").read_text(encoding="utf-8")
+    )
+    strands_payload["printDate"] = fixture_date.isoformat()
     routes = {
         scraper.puzzle_url(fixture_date): (200, puzzle_bytes),
         scraper.companion_url(fixture_date, scraper.companion_number(fixture_date)): (
@@ -82,10 +93,23 @@ def _mock_client() -> httpx.AsyncClient:
         wordle.wordle_puzzle_url(fixture_date): (200, wordle_payload),
         wordle.wordle_review_url(2001, fixture_date): (200, review_bytes),
         wordle_artwork_url: (200, JPEG_BYTES),
+        strands.strands_puzzle_url(fixture_date): (
+            200,
+            json.dumps(strands_payload).encode("utf-8"),
+        ),
+        strands.sidekick_url(strands.puzzle_number(fixture_date), fixture_date): (
+            200,
+            sidekick_bytes,
+        ),
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
-        status, body = routes.get(str(request.url), (404, b"not found"))
+        url = str(request.url)
+        # Sidekick artwork download: the recorded article's artwork URLs all
+        # carry "strands-art" (S1 fixture rule).
+        if "strands-art" in url:
+            return httpx.Response(200, content=JPEG_BYTES)
+        status, body = routes.get(url, (404, b"not found"))
         return httpx.Response(status, content=body)
 
     from app import http as http_module
@@ -418,8 +442,8 @@ async def test_manual_trigger_scrapes_fixture_and_writes_scrape_run(admin_env):
         "/admin/scrape", data={"csrf_token": csrf, "date": PUZZLE_DATE}
     )
     assert response.status_code == 303
-    # W1b: success only when NO game failed — both fixtures are served, so
-    # both games succeed.
+    # W1b/S2: success only when NO game failed — all three fixture sets are
+    # served (Connections + Wordle + Strands), so all games succeed.
     assert response.headers["location"] == f"/admin?result=success&date={PUZZLE_DATE}"
 
     # A ScrapeRun row PER GAME was written (real DB), and both puzzles
@@ -435,8 +459,8 @@ async def test_manual_trigger_scrapes_fixture_and_writes_scrape_run(admin_env):
             await session.execute(select(models.WordlePuzzle))
         ).scalar_one_or_none()
     by_game = {run.game: run for run in runs}
-    assert set(by_game) == {"connections", "wordle"}
-    for game in ("connections", "wordle"):
+    assert set(by_game) == {"connections", "wordle", "trails"}
+    for game in ("connections", "wordle", "trails"):
         run = by_game[game]
         assert run.status == "success"
         assert run.attempts == 1
@@ -447,6 +471,14 @@ async def test_manual_trigger_scrapes_fixture_and_writes_scrape_run(admin_env):
     assert wordle_row is not None
     assert wordle_row.solution == "ZILCH"
     assert wordle_row.puzzle_number == 2001
+    # S2: the Strands scrape persisted too (real DB).
+    async with admin_env.state.session_factory() as session:
+        trails_row = (
+            await session.execute(select(models.TrailsPuzzle))
+        ).scalar_one_or_none()
+    assert trails_row is not None
+    assert trails_row.puzzle_date == PUZZLE_DATE
+    assert trails_row.source == "nyt"
 
     # The dashboard now shows the per-game runs + puzzle summaries.
     response = await admin_env.client.get("/admin")
@@ -496,8 +528,8 @@ async def test_manual_trigger_default_date_is_puzzle_day(admin_env):
 
     async with admin_env.state.session_factory() as session:
         runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
-    # W1b: both games ran for the puzzle-day target.
-    assert {run.game for run in runs} == {"connections", "wordle"}
+    # W1b/S2: all three games ran for the puzzle-day target.
+    assert {run.game for run in runs} == {"connections", "wordle", "trails"}
     for run in runs:
         assert run.puzzle_date == PUZZLE_DATE
         assert run.status == "success"
@@ -535,12 +567,12 @@ async def test_manual_trigger_default_date_before_roll_targets_previous_day(admi
     assert response.status_code == 303
     assert response.headers["location"] == f"/admin?result=success&date={PUZZLE_DATE}"
 
-    # The ScrapeRun rows (real DB) and both puzzles carry the PUZZLE day.
+    # The ScrapeRun rows (real DB) and all puzzles carry the PUZZLE day.
     async with admin_env.state.session_factory() as session:
         runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
         puzzle = (await session.execute(select(models.Puzzle))).scalar_one_or_none()
         wordle_row = (await session.execute(select(models.WordlePuzzle))).scalar_one_or_none()
-    assert {run.game for run in runs} == {"connections", "wordle"}
+    assert {run.game for run in runs} == {"connections", "wordle", "trails"}
     for run in runs:
         assert run.puzzle_date == PUZZLE_DATE
         assert run.status == "success"
@@ -583,9 +615,9 @@ async def test_manual_trigger_default_date_at_roll_targets_new_day(admin_env):
 
     async with admin_env.state.session_factory() as session:
         runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
-    # W1b: BOTH games were attempted for the rolled-over target.
+    # W1b/S2: ALL games were attempted for the rolled-over target.
     by_game = {run.game: run for run in runs}
-    assert set(by_game) == {"connections", "wordle"}
+    assert set(by_game) == {"connections", "wordle", "trails"}
     for run in runs:
         assert run.puzzle_date == "2026-12-10"
         assert run.status == "failed"
@@ -611,9 +643,9 @@ async def test_manual_trigger_failure_records_failed_run_and_redirect(admin_env)
 
     async with admin_env.state.session_factory() as session:
         runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
-    # W1b: BOTH games were attempted and both failed for the unavailable date.
+    # W1b/S2: ALL games were attempted and all failed for the unavailable date.
     by_game = {run.game: run for run in runs}
-    assert set(by_game) == {"connections", "wordle"}
+    assert set(by_game) == {"connections", "wordle", "trails"}
     assert by_game["connections"].puzzle_date == UNAVAILABLE_DATE
     assert by_game["connections"].status == "failed"
     # Every configured attempt was made (retry delays are pinned to 0).
@@ -625,6 +657,13 @@ async def test_manual_trigger_failure_records_failed_run_and_redirect(admin_env)
     assert by_game["wordle"].attempts == admin_env.settings.scrape_max_attempts
     assert by_game["wordle"].error
     assert "wordle fetch failed" in by_game["wordle"].error
+    # S2: trails failed the same way (and its fallback found no themes — the
+    # bank check imports the seed bank only AFTER the games ran).
+    assert by_game["trails"].puzzle_date == UNAVAILABLE_DATE
+    assert by_game["trails"].status == "failed"
+    assert by_game["trails"].attempts == admin_env.settings.scrape_max_attempts
+    assert by_game["trails"].error
+    assert "strands fetch failed" in by_game["trails"].error
 
     # The dashboard's failure outcome is what the redirect points at.
     response = await admin_env.client.get(

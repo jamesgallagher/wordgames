@@ -1,20 +1,25 @@
-"""Trails public API + admin pages (card T1d).
+"""Trails public API + admin pages (card T1d; card S2).
 
 Reuses the Stage A4b admin harness: real temp SQLite, real OTP sign-in,
 real CSRF; the clock is pinned after sign-in so "today" is deterministic.
+S2: the top-up UI is retired (the theme bank is the on-demand fallback),
+the page shows the trails scrape status, and the hint payload serves a
+scraped day's Sidekick artwork (review N2).
 """
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 
 from app import models
+from app.trails import daily
 from test_admin import _csrf_from_page, _sign_in, admin_env  # noqa: F401 (fixture)
 
 # 12:00 Melbourne on 20 Dec 2026 -> puzzle day 2026-12-20.
 NOON_20_DEC = datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc)
+TODAY = date(2026, 12, 20)
 
 
 async def signed_in(env):
@@ -67,10 +72,73 @@ async def test_hint_payload_matches_the_wordle_shape(admin_env):
     env.state.clock = lambda: NOON_20_DEC
     board = (await env.client.get("/api/trails/today")).json()
     hint = (await env.client.get("/api/trails/2026-12-20/hint")).json()
+    # A generated fallback day has no Sidekick artwork: image_url stays null.
     assert hint["date"] == "2026-12-20" and hint["image_url"] is None
     labels = [h["label"] for h in hint["hints"]]
     assert labels == ["The theme", "Crossing word", "Word lengths", "First letters"]
     assert hint["hints"][1]["answer"] == board["crossing"]["display"]
+    # …and the image route 404s for it.
+    assert (await env.client.get("/api/trails/2026-12-20/image")).status_code == 404
+
+
+async def test_hint_image_url_and_file_for_a_scraped_day(admin_env):
+    """S2 review N2: a scraped (NYT) day's hint screen gets its Sidekick
+    artwork — ``image_url`` points at the image route, which serves the
+    stored file (mirroring the Wordle hint payload rule)."""
+    env = await signed_in(admin_env)
+    image_path = env.images_dir / "12strands-art-1225-mediumSquareAt3X.jpg"
+    image_path.parent.mkdir(parents=True, exist_ok=True)
+    image_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF\xff\xd9" + b"\x00" * 32
+    image_path.write_bytes(image_bytes)
+    async with env.state.session_factory() as s:
+        s.add(
+            models.TrailsPuzzle(
+                puzzle_date="2026-12-20",
+                number=1011,
+                theme_slug="nyt",
+                board_json="{}",
+                hints_json=json.dumps(
+                    [{"label": "Word count", "answer": "6 theme words plus the crossing word"}]
+                ),
+                seed="2026-12-20",
+                generator_version=0,
+                source="nyt",
+                artwork_path=str(image_path),
+                artwork_rendition="mediumSquareAt3X",
+            )
+        )
+        await s.commit()
+
+    hint = (await env.client.get("/api/trails/2026-12-20/hint")).json()
+    assert hint["image_url"] == "/api/trails/2026-12-20/image"
+    response = await env.client.get("/api/trails/2026-12-20/image")
+    assert response.status_code == 200
+    assert response.content == image_bytes
+
+
+async def test_hint_image_url_null_when_artwork_file_missing(admin_env):
+    """The Wordle rule: ``image_url`` is set only when the file EXISTS — a
+    stale ``artwork_path`` (deleted file) yields null + a 404 image route."""
+    env = await signed_in(admin_env)
+    missing = env.images_dir / "gone.jpg"
+    async with env.state.session_factory() as s:
+        s.add(
+            models.TrailsPuzzle(
+                puzzle_date="2026-12-20",
+                number=1011,
+                theme_slug="nyt",
+                board_json="{}",
+                hints_json="[]",
+                seed="2026-12-20",
+                generator_version=0,
+                source="nyt",
+                artwork_path=str(missing),
+            )
+        )
+        await s.commit()
+    hint = (await env.client.get("/api/trails/2026-12-20/hint")).json()
+    assert hint["image_url"] is None
+    assert (await env.client.get("/api/trails/2026-12-20/image")).status_code == 404
 
 
 # --- admin ---------------------------------------------------------------------
@@ -79,28 +147,36 @@ async def test_hint_payload_matches_the_wordle_shape(admin_env):
 async def test_admin_trails_requires_sign_in(admin_env):
     response = await admin_env.client.get("/admin/trails", follow_redirects=False)
     assert response.status_code == 303
-    response = await admin_env.client.post("/admin/trails/top-up")
+    response = await admin_env.client.post("/admin/trails/themes")
     assert response.status_code == 401
 
 
-async def test_top_up_page_and_queue(admin_env):
+async def test_admin_page_shows_scrape_status_and_theme_bank(admin_env):
+    """S2: the queue/top-up UI is retired; the page shows the trails
+    ScrapeRun status, recent puzzles and the theme bank (the fallback)."""
     env = await signed_in(admin_env)
+    async with env.state.session_factory() as s:
+        s.add(
+            models.ScrapeRun(
+                puzzle_date="2026-12-20", game="trails", status="failed",
+                attempts=5, started_at=NOON_20_DEC, finished_at=NOON_20_DEC,
+                error="strands fetch failed: HTTP 404",
+            )
+        )
+        await s.commit()
     page = await env.client.get("/admin/trails")
     assert page.status_code == 200
-    assert "Theme bank" in page.text and "beach" in page.text
+    assert "Theme bank" in page.text and "beach" in page.text  # seed bank imported
+    assert "Daily scrape status" in page.text
+    assert "HTTP 404" in page.text and ">failed</td>" in page.text
+    assert "Recent puzzles" in page.text
+    assert "Top up" not in page.text  # the top-up UI is gone
     assert '<a href="/admin/trails">Trails</a>' in page.text
-    csrf = await _csrf_from_page(env, "/admin/trails")
-    response = await env.client.post("/admin/trails/top-up", data={"csrf_token": csrf},
-                                      follow_redirects=False)
-    assert response.status_code == 303 and "Created+7" in response.headers["location"]
-    page = await env.client.get("/admin/trails")
-    assert page.text.count("Regenerate") == 6  # every upcoming day, not today
-    assert "today (frozen)" in page.text
 
 
 async def test_post_without_csrf_is_refused(admin_env):
     env = await signed_in(admin_env)
-    response = await env.client.post("/admin/trails/top-up", data={})
+    response = await env.client.post("/admin/trails/themes", data={})
     assert response.status_code == 403
 
 
@@ -153,12 +229,17 @@ async def test_a_broken_theme_cannot_be_made_ready(admin_env):
     assert "at least 5 theme words" in page.text
 
 
-async def test_regenerate_an_upcoming_day_with_a_chosen_theme(admin_env):
+async def test_regenerate_an_unserved_generated_day_with_a_chosen_theme(admin_env):
+    """S2: the queue is gone — days are made on demand (API) or by the
+    fallback (daily job). Regenerate still works on an unserved GENERATED
+    day, keeps its number and returns the old theme to the pool."""
     env = await signed_in(admin_env)
-    csrf = await _csrf_from_page(env, "/admin/trails")
-    await env.client.post("/admin/trails/top-up", data={"csrf_token": csrf})
-    before = {p.puzzle_date: p for p in await puzzle_rows(env)}
+    csrf = await _csrf_from_page(env, "/admin/trails")  # also imports the seed bank
     target = "2026-12-23"
+    async with env.state.session_factory() as s:
+        result = await daily.ensure_day(s, date.fromisoformat(target))
+    assert result.created
+    before = {p.puzzle_date: p for p in await puzzle_rows(env)}
     wanted = "pirates" if before[target].theme_slug != "pirates" else "beach"
     response = await env.client.post(f"/admin/trails/puzzles/{target}/regenerate",
                                      data={"csrf_token": csrf, "theme": wanted},
@@ -173,18 +254,47 @@ async def test_regenerate_an_upcoming_day_with_a_chosen_theme(admin_env):
     assert old.last_used is None  # the replaced theme goes back in the pool
 
 
-async def test_today_and_served_days_cannot_be_regenerated(admin_env):
+async def test_freeze_rules_only_unserved_generated_days_regenerate(admin_env):
+    """S2: served days and NYT rows stay frozen; an unserved GENERATED day
+    (including today's fallback row) can be regenerated."""
     env = await signed_in(admin_env)
     csrf = await _csrf_from_page(env, "/admin/trails")
-    await env.client.post("/admin/trails/top-up", data={"csrf_token": csrf})
-    response = await env.client.post("/admin/trails/puzzles/2026-12-20/regenerate",
-                                     data={"csrf_token": csrf}, follow_redirects=False)
-    assert "frozen" in response.headers["location"]
     async with env.state.session_factory() as s:
+        await daily.import_seed_themes(s)
+        await daily.ensure_day(s, TODAY)  # today's fallback-style row, unserved
+        await daily.ensure_day(s, date(2026, 12, 22))
         row = (await s.execute(select(models.TrailsPuzzle).where(
             models.TrailsPuzzle.puzzle_date == "2026-12-22"))).scalar_one()
         row.served_at = NOON_20_DEC
+        # An unserved NYT row: scraped content, never regenerated.
+        s.add(
+            models.TrailsPuzzle(
+                puzzle_date="2026-12-23", number=99, theme_slug="nyt",
+                board_json="{}", hints_json="[]", seed="2026-12-23",
+                generator_version=0, source="nyt",
+            )
+        )
         await s.commit()
+
+    # Today's unserved generated row CAN be regenerated (number kept).
+    response = await env.client.post("/admin/trails/puzzles/2026-12-20/regenerate",
+                                     data={"csrf_token": csrf}, follow_redirects=False)
+    assert "now+uses+" in response.headers["location"]
+    async with env.state.session_factory() as s:
+        today_row = (await s.execute(select(models.TrailsPuzzle).where(
+            models.TrailsPuzzle.puzzle_date == "2026-12-20"))).scalar_one()
+    assert today_row.number == 1 and today_row.source == "generated"
+
+    # A served day is frozen.
     response = await env.client.post("/admin/trails/puzzles/2026-12-22/regenerate",
                                      data={"csrf_token": csrf}, follow_redirects=False)
     assert re.search(r"already\+served", response.headers["location"])
+
+    # An NYT row is frozen even when unserved.
+    response = await env.client.post("/admin/trails/puzzles/2026-12-23/regenerate",
+                                     data={"csrf_token": csrf}, follow_redirects=False)
+    assert "frozen" in response.headers["location"]
+    async with env.state.session_factory() as s:
+        nyt_row = (await s.execute(select(models.TrailsPuzzle).where(
+            models.TrailsPuzzle.puzzle_date == "2026-12-23"))).scalar_one()
+    assert nyt_row.source == "nyt" and nyt_row.number == 99  # untouched

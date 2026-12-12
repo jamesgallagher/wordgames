@@ -528,9 +528,9 @@ creates the admin account; afterwards only that address can sign in.</p>
             )
 
         # Runs through the *injected* client factory (create_app seam), reuses
-        # the Stage A3 job so both games are scraped (W1b), the per-game
-        # ScrapeRun rows + failure alerts (D8) behave exactly like the
-        # scheduled run.
+        # the Stage A3 job so every game in ``jobs.GAMES`` is scraped (W1b,
+        # S2: trails included), the per-game ScrapeRun rows + failure alerts
+        # (D8) behave exactly like the scheduled run.
         client = state.client_factory()
         try:
             results = await jobs.run_daily_scrape(

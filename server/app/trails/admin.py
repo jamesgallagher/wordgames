@@ -1,14 +1,17 @@
-"""Trails admin pages (card T1d; plan §6). OTP-gated like the rest of /admin.
+"""Trails admin pages (card T1d; plan §6; card S2). OTP-gated like /admin.
 
-- ``GET  /admin/trails`` — the queue (recent and upcoming days), a "top up
-  now" button, the theme bank and an add-theme form.
+- ``GET  /admin/trails`` — the trails scrape status (``ScrapeRun`` rows for
+  game "trails"), recent puzzle days with regenerate for unserved GENERATED
+  days only, the theme bank and an add-theme form. The 7-day top-up UI is
+  retired (S2, D43 §6): the theme bank is the on-demand fallback, not a
+  queue.
 - ``GET  /admin/trails/themes/{slug}`` — edit a theme, with a live preview
   board (generated with a fixed preview seed) and any problems found.
 - ``POST /admin/trails/themes`` — add a family theme.
 - ``POST /admin/trails/themes/{slug}`` — save edits (status, words, …).
-- ``POST /admin/trails/top-up`` — run the daily top-up now.
-- ``POST /admin/trails/puzzles/{date}/regenerate`` — remake an upcoming day
-  that has not been served yet, optionally with a chosen theme.
+- ``POST /admin/trails/puzzles/{date}/regenerate`` — remake an unserved
+  GENERATED day (served days and NYT rows stay frozen), optionally with a
+  chosen theme, keeping the day's puzzle number.
 
 Family themes (and the names in ``author``) are stored only in the database.
 Every POST carries the admin CSRF token (see ``app.admin``).
@@ -20,7 +23,7 @@ import asyncio
 import html
 import json
 import re
-from datetime import date, timedelta
+from datetime import date
 from urllib.parse import quote_plus
 
 from fastapi import APIRouter, HTTPException, Request
@@ -167,10 +170,17 @@ def create_trails_admin_router() -> APIRouter:
         csrf = admin_csrf_token(state.settings.jwt_secret, ctx.session.id)
         async with state.session_factory() as session:
             await daily.import_seed_themes(session)
+            # S2: visibility of the trails scrape status (ScrapeRun rows).
+            runs = list((await session.execute(
+                select(models.ScrapeRun)
+                .where(models.ScrapeRun.game == "trails")
+                .order_by(models.ScrapeRun.id.desc())
+                .limit(14)
+            )).scalars())
             puzzles = list((await session.execute(
                 select(models.TrailsPuzzle)
-                .where(models.TrailsPuzzle.puzzle_date >= (today - timedelta(days=7)).isoformat())
-                .order_by(models.TrailsPuzzle.puzzle_date)
+                .order_by(models.TrailsPuzzle.puzzle_date.desc())
+                .limit(14)
             )).scalars())
             themes = list((await session.execute(
                 select(models.TrailsTheme).order_by(models.TrailsTheme.source.desc(),
@@ -181,19 +191,27 @@ def create_trails_admin_router() -> APIRouter:
         theme_options = '<option value="">next in line</option>' + "".join(
             f'<option value="{html.escape(s)}">{html.escape(s)}</option>' for s in ready
         )
-        queue_rows = []
+        run_rows = "".join(
+            f"<tr><td>{r.puzzle_date}</td><td>{html.escape(r.status)}</td>"
+            f"<td>{r.attempts}</td><td>{html.escape(r.error or '—')}</td></tr>"
+            for r in runs
+        )
+        puzzle_rows = []
         for p in puzzles:
-            day = date.fromisoformat(p.puzzle_date)
-            if p.served_at is None and day > today:
+            if p.source == "nyt":
+                action = "NYT (frozen)"
+            elif p.served_at is not None:
+                action = "served (frozen)"
+            else:
+                # S2: regenerate stays for unserved GENERATED days only.
                 action = (
                     f'<form method="post" action="/admin/trails/puzzles/{p.puzzle_date}/regenerate">'
                     f'{_csrf_input(csrf)}<select name="theme">{theme_options}</select>'
                     "<button>Regenerate</button></form>"
                 )
-            else:
-                action = "served (frozen)" if p.served_at else "today (frozen)"
-            queue_rows.append(
+            puzzle_rows.append(
                 f"<tr><td>{p.puzzle_date}</td><td>{p.number}</td>"
+                f"<td>{html.escape(p.source)}</td>"
                 f'<td><a href="/admin/trails/themes/{html.escape(p.theme_slug)}">'
                 f"{html.escape(p.theme_slug)}</a></td><td>{action}</td></tr>"
             )
@@ -205,13 +223,19 @@ def create_trails_admin_router() -> APIRouter:
         )
         body = (
             _banner(request)
-            + f"<h2>Trails queue</h2><p>Today is {today.isoformat()}. "
-            f"{fresh} fresh themes left (not used in the last {daily.REUSE_AFTER_DAYS} days).</p>"
-            + ('<table><tr><th>Date</th><th>#</th><th>Theme</th><th></th></tr>'
-               + "".join(queue_rows) + "</table>" if queue_rows else "<p>No puzzles yet.</p>")
-            + f'<form method="post" action="/admin/trails/top-up">{_csrf_input(csrf)}'
-            "<button>Top up the next 7 days now</button></form>"
-            "<h2>Add a family theme</h2>"
+            + f"<h2>Trails</h2><p>Today is {today.isoformat()}. "
+            f"{fresh} fresh themes left (not used in the last {daily.REUSE_AFTER_DAYS} days). "
+            "The theme bank is the fallback: a day whose Strands scrape fails "
+            "is generated from it.</p>"
+            + "<h2>Daily scrape status</h2>"
+            + ('<table><tr><th>Date</th><th>Status</th><th>Attempts</th><th>Error</th></tr>'
+               + run_rows + "</table>" if run_rows
+               else "<p>No trails scrape has run yet.</p>")
+            + "<h2>Recent puzzles</h2>"
+            + ('<table><tr><th>Date</th><th>#</th><th>Source</th><th>Theme</th><th></th></tr>'
+               + "".join(puzzle_rows) + "</table>" if puzzle_rows
+               else "<p>No puzzles yet.</p>")
+            + "<h2>Add a family theme</h2>"
             + _theme_form("/admin/trails/themes", csrf, None, "draft", "Add theme")
             + '<p class="muted">Save as draft, open it to check the preview board, then set it ready.</p>'
             + "<h2>Theme bank</h2><table><tr><th>Theme</th><th>Clue</th><th>Source</th>"
@@ -291,19 +315,6 @@ def create_trails_admin_router() -> APIRouter:
     async def edit_theme(request: Request, slug: str) -> Response:
         return await _save(request, slug)
 
-    @router.post("/admin/trails/top-up")
-    async def top_up_now(request: Request) -> Response:
-        ctx = await require_admin_page(request)
-        if isinstance(ctx, RedirectResponse):
-            return ctx
-        if not await _csrf_valid(request, ctx):
-            raise _csrf_denied()
-        state = request.app.state
-        report = await daily.top_up(state.session_factory, _today(state))
-        if report.failed:
-            return _redirect("/admin/trails", error=daily.alert_text(report) or "top-up failed")
-        return _redirect("/admin/trails", ok=f"Created {len(report.created)} puzzle(s)")
-
     @router.post("/admin/trails/puzzles/{day}/regenerate")
     async def regenerate(request: Request, day: str) -> Response:
         ctx = await require_admin_page(request)
@@ -315,8 +326,6 @@ def create_trails_admin_router() -> APIRouter:
             raise HTTPException(status_code=404, detail="no such day")
         state = request.app.state
         target = date.fromisoformat(day)
-        if target <= _today(state):
-            return _redirect("/admin/trails", error=f"{day} is today or earlier and is frozen")
         wanted = (await request.form()).get("theme") or None
         async with state.session_factory() as session:
             row = (await session.execute(
@@ -324,8 +333,12 @@ def create_trails_admin_router() -> APIRouter:
             )).scalar_one_or_none()
             if row is None:
                 return _redirect("/admin/trails", error=f"no puzzle for {day}")
+            # S2 freeze rules: served days and NYT rows stay frozen; only
+            # unserved GENERATED days can be regenerated.
             if row.served_at is not None:
                 return _redirect("/admin/trails", error=f"{day} was already served and is frozen")
+            if row.source != "generated":
+                return _redirect("/admin/trails", error=f"{day} is a scraped NYT day and is frozen")
             number, old_slug = row.number, row.theme_slug
             await session.execute(delete(models.TrailsPuzzle).where(models.TrailsPuzzle.id == row.id))
             old = (await session.execute(

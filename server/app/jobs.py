@@ -1,25 +1,33 @@
 """Daily scrape job + APScheduler wiring (Stage A3; decisions D2, D8, D10, D15).
 
-Card W1b: the daily job scrapes **both** games — Connections and Wordle —
-for the *same* Melbourne puzzle date. The day rolls at the scrape hour
-(``scraper.puzzle_day``); there is no per-game roll and no prefetch (the
-user-locked decision: Wordle uses the same day-roll as Connections).
+Card W1b: the daily job scrapes both Connections and Wordle for the *same*
+Melbourne puzzle date. Card S2 (D43): **Trails** joins the same job — the
+NYT Strands scrape runs with the same retry/backoff, and on FINAL failure
+the day's board is generated from the theme bank (``trails_daily.ensure_day``
+with the computed NYT-style puzzle number) so the day is never empty. The
+fallback folds into the ONE failure alert for the game (D8).
 
-``run_daily_scrape`` runs one Melbourne puzzle date through the Stage A2
-pipeline (Connections) and the W1a Wordle pipeline with retry/backoff,
-logs a ``ScrapeRun`` row **per game**, and on **final** failure of a game
-sends one alert to ``settings.admin_email`` naming that game (D8).
-Alert-sending failures are logged, never raised — the job must survive a
-broken mail relay, and one game's failure never stops the other game.
+The day rolls at the scrape hour (``scraper.puzzle_day``); there is no
+per-game roll and no prefetch (the user-locked decision: every game uses the
+same day-roll as Connections).
 
-It returns a per-game summary: ``{"connections": ScrapeResult | None,
-"wordle": WordleScrapeResult | None}`` (``None`` = that game failed).
+``run_daily_scrape`` runs one Melbourne puzzle date through every pipeline
+in ``GAMES`` with retry/backoff, logs a ``ScrapeRun`` row **per game**, and
+on **final** failure of a game sends one alert to ``settings.admin_email``
+naming that game (D8). Alert-sending failures are logged, never raised — the
+job must survive a broken mail relay, and one game's failure never stops the
+others. After the games, a fallback-capable bank check (S2) keeps the theme
+bank healthy enough to cover a generated fallback day.
+
+It returns a per-game summary: ``game -> ScrapeResult | None`` (``None`` =
+that game failed).
 
 ``build_scheduler`` produces an ``AsyncIOScheduler`` whose cron trigger fires
 at 03:00 in ``settings.puzzle_timezone`` (zone-based, DST-safe — never a fixed
-UTC offset). The app lifespan starts/stops it only when
-``settings.scheduler_enabled`` is true (default false, so tests/CI never run
-a live scheduler).
+UTC offset). The 7-day Trails top-up job is RETIRED (D43 §6): the theme bank
+is the on-demand fallback, not a queue. The app lifespan starts/stops the
+scheduler only when ``settings.scheduler_enabled`` is true (default false, so
+tests/CI never run a live scheduler).
 """
 
 import asyncio
@@ -33,7 +41,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app import leaderboard, models, scraper, wordle
+from app import leaderboard, models, scraper, strands, wordle
 from app.config import DEFAULT_SCRAPE_RETRY_DELAYS, Settings
 from app.trails import daily as trails_daily
 
@@ -43,7 +51,45 @@ logger = logging.getLogger(__name__)
 GAMES: tuple[tuple[str, Callable], ...] = (
     ("connections", scraper.scrape_date),
     ("wordle", wordle.scrape_wordle_date),
+    ("trails", strands.scrape_strands_date),
 )
+
+
+async def _trails_fallback(session_factory: async_sessionmaker[AsyncSession], date) -> str:
+    """Generate the day's Trails board from the theme bank (D43 §6).
+
+    Runs on FINAL failure of the Strands scrape so the day is never empty.
+    The fallback row keeps ``source="generated"`` and the generator's own
+    lightbulb rows; its puzzle number is the computed NYT-style number
+    (``strands.puzzle_number``), NOT ``max + 1``. A Sidekick URL is never
+    built for a fallback day — generated days have no Sidekick article.
+
+    Returns ONE sentence folded into the single failure alert: either
+    "generated fallback served for <date>" or "no puzzle for <date>".
+    Generation failures (empty bank, layout errors) must never crash the job.
+    """
+    try:
+        async with session_factory() as session:
+            result = await trails_daily.ensure_day(
+                session, date, number=strands.puzzle_number(date)
+            )
+    except Exception as exc:  # noqa: BLE001 — the fallback must never crash the job
+        logger.exception("trails fallback generation crashed for %s", date.isoformat())
+        return (
+            f"no puzzle for {date.isoformat()}: fallback generation failed: "
+            f"{type(exc).__name__}: {exc}"
+        )
+    if result.created:
+        return f"generated fallback served for {date.isoformat()} (theme {result.theme})"
+    if result.error:
+        return f"no puzzle for {date.isoformat()}: {result.error}"
+    return f"a board already exists for {date.isoformat()}; nothing to generate"
+
+
+#: Final-failure recovery per game (D43 §6): the game whose day is generated
+#: from the theme bank when the scrape fails, so the day is never empty. The
+#: fallback's sentence is folded into the game's ONE failure alert (D8).
+FALLBACKS: dict[str, Callable] = {"trails": _trails_fallback}
 
 
 async def _scrape_game_with_retry(
@@ -55,11 +101,14 @@ async def _scrape_game_with_retry(
     scrape_fn: Callable,
     date,
     sleep: Callable[[float], object],
+    fallback: Callable | None = None,
 ):
     """Retry/backoff + ScrapeRun + one failure alert for ONE game.
 
     Returns the scrape result on success, ``None`` on final failure. Never
-    raises: a broken mail relay is logged, not propagated (D8).
+    raises: a broken mail relay is logged, not propagated (D8). On FINAL
+    failure, *fallback* (if the game has one — S2: trails) recovers the day
+    and its sentence is folded into the SAME single alert.
     """
     delays = settings.scrape_retry_delays
     max_attempts = settings.scrape_max_attempts
@@ -119,6 +168,11 @@ async def _scrape_game_with_retry(
         f"The daily {game} scrape for {date.isoformat()} failed after "
         f"{attempts} attempt(s).\n\nLast error:\n{error_text}\n"
     )
+    if fallback is not None:
+        # S2 (D43 §6): recover the day (trails) and fold the outcome into
+        # this ONE alert — (a) the scrape failed after N attempts, (b) the
+        # fallback outcome. Other games keep their single-alert behaviour.
+        text += "\n" + await fallback(session_factory, date) + "\n"
     try:
         await mailer.send_alert(settings.admin_email, subject, text)
     except Exception:  # noqa: BLE001 — Mailer already guards, but never crash the job
@@ -137,18 +191,25 @@ async def run_daily_scrape(
     clock: Callable[[], datetime] | None = None,
     sleep: Callable[[float], object] | None = None,
 ):
-    """Scrape one Melbourne date for BOTH games with retry/backoff.
+    """Scrape one Melbourne date for every game in ``GAMES`` with retry/backoff.
 
     Resolves the date once (``puzzle_day`` — the same roll hour for every
     game) and wipes older leaderboard days once (across all games). For each
     game it runs the retry loop, logs a ``ScrapeRun`` row with the game and,
-    on final failure, sends one alert naming that game (D8).
+    on final failure, sends one alert naming that game (D8). Trails (S2) has
+    a fallback: on final failure the day's board is generated from the theme
+    bank and the outcome folds into the SAME alert.
+
+    After the games, the fallback-capable bank check (S2) makes sure the seed
+    bank is present and counts fresh ready themes; one alert goes out when
+    fewer than ``trails_daily.LOW_BANK`` remain. A broken check never crashes
+    the job.
 
     ``date``/``clock``/``sleep`` are injectable seams (AGENTS.md test rules):
     tests pin the Melbourne date and record backoff delays instead of waiting.
 
     Returns a per-game summary dict: ``game -> result or None`` (``None`` =
-    that game's scrape failed; the other game still ran).
+    that game's scrape failed; the other games still ran).
     """
     if date is None:
         if clock is None:
@@ -163,8 +224,23 @@ async def run_daily_scrape(
     results: dict[str, object] = {}
     for game, scrape_fn in GAMES:
         results[game] = await _scrape_game_with_retry(
-            session_factory, client, mailer, settings, game, scrape_fn, date, sleep
+            session_factory, client, mailer, settings, game, scrape_fn, date, sleep,
+            fallback=FALLBACKS.get(game),
         )
+
+    # S2 (D43 §6): fallback-capable bank check — the theme bank must keep
+    # enough fresh themes to cover a generated fallback day. One alert when
+    # it is low; a broken check or mail never crashes the job.
+    try:
+        fresh, health_text = await trails_daily.check_fallback_bank(session_factory, date)
+        if health_text:
+            await mailer.send_alert(
+                settings.admin_email,
+                f"WordGames Trails fallback bank low ({date.isoformat()})",
+                health_text,
+            )
+    except Exception:  # noqa: BLE001 — the bank check must never crash the job
+        logger.exception("trails fallback bank check could not complete")
     return results
 
 
@@ -186,16 +262,8 @@ def build_scheduler(settings: Settings, job_kwargs: dict) -> AsyncIOScheduler:
         id="daily-scrape",
         kwargs=job_kwargs,
     )
-    # Trails (D42): keep a week of generated puzzles queued. Runs five
-    # minutes after the scrape so the day roll (leaderboard wipe) is done.
-    scheduler.add_job(
-        trails_daily.run_top_up,
-        CronTrigger(
-            hour=settings.scrape_hour,
-            minute=5,
-            timezone=ZoneInfo(settings.puzzle_timezone),
-        ),
-        id="trails-top-up",
-        kwargs={k: job_kwargs[k] for k in ("session_factory", "mailer", "settings") if k in job_kwargs},
-    )
+    # S2 (D43 §6): the 7-day Trails top-up job is RETIRED. Trails now joins
+    # the daily scrape (GAMES) with the theme bank as on-demand fallback, so
+    # there is no queue to keep topped up. The low-bank health signal runs
+    # inside ``run_daily_scrape`` (``trails_daily.check_fallback_bank``).
     return scheduler

@@ -1,14 +1,20 @@
-"""Trails theme bank and daily puzzle queue (card T1c; plan §5.6).
+"""Trails theme bank and daily puzzle generation (card T1c; card S2, D43 §6).
 
 - :func:`import_seed_themes` loads ``data/themes.json`` (the original seed
   bank) into ``trails_themes``; existing rows are never overwritten, so admin
   edits survive restarts.
-- :func:`top_up` makes sure a puzzle exists for today and the next six
-  puzzle days. It never touches a day that already has a puzzle, so a served
-  board is frozen. Boards are generated in a worker thread (the search is
-  CPU-bound and must not stall the event loop).
-- :func:`ensure_day` is the on-demand path the API uses when today's puzzle
-  is missing (first boot, scheduler disabled in dev).
+- :func:`ensure_day` is the on-demand path: the API uses it when today's
+  puzzle is missing (first boot, scheduler disabled in dev), and the daily
+  job uses it as the TRAILS FALLBACK when the Strands scrape fails after all
+  retries (S2) — the day is then never empty, with ``source="generated"``
+  and the generator's own lightbulb rows. A day that already has a puzzle is
+  never touched, so a served board is frozen. Boards are generated in a
+  worker thread (the search is CPU-bound and must not stall the event loop).
+- The 7-day top-up QUEUE is retired (S2, D43 §6): the theme bank, generator
+  and admin theme management stay — they are the fallback. What remains of
+  the old top-up alert is the low-bank health signal
+  (:func:`check_fallback_bank`): one alert when fewer than ``LOW_BANK``
+  fresh ready themes remain, wording adapted for fallback readiness.
 - Theme choice: a ready theme never used, or not used within
   ``REUSE_AFTER_DAYS``; family themes first, then a fixed pseudo-random order
   so the seed bank isn't served alphabetically. With none left, the
@@ -24,10 +30,9 @@ import asyncio
 import hashlib
 import json
 import logging
-from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Callable
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -40,9 +45,8 @@ logger = logging.getLogger(__name__)
 
 SEED_THEMES_FILE = Path(__file__).parent / "data" / "themes.json"
 
-QUEUE_DAYS = 7
 REUSE_AFTER_DAYS = 180
-#: Alert when fewer fresh ready themes than this remain after a top-up.
+#: Alert when fewer fresh ready themes than this remain for fallbacks.
 LOW_BANK = 7
 #: Themes tried for one day before giving up on that day.
 THEMES_PER_DAY = 5
@@ -136,24 +140,6 @@ class DayResult:
     error: str | None = None
 
 
-@dataclass
-class TopUpReport:
-    days: list[DayResult] = field(default_factory=list)
-    fresh_themes_left: int = 0
-
-    @property
-    def created(self) -> list[str]:
-        return [d.day for d in self.days if d.created]
-
-    @property
-    def failed(self) -> list[DayResult]:
-        return [d for d in self.days if d.error]
-
-    @property
-    def reused(self) -> list[DayResult]:
-        return [d for d in self.days if d.reused]
-
-
 async def ensure_day(session: AsyncSession, day: date, prefer: str | None = None,
                      number: int | None = None) -> DayResult:
     """Make the puzzle for *day* if it does not exist yet. Never replaces one.
@@ -204,50 +190,31 @@ async def ensure_day(session: AsyncSession, day: date, prefer: str | None = None
     return result
 
 
-async def top_up(session_factory: async_sessionmaker[AsyncSession], today: date,
-                 days: int = QUEUE_DAYS) -> TopUpReport:
-    """Make sure puzzles exist for *today* and the following days."""
-    report = TopUpReport()
+def bank_alert_text(fresh: int) -> str | None:
+    """The low-bank health signal (S2), or None when the bank is healthy.
+
+    Wording is fallback-readiness (D43 §6), not queueing: the bank only has
+    to cover the days the NYT Strands scrape fails, not a pre-generated
+    week of boards.
+    """
+    if fresh >= LOW_BANK:
+        return None
+    return (
+        f"Trails fallback bank is low: only {fresh} fresh theme(s) left "
+        f"(alert threshold {LOW_BANK}). A generated fallback may not be "
+        f"available if the daily Strands scrape fails — add themes on the "
+        f"admin page.\n"
+    )
+
+
+async def check_fallback_bank(
+    session_factory: async_sessionmaker[AsyncSession], day: date
+) -> tuple[int, str | None]:
+    """Fallback-capable bank check (S2): import any missing seed themes, then
+    count the fresh ready themes left for *day*. Returns ``(fresh, alert)`` —
+    the daily job folds ``alert`` into one admin alert when it is not None.
+    """
     async with session_factory() as session:
         await import_seed_themes(session)
-        for offset in range(days):
-            report.days.append(await ensure_day(session, today + timedelta(days=offset)))
-        report.fresh_themes_left = await fresh_theme_count(session, today + timedelta(days=days))
-    return report
-
-
-def alert_text(report: TopUpReport) -> str | None:
-    """The admin alert for a top-up, or None when all is well."""
-    lines: list[str] = []
-    for d in report.failed:
-        lines.append(f"- No puzzle for {d.day}: {d.error}")
-    for d in report.reused:
-        lines.append(f"- {d.day} reuses theme {d.theme!r}: no fresh theme was left")
-    if report.fresh_themes_left < LOW_BANK:
-        lines.append(
-            f"- Only {report.fresh_themes_left} fresh themes left after the queue "
-            f"(alert below {LOW_BANK}). Add themes on the admin page."
-        )
-    if not lines:
-        return None
-    return "Trails daily top-up needs attention:\n\n" + "\n".join(lines) + "\n"
-
-
-async def run_top_up(session_factory: async_sessionmaker[AsyncSession], mailer, settings,
-                     clock: Callable[[], datetime] | None = None) -> TopUpReport:
-    """Scheduled job: top up the queue for the current puzzle day and alert
-    the admin when days failed, a theme was reused or the bank is low."""
-    from app import scraper  # local: avoids a module cycle at import time
-
-    clock = clock or (lambda: datetime.now(timezone.utc))
-    today = scraper.puzzle_day(clock, settings.puzzle_timezone, settings.scrape_hour)
-    report = await top_up(session_factory, today)
-    logger.info("trails top-up for %s created %s", today, report.created or "nothing")
-    text = alert_text(report)
-    if text:
-        try:
-            await mailer.send_alert(settings.admin_email,
-                                    f"WordGames Trails needs attention ({today.isoformat()})", text)
-        except Exception:  # noqa: BLE001 — never crash the job over mail
-            logger.exception("trails alert could not be sent")
-    return report
+        fresh = await fresh_theme_count(session, day)
+    return fresh, bank_alert_text(fresh)
