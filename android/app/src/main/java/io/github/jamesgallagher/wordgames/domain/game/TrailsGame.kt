@@ -189,6 +189,17 @@ class TrailsGame(puzzle: TrailsPuzzle) {
     /** Clear the current path (e.g. a tap outside the board). */
     fun clearPath() = setPath(emptyList())
 
+    /**
+     * Retire the last submission's toast without touching the path (T4 input
+     * seam). A fresh drag gesture starts a new trace, so any feedback from the
+     * previous submission must not survive it — AGENTS.md rule 6's stale-flash
+     * class, applied to the drag path that [dragTo] cannot clear on its own
+     * when the finger lands in a gap between cells.
+     */
+    fun dismissFeedback() {
+        if (state.lastSubmission != null) state = state.copy(lastSubmission = null)
+    }
+
     /** Submit the current path and classify it (plan §1.3, §7.1). */
     fun submit(): TrailsSubmission? {
         if (!ongoing || state.path.isEmpty()) return null

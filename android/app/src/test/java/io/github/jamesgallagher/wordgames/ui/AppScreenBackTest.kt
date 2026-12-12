@@ -11,9 +11,9 @@ import org.junit.Test
 
 /**
  * System Back follows the on-screen arrows, and leaves the app from the menu.
- * W2 made the hint and leaderboard carry the game key; W4 gave `wordle` a real
- * board, so [boardFor] routes it to [AppScreen.Wordle] (every other unmapped
- * key still lands on the stub).
+ * W2 made the hint and leaderboard carry the game key; W4 gave `wordle` and
+ * T4 gave `trails` a real board, so [boardFor] routes them to their screens
+ * (every other unmapped key still lands on the stub).
  */
 class AppScreenBackTest {
 
@@ -59,18 +59,34 @@ class AppScreenBackTest {
     }
 
     @Test
-    fun `boardFor routes the trails key to the stub until the T4 board ships`() {
-        // T2: trails is a known key (the registry lists it available=false →
-        // "Coming soon" in the menu), but its board ships in T4 — until then
-        // it routes to the stub, the minimal screen. Coming back from a
-        // hint/leaderboard only the key is known, so the title falls back to
-        // the key itself (boardFor's gameName default).
-        assertEquals(AppScreen.GameStub("trails", "Trails"), boardFor(GAME_KEY_TRAILS, "Trails"))
-        assertEquals(AppScreen.GameStub(GAME_KEY_TRAILS, GAME_KEY_TRAILS), boardFor(GAME_KEY_TRAILS))
-        // The stub is not a gameplay surface for any game (no play clock, no
-        // update-deferral gate), and Back from it leaves to the menu.
-        assertFalse(AppScreen.GameStub(GAME_KEY_TRAILS, "Trails").isGameplay(GAME_KEY_TRAILS))
-        assertEquals(AppScreen.Menu, AppScreen.GameStub(GAME_KEY_TRAILS, "Trails").backTarget())
+    fun `boardFor routes the trails key to the real T4 board`() {
+        // T4: trails has a real board. The registry still lists it
+        // available=false → "Coming soon" in the menu until S3; the board
+        // itself is gated like every other gameplay surface. Coming back from
+        // a hint/leaderboard only the key is known, so the title falls back
+        // to the key itself (boardFor's gameName default).
+        assertEquals(AppScreen.Trails("Trails"), boardFor(GAME_KEY_TRAILS, "Trails"))
+        assertEquals(AppScreen.Trails(GAME_KEY_TRAILS), boardFor(GAME_KEY_TRAILS))
+        assertEquals(AppScreen.Menu, AppScreen.Trails("Trails").backTarget())
+        assertEquals(AppScreen.Trails(GAME_KEY_TRAILS), AppScreen.Hint(GAME_KEY_TRAILS).backTarget())
+        assertEquals(
+            AppScreen.Trails(GAME_KEY_TRAILS),
+            AppScreen.Leaderboard(GAME_KEY_TRAILS).backTarget(),
+        )
+    }
+
+    @Test
+    fun `the trails board and its hint are trails gameplay surfaces`() {
+        assertTrue(AppScreen.Trails("Trails").isGameplay(GAME_KEY_TRAILS))
+        assertTrue(AppScreen.Hint(GAME_KEY_TRAILS).isGameplay(GAME_KEY_TRAILS))
+        // A trails surface never trips another game's clock/gate, and vice versa.
+        assertFalse(AppScreen.Trails("Trails").isGameplay(GAME_KEY_CONNECTIONS))
+        assertFalse(AppScreen.Trails("Trails").isGameplay(GAME_KEY_WORDLE))
+        assertFalse(AppScreen.Connections.isGameplay(GAME_KEY_TRAILS))
+        assertFalse(AppScreen.Wordle("Wordle").isGameplay(GAME_KEY_TRAILS))
+        assertFalse(AppScreen.Hint(GAME_KEY_WORDLE).isGameplay(GAME_KEY_TRAILS))
+        // The leaderboard is never a gameplay surface for any game.
+        assertFalse(AppScreen.Leaderboard(GAME_KEY_TRAILS).isGameplay(GAME_KEY_TRAILS))
     }
 
     @Test

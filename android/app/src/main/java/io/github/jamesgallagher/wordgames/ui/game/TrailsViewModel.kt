@@ -1,0 +1,409 @@
+package io.github.jamesgallagher.wordgames.ui.game
+
+import android.os.SystemClock
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import io.github.jamesgallagher.wordgames.data.repo.TrailsPuzzleLoad
+import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
+import io.github.jamesgallagher.wordgames.data.repo.matchesPuzzle
+import io.github.jamesgallagher.wordgames.data.repo.toEngineState
+import io.github.jamesgallagher.wordgames.domain.game.Cell
+import io.github.jamesgallagher.wordgames.domain.game.EarnedHintResult
+import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
+import io.github.jamesgallagher.wordgames.domain.game.TrailsFeedback
+import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
+import io.github.jamesgallagher.wordgames.domain.game.TrailsGameState
+import io.github.jamesgallagher.wordgames.domain.game.TrailsPuzzle
+import io.github.jamesgallagher.wordgames.domain.game.TrailsSubmission
+import io.github.jamesgallagher.wordgames.ui.loadGuarded
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * Everything the Trails board needs, mapped from the engine snapshot (T4).
+ * The engine remains the single source of truth: stars, the meter, the hint
+ * cap, the found count and the outcome are **derived** in
+ * [TrailsGameState], never stored here.
+ */
+data class TrailsGameUiState(
+    val puzzleDate: String,
+    val puzzleNumber: Int,
+    val clue: String,
+    /** 8 strings of 6 upper-case letters. */
+    val rows: List<String>,
+    /** The crossing word with spaces, for the "crossing word found" toast. */
+    val crossingDisplay: String,
+    /** Letters being traced right now, in order. */
+    val path: List<Cell>,
+    val pathWord: String,
+    val foundWords: List<String>,
+    /** Found answers with their cells, so the board keeps their connector lines. */
+    val foundAnswers: List<TrailsFoundWord>,
+    val bonusWords: List<String>,
+    /** Level-1 hint: the hinted word's letters (empty with no active hint). */
+    val hintCells: List<Cell>,
+    /** Level-2 hint: the letter order is shown. */
+    val hintOrdered: Boolean,
+    val hintWord: String?,
+    val foundCount: Int,
+    /** Includes the crossing word (plan §1.1). */
+    val totalCount: Int,
+    /** 0–2 of [TrailsGame.WORDS_PER_HINT] (plan §2.1). */
+    val meter: Int,
+    /** Hints in the bank, capped by the remaining answers (plan §2.4). */
+    val hintsAvailable: Int,
+    val stars: Int,
+    val starsShown: Int,
+    val bulbUsed: Boolean,
+    val gaveUp: Boolean,
+    /** Play time so far (D35); while [timerRunning] the screen counts on from it. */
+    val elapsedMs: Long,
+    val timerRunning: Boolean,
+    /** The most recent submission's outcome, cleared by the next action. */
+    val feedback: TrailsFeedback?,
+    val feedbackWord: String,
+    /**
+     * Monotonic token so two identical submissions in a row each replay the
+     * toast/word flash (rule-6 stale-flash discipline, as in [WordleViewModel]).
+     */
+    val feedbackToken: Long,
+    /** What the Free hint button just did; cleared by the next player action. */
+    val hintNotice: String?,
+    val outcome: GameOutcome,
+)
+
+/** Screen phases — mirrors [WordleUiState] / [ConnectionsUiState]. */
+sealed interface TrailsUiState {
+    data object Loading : TrailsUiState
+
+    /** The server has not made today's Trails puzzle yet (404 is authoritative). */
+    data object NoPuzzle : TrailsUiState
+
+    data class Error(val message: String) : TrailsUiState
+
+    data class Playing(val game: TrailsGameUiState) : TrailsUiState
+
+    /**
+     * Game over: the board freezes and the clock stops. [showEndSequence] is
+     * true only when the finish happened in THIS session — the shared D34
+     * celebration/loss composables run then, while a reopened finished game
+     * shows the settled board. The results screen, leaderboard submit and
+     * lightbulb hint screen land with T5.
+     */
+    data class Ended(
+        val game: TrailsGameUiState,
+        val outcome: GameOutcome,
+        val showEndSequence: Boolean = false,
+    ) : TrailsUiState
+}
+
+/**
+ * Trails board ViewModel (T4). Loads today's puzzle through the repository
+ * (offline-first; "today" is the injected clock's **Melbourne** date — the
+ * repository owns that decision) and drives [TrailsGame], mapping its snapshot
+ * onto [TrailsUiState]. Tracing, classification, earned hints, stars and the
+ * outcome are entirely engine-driven.
+ *
+ * **Input seam**: [onTap], [onDragStart], [onDragTo] and [onRelease] are the
+ * four callbacks the Canvas gesture detector feeds (plan §1.2/§7.2). They
+ * delegate to the engine without duplicating a single rule; [onDragStart]
+ * resets the path and dismisses the previous toast so a fresh gesture never
+ * inherits stale feedback (AGENTS.md rule 6).
+ *
+ * **Persistence (D30)**: every *meaningful* action saves the engine snapshot
+ * through [WordGamesRepository.saveTrailsGame], validated on restore by
+ * [matchesPuzzle] (T2's structure fingerprint). A drag cell is transient —
+ * the codec drops the path anyway — so it republishes without a DB write; a
+ * submission, hint, bulb open, give-up or leaving the screen saves.
+ *
+ * **Clock (D35)**: starts when the board is on screen with the app in front,
+ * counts only then, and stops for good at the last answer or on give-up. The
+ * elapsed value is persisted with the game. No leaderboard submit here (T5).
+ */
+class TrailsViewModel(
+    private val repository: WordGamesRepository,
+    /** Monotonic milliseconds for the play timer (never the wall clock). */
+    private val elapsedRealtime: () -> Long = { SystemClock.elapsedRealtime() },
+) : ViewModel() {
+
+    private val _state = MutableStateFlow<TrailsUiState>(TrailsUiState.Loading)
+    val state: StateFlow<TrailsUiState> = _state.asStateFlow()
+
+    private var game: TrailsGame? = null
+
+    /** See [TrailsGameUiState.starsShown]. */
+    private var starsShown: Int = TrailsGame.MAX_STARS
+
+    /** Transient toast bookkeeping — never persisted. */
+    private var feedbackToken: Long = 0
+    private var lastSubmission: TrailsSubmission? = null
+    private var hintNotice: String? = null
+
+    // Play timer (D35): runs only while the board (or its hint) is on screen
+    // with the app in front, and stops for good when the game ends.
+    private var elapsedBeforeMs: Long = 0
+    private var runningSinceMs: Long? = null
+    private var visible: Boolean = false
+
+    /** The game ended during this session; see [TrailsUiState.Ended.showEndSequence]. */
+    private var finishedHere: Boolean = false
+
+    init {
+        load()
+    }
+
+    /** Initial load / retry. */
+    fun load() {
+        viewModelScope.launch {
+            _state.value = TrailsUiState.Loading
+            // Uniform guard (rule-6 robustness): any unexpected
+            // non-cancellation exception ends in the terminal Error state.
+            loadGuarded(::publishUnexpected) {
+                when (val result = repository.loadTodayTrailsPuzzle()) {
+                    is TrailsPuzzleLoad.Found -> startGame(result.puzzle)
+                    TrailsPuzzleLoad.NotFound -> _state.value = TrailsUiState.NoPuzzle
+                    is TrailsPuzzleLoad.Failed -> _state.value = TrailsUiState.Error(result.message)
+                }
+            }
+        }
+    }
+
+    private fun publishUnexpected(cause: Exception) {
+        _state.value = TrailsUiState.Error(cause.message ?: "unexpected error")
+    }
+
+    private suspend fun startGame(puzzle: TrailsPuzzle) {
+        val engine = TrailsGame(puzzle)
+        // D30: restore only when the saved row's structure fingerprint matches
+        // the served puzzle (T2). A different Melbourne date has no row; a
+        // regenerated board for the same date discards the saved state.
+        var restoredElapsed = 0L
+        repository.loadTrailsGame(puzzle.date)?.let { saved ->
+            if (saved.matchesPuzzle(puzzle)) {
+                engine.restore(saved.toEngineState(puzzle))
+                restoredElapsed = saved.elapsedMs.coerceAtLeast(0)
+            }
+        }
+        game = engine
+        elapsedBeforeMs = restoredElapsed
+        runningSinceMs = null
+        finishedHere = false
+        lastSubmission = null
+        hintNotice = null
+        updateTimer()
+        // A restored game shows its stars as they are — nothing to animate.
+        starsShown = engine.state.stars
+        publish()
+    }
+
+    /**
+     * The board (or its hint) is on screen with the app in front (true), or
+     * not — another screen, minimised, or the phone locked (false).
+     */
+    fun onGameVisible(isVisible: Boolean) {
+        if (visible == isVisible) return
+        visible = isVisible
+        updateTimer()
+        publish()
+        if (!isVisible) persist()
+    }
+
+    /** The star row finished animating down to [stars]. */
+    fun onStarsShown(stars: Int) {
+        starsShown = stars
+    }
+
+    /** Tap mode: extend, cut back, start a new path or submit (engine rule). */
+    fun onTap(cell: Cell) {
+        val engine = game ?: return
+        val wasOngoing = engine.state.outcome == GameOutcome.Ongoing
+        engine.tap(cell)
+        clearNotice()
+        if (wasOngoing && engine.state.outcome != GameOutcome.Ongoing) finish()
+        publish()
+        persist()
+    }
+
+    /**
+     * A drag gesture began at [cell] (null when the finger landed in a gap).
+     * The engine's path is reset so a drag always starts a NEW trace; the
+     * previous toast is dismissed with it.
+     */
+    fun onDragStart(cell: Cell?) {
+        val engine = game ?: return
+        engine.clearPath()
+        engine.dismissFeedback()
+        clearNotice()
+        if (cell != null) engine.dragTo(cell)
+        publish()
+        persist()
+    }
+
+    /** The finger moved onto [cell]; the engine handles backtracking/extension. */
+    fun onDragTo(cell: Cell) {
+        val engine = game ?: return
+        engine.dragTo(cell)
+        publish()
+        // The path is transient (the codec drops it): no DB write per cell.
+    }
+
+    /** The finger lifted after a drag: submit a multi-letter path. */
+    fun onRelease() {
+        val engine = game ?: return
+        val wasOngoing = engine.state.outcome == GameOutcome.Ongoing
+        engine.release()
+        if (wasOngoing && engine.state.outcome != GameOutcome.Ongoing) finish()
+        publish()
+        persist()
+    }
+
+    /** The Free hint button (plan §2.2/§2.4); earned hints never cost a star. */
+    fun onUseEarnedHint(): EarnedHintResult {
+        val engine = game ?: return EarnedHintResult.NotAvailable
+        val result = engine.useEarnedHint()
+        hintNotice = trailsHintNotice(result)
+        publish()
+        persist()
+        return result
+    }
+
+    /**
+     * The lightbulb was opened. The first open during play cracks one star
+     * (D34/D42); T5 wires the actual hint screen navigation.
+     */
+    fun onHintOpened() {
+        val engine = game ?: return
+        engine.openBulb()
+        engine.dismissFeedback()
+        clearNotice()
+        publish()
+        persist()
+    }
+
+    /** Give up (T5's end flow): all stars break, the clock stops for good. */
+    fun onGiveUp() {
+        val engine = game ?: return
+        if (!engine.giveUp()) return
+        finish()
+        clearNotice()
+        publish()
+        persist()
+    }
+
+    /** Clock stops at the last answer / give-up (D35); the finish is fresh. */
+    private fun finish() {
+        updateTimer()
+        finishedHere = true
+    }
+
+    private fun clearNotice() {
+        hintNotice = null
+    }
+
+    private fun updateTimer() {
+        val now = elapsedRealtime()
+        val shouldRun = visible && game?.state?.outcome == GameOutcome.Ongoing
+        val since = runningSinceMs
+        if (shouldRun && since == null) {
+            runningSinceMs = now
+        } else if (!shouldRun && since != null) {
+            elapsedBeforeMs += (now - since).coerceAtLeast(0)
+            runningSinceMs = null
+        }
+    }
+
+    private fun elapsedNowMs(): Long =
+        elapsedBeforeMs + (runningSinceMs?.let { (elapsedRealtime() - it).coerceAtLeast(0) } ?: 0)
+
+    /** D30: save the current snapshot for today's date, async on the VM scope. */
+    private fun persist() {
+        val engine = game ?: return
+        val snapshot = engine.state
+        val elapsed = elapsedNowMs()
+        viewModelScope.launch {
+            repository.saveTrailsGame(snapshot.puzzle.date, snapshot, elapsed)
+        }
+    }
+
+    /** Map the engine snapshot onto UI state (the only place the two meet). */
+    private fun publish() {
+        val engine = game ?: return
+        val snapshot = engine.state
+        val puzzle = snapshot.puzzle
+
+        // A new submission is a NEW TrailsSubmission instance, even when the
+        // word and outcome repeat: identity (not equality) drives the token,
+        // so consecutive identical rejections each replay the toast.
+        val submission = snapshot.lastSubmission
+        if (submission !== lastSubmission) {
+            lastSubmission = submission
+            if (submission != null) feedbackToken += 1
+        }
+
+        val foundAnswers = snapshot.found.mapNotNull { word ->
+            puzzle.answers.firstOrNull { it.word == word }?.let { answer ->
+                TrailsFoundWord(
+                    word = answer.word,
+                    cells = answer.cells,
+                    crossing = answer == puzzle.crossing,
+                )
+            }
+        }
+
+        val playing = TrailsGameUiState(
+            puzzleDate = puzzle.date,
+            puzzleNumber = puzzle.number,
+            clue = puzzle.clue,
+            rows = puzzle.rows,
+            crossingDisplay = puzzle.crossingDisplay,
+            path = snapshot.path,
+            pathWord = snapshot.pathWord,
+            foundWords = snapshot.found,
+            foundAnswers = foundAnswers,
+            bonusWords = snapshot.bonusWords,
+            hintCells = snapshot.hintCells,
+            hintOrdered = snapshot.hint?.ordered ?: false,
+            hintWord = snapshot.hint?.word,
+            foundCount = snapshot.foundCount,
+            totalCount = snapshot.totalCount,
+            meter = snapshot.meter,
+            hintsAvailable = snapshot.hintsAvailable,
+            stars = snapshot.stars,
+            starsShown = starsShown,
+            bulbUsed = snapshot.bulbUsed,
+            gaveUp = snapshot.gaveUp,
+            elapsedMs = elapsedNowMs(),
+            timerRunning = runningSinceMs != null,
+            feedback = submission?.feedback,
+            feedbackWord = submission?.word ?: "",
+            feedbackToken = feedbackToken,
+            hintNotice = hintNotice,
+            outcome = snapshot.outcome,
+        )
+        _state.value = when (snapshot.outcome) {
+            GameOutcome.Ongoing -> TrailsUiState.Playing(playing)
+            GameOutcome.Won, GameOutcome.Lost -> TrailsUiState.Ended(
+                game = playing,
+                outcome = snapshot.outcome,
+                showEndSequence = finishedHere,
+            )
+        }
+    }
+}
+
+/** Simple ViewModel factory — manual DI, no Hilt (D29). */
+class TrailsViewModelFactory(
+    private val repository: WordGamesRepository,
+) : ViewModelProvider.Factory {
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        require(modelClass.isAssignableFrom(TrailsViewModel::class.java)) {
+            "Unknown model class: ${modelClass.name}"
+        }
+        return TrailsViewModel(repository) as T
+    }
+}

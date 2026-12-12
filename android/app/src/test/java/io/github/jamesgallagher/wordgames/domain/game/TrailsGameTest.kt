@@ -268,6 +268,21 @@ class TrailsGameTest {
     }
 
     @Test
+    fun `dismissFeedback retires a stale toast without changing the path`() {
+        // T4 input seam: a fresh drag starts outside any cell (a gap), so the
+        // previous submission's toast must not survive the gesture.
+        val game = TrailsGame(puzzle())
+        game.trace(listOf(Cell(0, 0), Cell(0, 1), Cell(0, 2)))
+        assertEquals(TrailsFeedback.TooShort, game.state.lastSubmission?.feedback)
+        game.tap(Cell(2, 0))
+        game.dismissFeedback()
+        assertNull(game.state.lastSubmission)
+        assertEquals(listOf(Cell(2, 0)), game.state.path)
+        game.dismissFeedback() // idempotent
+        assertNull(game.state.lastSubmission)
+    }
+
+    @Test
     fun `found cells know their answer`() {
         val game = TrailsGame(puzzle())
         game.find("FISH")

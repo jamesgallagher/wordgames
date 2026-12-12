@@ -30,6 +30,15 @@ sealed interface AppScreen {
     data class Wordle(val gameName: String = "Wordle") : AppScreen
 
     /**
+     * The real Trails board (T4). [gameName] is the registry name for the
+     * TopAppBar title; coming back from a hint/leaderboard only the key is
+     * known, so it falls back to the key itself (the same convention
+     * [Wordle] follows). The menu still shows "Coming soon" until S3 flips
+     * `available: True` — this screen is reachable through [boardFor] only.
+     */
+    data class Trails(val gameName: String = "Trails") : AppScreen
+
+    /**
      * The hint screen for [gameKey]'s board (Stage B3 / D9; W2: game-aware).
      * [gameKey] is the registry key of the game the hint belongs to, so back
      * returns to the right board and the hint screen itself is dispatched by
@@ -45,33 +54,33 @@ sealed interface AppScreen {
     data class Leaderboard(val gameKey: String) : AppScreen
 
     /**
-     * Placeholder for games whose board lands in a later stage (Strands, …).
+     * Placeholder for games whose board lands in a later stage (unknown keys).
      * [gameKey]/[gameName] come straight from the server registry, so unknown
-     * keys still navigate without crashing (D13). Connections (B2) and Wordle
-     * (W4) have real boards and no longer route here.
+     * keys still navigate without crashing (D13). Connections (B2), Wordle
+     * (W4) and Trails (T4) have real boards and no longer route here.
      */
     data class GameStub(val gameKey: String, val gameName: String) : AppScreen
 }
 
 /**
  * The board screen a game opens to — and the screen its hint/leaderboard
- * returns to (W2 routing rule). Connections (B2) and Wordle (W4) have real
- * boards; every other key, including future games, lands on [AppScreen.GameStub].
+ * returns to (W2 routing rule). Connections (B2), Wordle (W4) and Trails (T4)
+ * have real boards; every other key, including future games, lands on
+ * [AppScreen.GameStub].
  *
  * [gameName] is the registry name for the board title; when the caller only
  * knows the key (coming back from a hint/leaderboard), the key itself is the
  * fallback title. **W4 changed only the `wordle` branch here** — the single
  * place routing changed — so game-aware hint/leaderboard needed no
- * re-architecting.
+ * re-architecting; T4 likewise changed only the `trails` branch.
  */
 fun boardFor(gameKey: String, gameName: String = gameKey): AppScreen = when (gameKey) {
     GAME_KEY_CONNECTIONS -> AppScreen.Connections
     GAME_KEY_WORDLE -> AppScreen.Wordle(gameName)
-    // T2: Trails is a known key but its board ships in T4 — it routes to the
-    // stub until then (the menu shows "Coming soon" while the registry lists
-    // it available=false; T4 replaces this branch with the real screen, the
-    // single routing point W4 established for Wordle).
-    GAME_KEY_TRAILS -> AppScreen.GameStub(gameKey, gameName)
+    // T4: Trails has its real board. The registry still lists it
+    // available=false (menu: "Coming soon") until S3 flips the flag; the
+    // board itself is gated like every other gameplay surface below.
+    GAME_KEY_TRAILS -> AppScreen.Trails(gameName)
     else -> AppScreen.GameStub(gameKey, gameName)
 }
 
@@ -84,6 +93,7 @@ fun AppScreen.backTarget(): AppScreen? = when (this) {
     AppScreen.Menu -> null
     AppScreen.Connections -> AppScreen.Menu
     is AppScreen.Wordle -> AppScreen.Menu
+    is AppScreen.Trails -> AppScreen.Menu
     is AppScreen.Hint -> boardFor(gameKey)
     is AppScreen.Leaderboard -> boardFor(gameKey)
     is AppScreen.GameStub -> AppScreen.Menu
@@ -101,5 +111,6 @@ fun AppScreen.isGameplay(gameKey: String): Boolean = when (this) {
     is AppScreen.Hint -> this.gameKey == gameKey
     AppScreen.Connections -> gameKey == GAME_KEY_CONNECTIONS
     is AppScreen.Wordle -> gameKey == GAME_KEY_WORDLE
+    is AppScreen.Trails -> gameKey == GAME_KEY_TRAILS
     else -> false
 }

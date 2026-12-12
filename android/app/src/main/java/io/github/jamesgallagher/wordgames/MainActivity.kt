@@ -16,6 +16,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.jamesgallagher.wordgames.BuildConfig
 import io.github.jamesgallagher.wordgames.di.AppContainer
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.update.UpdateChecker
 import io.github.jamesgallagher.wordgames.ui.AppScreen
@@ -25,6 +26,9 @@ import io.github.jamesgallagher.wordgames.ui.isGameplay
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsScreen
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsViewModel
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsViewModelFactory
+import io.github.jamesgallagher.wordgames.ui.game.TrailsScreen
+import io.github.jamesgallagher.wordgames.ui.game.TrailsViewModel
+import io.github.jamesgallagher.wordgames.ui.game.TrailsViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.game.WordleScreen
 import io.github.jamesgallagher.wordgames.ui.game.WordleViewModel
 import io.github.jamesgallagher.wordgames.ui.game.WordleViewModelFactory
@@ -60,10 +64,10 @@ private sealed interface NameGate {
 
 /**
  * Single activity hosting Compose. Navigation is state-based (B1 card: no
- * navigation library) — menu ↔ game ↔ hint screens. Connections (Stage B2)
- * opens the real board; every other available registry key opens the stub
- * (D13). The hint screen (Stage B3 / D9) opens from the game's light-bulb
- * button and returns to the game on back.
+ * navigation library) — menu ↔ game ↔ hint screens. Connections (Stage B2),
+ * Wordle (W4) and Trails (T4) open real boards; every other available registry
+ * key opens the stub (D13). The hint screen (Stage B3 / D9) opens from the
+ * game's light-bulb button and returns to the game on back.
  */
 class MainActivity : ComponentActivity() {
 
@@ -108,8 +112,11 @@ class MainActivity : ComponentActivity() {
                 // gate and vice versa, but either counts as gameplay).
                 val connectionsGameplay = screen.isGameplay(GAME_KEY_CONNECTIONS)
                 val wordleGameplay = screen.isGameplay(GAME_KEY_WORDLE)
+                val trailsGameplay = screen.isGameplay(GAME_KEY_TRAILS)
                 LaunchedEffect(screen) {
-                    updateViewModel.setGameplayActive(connectionsGameplay || wordleGameplay)
+                    updateViewModel.setGameplayActive(
+                        connectionsGameplay || wordleGameplay || trailsGameplay,
+                    )
                 }
                 UpdateDialog(
                     state = updateState,
@@ -157,6 +164,9 @@ class MainActivity : ComponentActivity() {
                         container.wordleWordList,
                     ),
                 )
+                val trailsViewModel: TrailsViewModel = viewModel(
+                    factory = TrailsViewModelFactory(container.repository),
+                )
                 // The clock runs only while the game is on screen with the app
                 // in front: leaving the game, minimising or locking stops it.
                 // W4: keyed on each game's gameplay surfaces (board or its
@@ -170,6 +180,13 @@ class MainActivity : ComponentActivity() {
                     wordleViewModel.onGameVisible(wordleGameplay)
                     onPauseOrDispose { wordleViewModel.onGameVisible(false) }
                 }
+                // T4: the Trails board (and its future hint screen) is a
+                // gameplay surface for the trails clock — game-aware, so no
+                // other game's clock runs here.
+                LifecycleResumeEffect(trailsGameplay) {
+                    trailsViewModel.onGameVisible(trailsGameplay)
+                    onPauseOrDispose { trailsViewModel.onGameVisible(false) }
+                }
 
                 // System Back steps back through the app like the on-screen
                 // arrows; on the menu it is not handled, so Back leaves the app.
@@ -182,11 +199,10 @@ class MainActivity : ComponentActivity() {
                     AppScreen.Menu -> GameMenuScreen(
                         state = menuState,
                         onGameClick = { game ->
-                            // Routing rule (W2/W4): the game key selects the
-                            // board — connections and wordle open their real
-                            // screens, every other key (strands, …) opens the
-                            // stub. The single boardFor() mapping is where W4
-                            // plugged in the real Wordle screen.
+                            // Routing rule (W2/W4/T4): the game key selects
+                            // the board — connections, wordle and trails open
+                            // their real screens, every other key opens the
+                            // stub. boardFor() is the single mapping point.
                             screen = boardFor(game.key, game.name)
                         },
                         onRefresh = menuViewModel::refresh,
@@ -254,6 +270,28 @@ class MainActivity : ComponentActivity() {
                                 screen = AppScreen.Leaderboard(GAME_KEY_WORDLE)
                             },
                             onLeaderboardAutoShown = wordleViewModel::onLeaderboardAutoShown,
+                        )
+                    }
+
+                    is AppScreen.Trails -> {
+                        val trailsState by trailsViewModel.state
+                            .collectAsStateWithLifecycle()
+                        TrailsScreen(
+                            state = trailsState,
+                            gameName = current.gameName,
+                            onBack = { screen = AppScreen.Menu },
+                            // T5 wires the Trails hint screen (and the D34
+                            // star crack on open) — the board and its clock are
+                            // already gated as a trails gameplay surface.
+                            onHint = { },
+                            onTap = trailsViewModel::onTap,
+                            onDragStart = trailsViewModel::onDragStart,
+                            onDragTo = trailsViewModel::onDragTo,
+                            onRelease = trailsViewModel::onRelease,
+                            onUseEarnedHint = { trailsViewModel.onUseEarnedHint() },
+                            onRetry = trailsViewModel::load,
+                            playerName = playerName,
+                            onStarsShown = trailsViewModel::onStarsShown,
                         )
                     }
 
