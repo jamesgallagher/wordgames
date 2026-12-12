@@ -108,7 +108,7 @@ class TrailsRepositoryTest {
         val stored = db.trailsPuzzleDao().getByDate(today)
         assertNotNull(stored)
         assertEquals(clock.now().toEpochMilli(), stored!!.fetchedAt)
-        // The raw wire payload is stored verbatim: decoding round-trips to the
+        // The stored payload is the DTO re-encoded: decoding round-trips to the
         // fixture exactly.
         val decoded = WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(stored.rawJson)
         assertEquals(TestFixtures.trails(), decoded)

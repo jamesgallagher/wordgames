@@ -100,7 +100,7 @@ class HintRepositoryTest {
         val stored = db.hintDao().getByDate(today)
         assertNotNull(stored)
         assertEquals(clock.now().toEpochMilli(), stored!!.fetchedAt)
-        // The raw wire payload is stored verbatim: decoding it round-trips to
+        // The stored payload is the DTO re-encoded: decoding it round-trips to
         // exactly the fixture's payload (words included, nulls preserved).
         val decoded = WordGamesJson.json.decodeFromString<HintResponse>(stored.rawJson)
         assertEquals(TestFixtures.hint(), decoded)

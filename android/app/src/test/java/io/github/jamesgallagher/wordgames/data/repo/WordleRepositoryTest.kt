@@ -95,7 +95,7 @@ class WordleRepositoryTest {
         val stored = db.wordlePuzzleDao().getByDate(today)
         assertNotNull(stored)
         assertEquals(clock.now().toEpochMilli(), stored!!.fetchedAt)
-        // The raw wire payload is stored verbatim: decoding round-trips to the
+        // The stored payload is the DTO re-encoded: decoding round-trips to the
         // fixture exactly.
         val decoded = WordGamesJson.json.decodeFromString<WordlePuzzleResponse>(stored.rawJson)
         assertEquals(TestFixtures.wordle(), decoded)

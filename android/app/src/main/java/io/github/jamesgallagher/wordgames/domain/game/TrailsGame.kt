@@ -121,9 +121,12 @@ data class TrailsGameState(
             return minOf(earned, cap).coerceAtLeast(0)
         }
 
-    /** Cells of the hinted answer (empty with no active hint). */
+    /** Cells of the hinted answer (empty with no active hint). A restored
+     *  snapshot whose hint word no answer owns highlights nothing instead of
+     *  throwing: a stale/corrupt persisted hint must never crash the board
+     *  (matches the [foundAnswer] / [TrailsGame.useEarnedHint] lookups). */
     val hintCells: List<Cell>
-        get() = hint?.let { h -> puzzle.answers.first { it.word == h.word }.cells } ?: emptyList()
+        get() = hint?.let { h -> puzzle.answers.firstOrNull { it.word == h.word }?.cells } ?: emptyList()
 
     /** Which answer (if any) owns each found cell. */
     fun foundAnswer(cell: Cell): TrailsAnswer? =

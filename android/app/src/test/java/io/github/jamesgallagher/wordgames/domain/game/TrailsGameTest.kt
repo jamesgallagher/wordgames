@@ -62,6 +62,77 @@ class TrailsGameTest {
 
     private fun TrailsGame.findBonus(vararg words: String) = words.forEach { find(it) }
 
+    /**
+     * A 4×6 board whose theme words have **differing lengths** (SNOW 4, FROST
+     * 5, WINTRY 6), served shortest-first as the server does (plan §2.3); the
+     * crossing word FLURRY (row 1) is only hinted once every theme is found.
+     *
+     *     W I N T R Y    WINTRY (6-letter theme)
+     *     F L U R R Y    FLURRY  (crossing)
+     *     S N O W E D    SNOW (4-letter theme, cols 0-3) + SNOWED bonus
+     *     F R O S T S    FROST (5-letter theme, cols 0-4) + FROSTS bonus
+     */
+    private val lengthBonus = mapOf(
+        "FLOW" to listOf(Cell(1, 0), Cell(1, 1), Cell(2, 2), Cell(2, 3)),
+        "ROSE" to listOf(Cell(1, 3), Cell(2, 2), Cell(3, 3), Cell(2, 4)),
+        "WORN" to listOf(Cell(2, 3), Cell(2, 2), Cell(3, 1), Cell(2, 1)),
+        "WEST" to listOf(Cell(2, 3), Cell(2, 4), Cell(3, 3), Cell(3, 4)),
+        "FROSTS" to listOf(Cell(3, 0), Cell(3, 1), Cell(3, 2), Cell(3, 3), Cell(3, 4), Cell(3, 5)),
+        "SNOWED" to listOf(Cell(2, 0), Cell(2, 1), Cell(2, 2), Cell(2, 3), Cell(2, 4), Cell(2, 5)),
+        "SNORE" to listOf(Cell(2, 0), Cell(2, 1), Cell(2, 2), Cell(1, 3), Cell(2, 4)),
+        "WORE" to listOf(Cell(2, 3), Cell(2, 2), Cell(1, 3), Cell(2, 4)),
+        "NOSE" to listOf(Cell(2, 1), Cell(2, 2), Cell(3, 3), Cell(2, 4)),
+        "LURE" to listOf(Cell(1, 1), Cell(1, 2), Cell(1, 3), Cell(2, 4)),
+        "SWORE" to listOf(Cell(3, 3), Cell(2, 3), Cell(2, 2), Cell(1, 3), Cell(2, 4)),
+        "SWORN" to listOf(Cell(3, 3), Cell(2, 3), Cell(2, 2), Cell(1, 3), Cell(0, 2)),
+    )
+
+    private fun lengthPuzzle() = TrailsPuzzle(
+        date = "2026-12-21",
+        number = 2,
+        clue = "Winter weather",
+        rows = listOf("WINTRY", "FLURRY", "SNOWED", "FROSTS"),
+        crossing = TrailsAnswer("FLURRY", (0..5).map { Cell(1, it) }),
+        crossingDisplay = "FLURRY",
+        themes = listOf(
+            TrailsAnswer("SNOW", listOf(Cell(2, 0), Cell(2, 1), Cell(2, 2), Cell(2, 3))),
+            TrailsAnswer("FROST", listOf(Cell(3, 0), Cell(3, 1), Cell(3, 2), Cell(3, 3), Cell(3, 4))),
+            TrailsAnswer("WINTRY", (0..5).map { Cell(0, it) }),
+        ),
+        validWords = setOf("SNOW", "FROST", "WINTRY", "FLURRY") + lengthBonus.keys,
+    )
+
+    /** Trace a word on the length puzzle: an answer uses its served cells, a
+     *  bonus word its [lengthBonus] path. */
+    private fun TrailsGame.findLength(word: String): TrailsSubmission? {
+        val cells = state.puzzle.answers.firstOrNull { it.word == word }?.cells
+            ?: lengthBonus.getValue(word)
+        return trace(cells)
+    }
+
+    private fun TrailsGame.findLengthBonus(vararg words: String) = words.forEach { findLength(it) }
+
+    /**
+     * A 4×4 board whose theme word OBOE has a **repeated letter** (the two
+     * O's at spelling positions 0 and 2). Its cells form a 2×2 block, so the
+     * two identical O's can be exchanged while the path stays 8-way connected.
+     *
+     *     O B A T
+     *     O E D S      OBOE = (0,0)O (0,1)B (1,0)O (1,1)E
+     *     N E A T      NEAT (crossing)
+     *     T O P S
+     */
+    private fun swapPuzzle() = TrailsPuzzle(
+        date = "2026-12-22",
+        number = 3,
+        clue = "A letter exchanged",
+        rows = listOf("OBAT", "OEDS", "NEAT", "TOPS"),
+        crossing = TrailsAnswer("NEAT", row(2)),
+        crossingDisplay = "NEAT",
+        themes = listOf(TrailsAnswer("OBOE", listOf(Cell(0, 0), Cell(0, 1), Cell(1, 0), Cell(1, 1)))),
+        validWords = setOf("OBOE", "NEAT"),
+    )
+
     // --- tracing -------------------------------------------------------------
 
     @Test
@@ -147,6 +218,22 @@ class TrailsGameTest {
         assertEquals(TrailsFeedback.NonTheme, game.find("GOAT")?.feedback)
     }
 
+    @Test
+    fun `an answer traced over its own cells with identical letters exchanged still counts as found`() {
+        // trails-plan §1.3: "Duplicate letters can swap. An answer traced over
+        // its own cells in a different order (two identical letters exchanged)
+        // counts as found." OBOE's two O's sit at spelling positions 0 and 2;
+        // exchanging them keeps the path 8-way connected and spells OBOE again,
+        // so classify() must match it on the cell *set* and return Theme.
+        val game = TrailsGame(swapPuzzle())
+        val exchanged = listOf(Cell(1, 0), Cell(0, 1), Cell(0, 0), Cell(1, 1))
+        val result = game.trace(exchanged)
+        assertEquals("OBOE", result?.word)
+        assertEquals(TrailsFeedback.Theme, result?.feedback)
+        assertTrue(game.state.found.contains("OBOE"))
+        assertEquals(1, game.state.foundCount)
+    }
+
     // --- earned hints ---------------------------------------------------------
 
     @Test
@@ -201,6 +288,46 @@ class TrailsGameTest {
         assertEquals(GameOutcome.Won, game.state.outcome)
         assertEquals(0, game.state.hintsAvailable)
         assertEquals(EarnedHintResult.NotAvailable, game.useEarnedHint())
+    }
+
+    @Test
+    fun `earned hints circle the shortest unfound theme across differing lengths, crossing last`() {
+        // Plan §2.3: the game takes the shortest unfound theme word (themes are
+        // served shortest-first); ties use puzzle order; the crossing word is
+        // hinted only after every theme word is found. This puzzle's themes
+        // differ in length (SNOW 4, FROST 5, WINTRY 6), so a selection that
+        // ignored length (e.g. puzzle order alone, or longest-first) would
+        // circle the wrong word. Each earned hint is paid for with 3 bonus words.
+        val game = TrailsGame(lengthPuzzle())
+
+        game.findLengthBonus("FLOW", "ROSE", "WORN") // 3 bonus words -> 1 hint
+        assertEquals(EarnedHintResult.Circled, game.useEarnedHint())
+        assertEquals("SNOW", game.state.hint?.word) // shortest unfound theme (4)
+        assertEquals(listOf(Cell(2, 0), Cell(2, 1), Cell(2, 2), Cell(2, 3)), game.state.hintCells)
+
+        game.findLength("SNOW")
+        assertNull(game.state.hint) // finding the hinted word clears it
+
+        game.findLengthBonus("WEST", "FROSTS", "SNOWED") // 6 bonus words
+        assertEquals(EarnedHintResult.Circled, game.useEarnedHint())
+        assertEquals("FROST", game.state.hint?.word) // now the shortest unfound (5)
+        assertEquals(listOf(Cell(3, 0), Cell(3, 1), Cell(3, 2), Cell(3, 3), Cell(3, 4)), game.state.hintCells)
+
+        game.findLength("FROST")
+        assertNull(game.state.hint)
+
+        game.findLengthBonus("SNORE", "WORE", "NOSE") // 9 bonus words
+        assertEquals(EarnedHintResult.Circled, game.useEarnedHint())
+        assertEquals("WINTRY", game.state.hint?.word) // the 6-letter theme
+        assertEquals((0..5).map { Cell(0, it) }, game.state.hintCells)
+
+        game.findLength("WINTRY")
+        assertNull(game.state.hint)
+
+        game.findLengthBonus("LURE", "SWORE", "SWORN") // 12 bonus words
+        assertEquals(EarnedHintResult.Circled, game.useEarnedHint())
+        assertEquals("FLURRY", game.state.hint?.word) // crossing only after every theme
+        assertEquals((0..5).map { Cell(1, it) }, game.state.hintCells)
     }
 
     // --- stars, lightbulb, give up -------------------------------------------
@@ -266,6 +393,25 @@ class TrailsGameTest {
         assertTrue(again.state.bulbUsed)
         assertTrue(again.state.path.isEmpty())
         assertNull(again.state.lastSubmission)
+    }
+
+    @Test
+    fun `a restored hint word no answer owns highlights nothing instead of crashing`() {
+        // T3 baseline finding 3: restore() replaces the state wholesale, so a
+        // corrupt/stale persisted snapshot can carry a hint for a word the
+        // puzzle no longer has. hintCells must degrade to "highlight nothing"
+        // (emptyList) rather than throw NoSuchElementException and crash the
+        // board — matching the firstOrNull style of foundAnswer/useEarnedHint.
+        val game = TrailsGame(puzzle())
+        val corrupt = TrailsGameState(
+            puzzle = puzzle(),
+            found = listOf("DOGS"),
+            hint = ActiveHint("GHOST", ordered = false), // no answer owns GHOST
+        )
+        game.restore(corrupt)
+        assertEquals("GHOST", game.state.hint?.word) // the hint is still active …
+        assertEquals(emptyList<Cell>(), game.state.hintCells) // … but highlights nothing
+        assertEquals(5, game.state.stars) // and nothing else is disturbed
     }
 
     @Test

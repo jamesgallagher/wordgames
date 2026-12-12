@@ -998,7 +998,8 @@ class WordGamesRepository(
 }
 
 // ---------------------------------------------------------------------------
-// Domain ↔ entity mapping (cache round-trip keeps raw payloads verbatim)
+// Domain ↔ entity mapping (the cache stores re-encoded DTO payloads; the
+// fields the DTO declares round-trip, unknown fields are dropped)
 // ---------------------------------------------------------------------------
 
 private fun Game.toEntity(orderIndex: Int, fetchedAt: Long): GameEntity {
@@ -1048,8 +1049,9 @@ private fun PuzzleResponse.toEntity(fetchedAt: Long): PuzzleEntity = PuzzleEntit
 
 private fun HintResponse.toEntity(fetchedAt: Long): HintEntity = HintEntity(
     date = date,
-    // Store the wire payload verbatim: the reveal words (including nulls) and
-    // the artwork URL survive cache round-trips exactly as the server sent them.
+    // The known wire payload is stored re-encoded: the reveal words
+    // (including nulls) and the artwork URL round-trip through the cache;
+    // unknown fields are dropped.
     rawJson = WordGamesJson.json.encodeToString(HintResponse.serializer(), this),
     fetchedAt = fetchedAt,
 )
@@ -1064,8 +1066,8 @@ private fun WordlePuzzleResponse.toEntity(fetchedAt: Long): WordlePuzzleEntity =
 
 private fun WordleHintResponse.toEntity(fetchedAt: Long): WordleHintEntity = WordleHintEntity(
     date = date,
-    // Store the wire payload verbatim: the clues, spoiler and artwork URL
-    // survive cache round-trips exactly as the server sent them.
+    // The known wire payload is stored re-encoded: the clues, spoiler and
+    // artwork URL round-trip through the cache; unknown fields are dropped.
     rawJson = WordGamesJson.json.encodeToString(WordleHintResponse.serializer(), this),
     fetchedAt = fetchedAt,
 )
@@ -1080,8 +1082,8 @@ private fun TrailsPuzzleResponse.toEntity(fetchedAt: Long): TrailsPuzzleEntity =
 
 private fun TrailsHintResponse.toEntity(fetchedAt: Long): TrailsHintEntity = TrailsHintEntity(
     date = date,
-    // Store the wire payload verbatim: the four rows (including a null
-    // image_url) survive cache round-trips exactly as the server sent them.
+    // The known wire payload is stored re-encoded: the four rows (including a
+    // null image_url) round-trip through the cache; unknown fields are dropped.
     rawJson = WordGamesJson.json.encodeToString(TrailsHintResponse.serializer(), this),
     fetchedAt = fetchedAt,
 )

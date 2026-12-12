@@ -13,8 +13,9 @@ import androidx.room.Transaction
 import androidx.room.migration.Migration
 
 /**
- * One cached registry entry. [endpointsJson] keeps the server's endpoint map
- * verbatim so unknown endpoint keys survive a cache round-trip (D13).
+ * One cached registry entry. [endpointsJson] stores the endpoint map
+ * re-encoded from the DTO the app reads (puzzle + hint); unknown endpoint keys
+ * are dropped on the round-trip (D13).
  * [fetchedAt] is epoch millis from the injected clock (freshness indicator).
  */
 @Entity(tableName = "games")
@@ -31,8 +32,9 @@ data class GameEntity(
 
 /**
  * One cached puzzle payload, keyed by the Melbourne date string
- * (``YYYY-MM-DD``). The raw server JSON is stored verbatim; parsing happens on
- * read so unknown fields never get lost to a lossy re-encode.
+ * (``YYYY-MM-DD``). The known wire payload is stored re-encoded from the DTO
+ * and decoded on read; the fields the DTO declares round-trip, unknown fields
+ * are dropped.
  */
 @Entity(tableName = "puzzles")
 data class PuzzleEntity(
@@ -43,9 +45,9 @@ data class PuzzleEntity(
 
 /**
  * One cached hint payload (Stage B3 / D7), keyed by the Melbourne date. The
- * raw server JSON is stored verbatim — the four reveal words keyed by
- * ``colour_index`` (a null word means NYT has not published it) plus the
- * artwork URL survive cache round-trips exactly as the server sent them.
+ * known wire payload is stored re-encoded from the DTO — the four reveal words
+ * keyed by ``colour_index`` (a null word means NYT has not published it) plus
+ * the artwork URL round-trip through the cache; unknown fields are dropped.
  */
 @Entity(tableName = "hints")
 data class HintEntity(
@@ -87,8 +89,9 @@ data class GameStateEntity(
 // Wordle tables (W2 migration 2→3). The shipped Connections tables above are
 // NOT re-keyed or altered (D30 migration discipline): Wordle gets its own
 // per-date tables so a second game can coexist on the same Melbourne puzzle
-// date. The puzzle/hint caches store the raw server JSON verbatim (parse on
-// read); the game-state and hint-reveal tables use the same generic opaque-JSON
+// date. The puzzle/hint caches store the known wire payload re-encoded from
+// the DTO (decoded on read; unknown fields dropped); the game-state and
+// hint-reveal tables use the same generic opaque-JSON
 // schema as their Connections counterparts (date PK + a JSON payload column +
 // a timestamp) so W3 (engine) and W5 (hint screen) persist into them without
 // this card forcing a Wordle payload shape (the state codec belongs to W3).
@@ -96,8 +99,9 @@ data class GameStateEntity(
 
 /**
  * One cached Wordle puzzle payload, keyed by the Melbourne date
- * (``YYYY-MM-DD``). The raw server JSON is stored verbatim; parsing happens on
- * read so unknown fields never get lost to a lossy re-encode.
+ * (``YYYY-MM-DD``). The known wire payload is stored re-encoded from the DTO
+ * and decoded on read; the fields the DTO declares round-trip, unknown fields
+ * are dropped.
  */
 @Entity(tableName = "wordle_puzzles")
 data class WordlePuzzleEntity(
@@ -108,7 +112,8 @@ data class WordlePuzzleEntity(
 
 /**
  * One cached Wordle hint payload (clues + spoiler + artwork URL), keyed by the
- * Melbourne date. Raw server JSON stored verbatim (W5 hint screen / D7).
+ * Melbourne date. Known wire payload stored re-encoded from the DTO (W5 hint
+ * screen / D7); unknown fields are dropped.
  */
 @Entity(tableName = "wordle_hints")
 data class WordleHintEntity(
@@ -148,7 +153,8 @@ data class WordleHintRevealEntity(
 // Trails tables (T2 migration 3→4). Same discipline as the Wordle tables:
 // Trails gets its own per-date tables so the third game coexists on the same
 // Melbourne puzzle date without touching any shipped table. The puzzle/hint
-// caches store the raw server JSON verbatim (parse on read); the game-state
+// caches store the known wire payload re-encoded from the DTO (parse on read;
+// unknown fields dropped); the game-state
 // table uses the same generic opaque-JSON schema (date PK + JSON payload +
 // timestamp) — the Trails state codec (TrailsGameStateCodec) defines what goes
 // inside it. There is no trails hint-reveal table: the T2 persistence list
@@ -158,8 +164,9 @@ data class WordleHintRevealEntity(
 
 /**
  * One cached Trails puzzle payload, keyed by the Melbourne date
- * (``YYYY-MM-DD``). The raw server JSON is stored verbatim; parsing happens on
- * read so unknown fields never get lost to a lossy re-encode.
+ * (``YYYY-MM-DD``). The known wire payload is stored re-encoded from the DTO
+ * and decoded on read; the fields the DTO declares round-trip, unknown fields
+ * are dropped.
  */
 @Entity(tableName = "trails_puzzles")
 data class TrailsPuzzleEntity(
@@ -170,8 +177,8 @@ data class TrailsPuzzleEntity(
 
 /**
  * One cached Trails hint payload (the four lightbulb rows + artwork URL),
- * keyed by the Melbourne date. Raw server JSON stored verbatim (T5 hint
- * screen / D7).
+ * keyed by the Melbourne date. Known wire payload stored re-encoded from the
+ * DTO (T5 hint screen / D7); unknown fields are dropped.
  */
 @Entity(tableName = "trails_hints")
 data class TrailsHintEntity(
