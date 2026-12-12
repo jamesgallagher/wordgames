@@ -748,3 +748,22 @@ async def test_fresh_db_has_source_and_artwork_columns(engine):
     """A brand-new database gets the columns from create_all (no migration)."""
     cols = await _columns(engine, "trails_puzzles")
     assert {"source", "artwork_path", "artwork_rendition"} <= cols
+
+    # The DDL-level default must match the migration ALTER: an insert that
+    # omits `source` lands on 'generated' (review cycle 2, non-blocking N5).
+    factory = db.make_session_factory(engine)
+    async with factory() as session:
+        session.add(
+            models.TrailsPuzzle(
+                puzzle_date="2026-12-12",
+                number=1014,
+                theme_slug="nyt",
+                board_json="{}",
+                hints_json="[]",
+                seed="2026-12-12",
+                generator_version=0,
+            )
+        )
+        await session.commit()
+        row = (await session.execute(select(models.TrailsPuzzle))).scalar_one()
+        assert row.source == "generated"
