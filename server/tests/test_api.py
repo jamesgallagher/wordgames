@@ -111,10 +111,11 @@ async def test_games_registry_shape(api_env):
         },
     }
     assert "day_roll_hour" in data
-    # D42: Trails is appended after Wordle and shows as "Coming soon"
-    # until its app screens ship.
+    # D43: Trails serves NYT's daily Strands board; appended after Wordle
+    # and available now that the app screens ship (Trails S3 / T5).
     trails = games[2]
-    assert trails["available"] is False
+    assert trails["available"] is True
+    assert data["registry_version"] == 4
     assert trails["endpoints"] == {
         "puzzle": "/api/trails/{date}",
         "hint": "/api/trails/{date}/hint",
@@ -371,6 +372,31 @@ async def test_wordle_submit_is_isolated_from_connections(api_env):
     assert con["entries"] == []
     con_explicit = (await api_env.client.get("/api/leaderboard/today?game=connections")).json()
     assert con_explicit["entries"] == []
+
+
+async def test_trails_submit_is_isolated_from_connections(api_env):
+    """S3: ``trails`` is a known game key — a finished Trails result is
+    accepted (not 422) and lands on its own board (D35/D40)."""
+    response = await api_env.client.post(
+        "/api/leaderboard/2026-12-09",
+        json=_result(player=SAM, name="Sam", stars=2, seconds=90, game="trails"),
+    )
+    assert response.status_code == 200
+    [entry] = response.json()["entries"]
+    assert (entry["name"], entry["stars"], entry["solved"], entry["seconds"]) == (
+        "Sam",
+        2,
+        True,
+        90,
+    )
+
+    trails_board = (await api_env.client.get("/api/leaderboard/today?game=trails")).json()
+    assert [e["name"] for e in trails_board["entries"]] == ["Sam"]
+    # Connections and wordle boards stay empty.
+    con = (await api_env.client.get("/api/leaderboard/today")).json()
+    assert con["entries"] == []
+    wor = (await api_env.client.get("/api/leaderboard/today?game=wordle")).json()
+    assert wor["entries"] == []
 
 
 async def test_first_result_stands_per_date_and_game(api_env):

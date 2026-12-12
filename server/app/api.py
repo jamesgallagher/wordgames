@@ -81,23 +81,24 @@ GAMES_REGISTRY: list[dict[str, object]] = [
         },
     },
     {
-        # D42: our own generated word-search puzzles (app/trails). Listed
-        # as not available ("Coming soon" in the menu) until the app
-        # screens ship (Trails T2/T4-T6).
+        # D43: NYT's daily Strands board (app/strands.py); the generator
+        # (app/trails) is kept only as a fallback on final scrape failure.
+        # Available now that the app screens ship (Trails T5).
         "key": "trails",
         "name": "Trails",
         "description": "Find the hidden theme words",
-        "available": False,
+        "available": True,
         "endpoints": {
             "puzzle": "/api/trails/{date}",
             "hint": "/api/trails/{date}/hint",
         },
     },
 ]
-# Bumped 1 → 2 with W1b (Wordle appended), 2 → 3 with Trails (D42).
+# Bumped 1 → 2 with W1b (Wordle appended), 2 → 3 with Trails (D42), 3 → 4
+# with S3 (Trails available; app screens shipped in T5).
 # The app is registry-driven and renders whatever list is returned, so the
 # bump is informational (a client can diff it against its cached registry).
-REGISTRY_VERSION = 3
+REGISTRY_VERSION = 4
 
 # Known game keys (W1b): the leaderboard ``game`` field is validated
 # against this set. Derived from the registry so the two stay in sync.
