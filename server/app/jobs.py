@@ -59,6 +59,11 @@ async def _trails_fallback(session_factory: async_sessionmaker[AsyncSession], da
     """Generate the day's Trails board from the theme bank (D43 §6).
 
     Runs on FINAL failure of the Strands scrape so the day is never empty.
+    The seed bank is imported FIRST (S2 review N1): on a fresh volume — a new
+    deploy's first 03:00 run — the bank is empty until something imports the
+    seeds, and the seed file ships with the server, so the fallback must not
+    report "no puzzle" just because no import has happened yet (the sibling
+    call site ``trails/api.py::_serve`` imports before ``ensure_day`` too).
     The fallback row keeps ``source="generated"`` and the generator's own
     lightbulb rows; its puzzle number is the computed NYT-style number
     (``strands.puzzle_number``), NOT ``max + 1``. A Sidekick URL is never
@@ -70,6 +75,7 @@ async def _trails_fallback(session_factory: async_sessionmaker[AsyncSession], da
     """
     try:
         async with session_factory() as session:
+            await trails_daily.import_seed_themes(session)
             result = await trails_daily.ensure_day(
                 session, date, number=strands.puzzle_number(date)
             )

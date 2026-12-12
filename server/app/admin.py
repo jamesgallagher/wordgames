@@ -339,10 +339,13 @@ creates the admin account; afterwards only that address can sign in.</p>
             return ctx
         state = request.app.state
         async with state.session_factory() as session:
-            # W1b: the latest run PER GAME (Connections + Wordle), not just
-            # the single latest row.
+            # W1b/S2 review N2: the latest run PER GAME for EVERY game in the
+            # daily job (``jobs.GAMES`` — connections, wordle, trails), not
+            # just the single latest row and not a hardcoded pair. The manual
+            # trigger's "see the latest run below" banner must be able to show
+            # a trails-only failure as a trails row.
             runs: dict[str, models.ScrapeRun | None] = {}
-            for game in ("connections", "wordle"):
+            for game, _ in jobs.GAMES:
                 runs[game] = (
                     await session.execute(
                         select(models.ScrapeRun)

@@ -13,7 +13,7 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 
-from app import models
+from app import models, strands
 from app.trails import daily
 from test_admin import _csrf_from_page, _sign_in, admin_env  # noqa: F401 (fixture)
 
@@ -43,7 +43,11 @@ async def test_today_is_generated_on_demand_and_frozen_once_served(admin_env):
     response = await env.client.get("/api/trails/today")
     assert response.status_code == 200
     data = response.json()
-    assert data["date"] == "2026-12-20" and data["number"] == 1
+    # S2 review N1 (consistency): on-demand generation keeps the COMPUTED
+    # NYT-style number — the same number the daily-job fallback would give
+    # this day — not max+1.
+    assert data["date"] == "2026-12-20"
+    assert data["number"] == strands.puzzle_number(TODAY)
     assert len(data["rows"]) == 8 and all(len(r) == 6 for r in data["rows"])
     assert data["clue"] and data["themes"] and data["crossing"]["cells"]
     assert data["crossing"]["word"] in data["valid_words"]
@@ -298,3 +302,16 @@ async def test_freeze_rules_only_unserved_generated_days_regenerate(admin_env):
         nyt_row = (await s.execute(select(models.TrailsPuzzle).where(
             models.TrailsPuzzle.puzzle_date == "2026-12-23"))).scalar_one()
     assert nyt_row.source == "nyt" and nyt_row.number == 99  # untouched
+
+    # S2 review N3: the Recent-puzzles table renders the NYT row's theme as
+    # PLAIN TEXT — the "nyt" scrape sentinel has no theme page, so there must
+    # be no dead /admin/trails/themes/nyt link — while generated rows keep
+    # their theme link.
+    page = await env.client.get("/admin/trails")
+    assert page.status_code == 200
+    assert 'href="/admin/trails/themes/nyt"' not in page.text
+    async with env.state.session_factory() as s:
+        gen_row = (await s.execute(select(models.TrailsPuzzle).where(
+            models.TrailsPuzzle.puzzle_date == "2026-12-20"))).scalar_one()
+    assert gen_row.source == "generated"
+    assert f'href="/admin/trails/themes/{gen_row.theme_slug}"' in page.text

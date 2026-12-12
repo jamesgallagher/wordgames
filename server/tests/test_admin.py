@@ -488,11 +488,40 @@ async def test_manual_trigger_scrapes_fixture_and_writes_scrape_run(admin_env):
     assert "1399" in response.text
     # Latest puzzle summary shows the category count (4).
     assert ">4</td>" in response.text
-    # W1b: per-game run rows + the Wordle summary (solution omitted).
+    # W1b/S2 review N2: per-game run rows for ALL THREE games (the runs table
+    # iterates ``jobs.GAMES``) + the Wordle summary (solution omitted).
     assert "<th>connections</th>" in response.text
     assert "<th>wordle</th>" in response.text
+    assert "<th>trails</th>" in response.text
     assert ">2001</td>" in response.text
     assert "ZILCH" not in response.text
+
+
+async def test_dashboard_shows_trails_run_row_not_empty_state(admin_env):
+    """S2 review N2: the runs table covers EVERY game in ``jobs.GAMES``. A
+    trails-only run — e.g. a trails-only failure on a fresh DB — must show a
+    trails row, not the "Nothing scraped yet" empty state, so the manual
+    trigger's "see the latest run below" banner always has a row to point at.
+    Games without a run yet still get their row."""
+    await _sign_in(admin_env)
+    now = datetime.now(timezone.utc)
+    async with admin_env.state.session_factory() as session:
+        session.add(
+            models.ScrapeRun(
+                puzzle_date=PUZZLE_DATE, game="trails", status="failed",
+                attempts=5, started_at=now, finished_at=now,
+                error="strands fetch failed: HTTP 404",
+            )
+        )
+        await session.commit()
+    response = await admin_env.client.get("/admin")
+    assert response.status_code == 200
+    assert "Nothing scraped yet" not in response.text
+    assert "<th>trails</th>" in response.text
+    assert "HTTP 404" in response.text
+    assert "<th>connections</th>" in response.text
+    assert "<th>wordle</th>" in response.text
+    assert "no run yet" in response.text  # the other two games get their row
 
 
 async def test_manual_trigger_default_date_is_puzzle_day(admin_env):
@@ -657,13 +686,23 @@ async def test_manual_trigger_failure_records_failed_run_and_redirect(admin_env)
     assert by_game["wordle"].attempts == admin_env.settings.scrape_max_attempts
     assert by_game["wordle"].error
     assert "wordle fetch failed" in by_game["wordle"].error
-    # S2: trails failed the same way (and its fallback found no themes — the
-    # bank check imports the seed bank only AFTER the games ran).
+    # S2: trails failed the same way. Review N1: the fallback now imports the
+    # seed bank ITSELF before generating, so a fresh DB gets a generated
+    # fallback board for the failed day (the seed file ships with the server)
+    # — "no puzzle" is only reported when the bank genuinely has no ready
+    # themes.
     assert by_game["trails"].puzzle_date == UNAVAILABLE_DATE
     assert by_game["trails"].status == "failed"
     assert by_game["trails"].attempts == admin_env.settings.scrape_max_attempts
     assert by_game["trails"].error
     assert "strands fetch failed" in by_game["trails"].error
+    async with admin_env.state.session_factory() as session:
+        trails_row = (
+            await session.execute(select(models.TrailsPuzzle).where(
+                models.TrailsPuzzle.puzzle_date == UNAVAILABLE_DATE))
+        ).scalar_one_or_none()
+    assert trails_row is not None
+    assert trails_row.source == "generated"
 
     # The dashboard's failure outcome is what the redirect points at.
     response = await admin_env.client.get(

@@ -25,6 +25,7 @@ from sqlalchemy import func, select
 from app import http as http_module
 from app import models, scraper, strands, wordle
 from app.jobs import run_daily_scrape
+from app.trails import daily
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PUZZLE_DATE = date(2026, 12, 9)
@@ -532,12 +533,15 @@ async def test_trails_final_failure_generates_fallback_with_computed_number_and_
     assert not any("strands-sidekick" in url for url in requested)
 
 
-async def test_trails_final_failure_empty_bank_alerts_no_puzzle_and_never_crashes(
+async def test_trails_final_failure_fresh_db_imports_seeds_and_generates(
     session_factory, make_settings, tmp_path
 ):
-    """NYT failure + empty bank → the alert says "no puzzle for <date>"; the
-    job survives (the bank check afterwards imports the seed bank for the
-    future, without touching the failed day)."""
+    """S2 review N1: on a FRESH database the fallback imports the seed bank
+    BEFORE generating (``import_seed_themes`` before ``ensure_day``), so the
+    failed day still gets a generated board — the seed file ships with the
+    server, so "no puzzle" must not be reported just because no import has
+    happened yet. The row keeps the computed NYT-style number, like every
+    other fallback day."""
     settings = make_settings(
         images_dir=str(tmp_path / "images"), admin_email="admin@example.com"
     )
@@ -548,23 +552,84 @@ async def test_trails_final_failure_empty_bank_alerts_no_puzzle_and_never_crashe
         session_factory, client, alerts, settings, date=PUZZLE_DATE, sleep=no_sleep
     )
     assert results["trails"] is None
-    # The bank check ran after the failure and imported the seed bank …
+    # The seed bank was imported by the fallback itself …
     async with session_factory() as session:
         theme_count = (
             await session.execute(select(func.count()).select_from(models.TrailsTheme))
         ).scalar_one()
-        puzzle_count = (
-            await session.execute(select(func.count()).select_from(models.TrailsPuzzle))
+    assert theme_count == 60
+    # … and the failed day got a generated fallback board from it.
+    row = await _trails_row(session_factory)
+    assert row is not None
+    assert row.puzzle_date == "2026-12-09"
+    assert row.source == "generated"
+    assert row.number == strands.puzzle_number(PUZZLE_DATE)
+    async with session_factory() as session:
+        theme = (
+            await session.execute(select(models.TrailsTheme).where(
+                models.TrailsTheme.slug == row.theme_slug
+            ))
         ).scalar_one()
-    assert theme_count == 60  # seeds imported by the fallback-capable check
-    assert puzzle_count == 0  # … but NO board exists for the failed day
+    assert theme.source == "seed"  # chosen from the imported seed bank
 
-    # ONE alert, saying there is no puzzle for the date.
+    # ONE alert: the scrape failure + the successful fallback. The bank is
+    # healthy afterwards (59 fresh seeds ≥ LOW_BANK), so no second alert.
     assert len(alerts.alerts) == 1
     to, subject, text = alerts.alerts[0]
     assert to == "admin@example.com"
     assert "trails" in subject and "2026-12-09" in subject
+    assert "generated fallback served for 2026-12-09" in text
+
+
+async def test_trails_final_failure_no_ready_themes_alerts_no_puzzle(
+    session_factory, make_settings, tmp_path
+):
+    """The genuinely-empty case still holds after N1: every seed slug already
+    exists but is NOT ready (e.g. the whole bank was drafted/retired), so the
+    import adds nothing and the fallback cannot generate — the alert says
+    "no puzzle for <date>". The bank check afterwards also alerts: 0 fresh
+    ready themes < LOW_BANK."""
+    settings = make_settings(
+        images_dir=str(tmp_path / "images"), admin_email="admin@example.com"
+    )
+    async with session_factory() as session:
+        for theme in daily.load_seed_file():
+            session.add(
+                models.TrailsTheme(
+                    slug=theme.id,
+                    clue=theme.clue,
+                    explain=theme.explain,
+                    crossing_json=json.dumps(list(theme.crossing)),
+                    words_json=json.dumps(list(theme.words)),
+                    author=theme.author,
+                    source="seed",
+                    status="draft",  # present but NOT ready → import adds nothing
+                )
+            )
+        await session.commit()
+    client, _ = _client(fail_trails_attempts=99)
+    alerts = AlertRecorder()
+
+    results = await run_daily_scrape(
+        session_factory, client, alerts, settings, date=PUZZLE_DATE, sleep=no_sleep
+    )
+    assert results["trails"] is None
+    async with session_factory() as session:
+        puzzle_count = (
+            await session.execute(select(func.count()).select_from(models.TrailsPuzzle))
+        ).scalar_one()
+    assert puzzle_count == 0  # no board could be generated
+
+    failure = [a for a in alerts.alerts if "scrape failed" in a[1]]
+    assert len(failure) == 1
+    to, subject, text = failure[0]
+    assert to == "admin@example.com"
+    assert "trails" in subject and "2026-12-09" in subject
     assert "no puzzle for 2026-12-09" in text
+    assert "no ready themes" in text
+    # The bank check also alerts: 0 fresh ready themes < LOW_BANK.
+    low = [a for a in alerts.alerts if "fallback bank low" in a[1]]
+    assert len(low) == 1
 
 
 async def test_trails_fallback_does_not_overwrite_an_existing_nyt_row(
@@ -609,3 +674,56 @@ async def test_trails_fallback_does_not_overwrite_an_existing_nyt_row(
     # fallback was needed — the NYT row stands).
     assert len(alerts.alerts) == 1
     assert "already exists" in alerts.alerts[0][2]
+
+
+# --- S2 (D43 §6): the low-bank SEND from the daily job (review N4) -------------
+
+
+async def test_low_bank_alert_is_sent_once_from_the_daily_job(
+    session_factory, make_settings, tmp_path
+):
+    """S2 review N4: the low-bank SEND inside ``run_daily_scrape`` is covered
+    — with fewer than ``trails_daily.LOW_BANK`` fresh ready themes the job
+    mails exactly ONE "fallback bank low" alert. Every game succeeds here, so
+    the alert can only come from the bank check (``check_fallback_bank``)."""
+    settings = make_settings(
+        images_dir=str(tmp_path / "images"), admin_email="admin@example.com"
+    )
+    # Seed the bank exactly the way ``import_seed_themes`` would, but mark
+    # all but three themes as used TODAY (not fresh) → fresh count 3 < LOW_BANK.
+    async with session_factory() as session:
+        themes = daily.load_seed_file()
+        fresh_slugs = {theme.id for theme in themes[:3]}
+        for theme in themes:
+            session.add(
+                models.TrailsTheme(
+                    slug=theme.id,
+                    clue=theme.clue,
+                    explain=theme.explain,
+                    crossing_json=json.dumps(list(theme.crossing)),
+                    words_json=json.dumps(list(theme.words)),
+                    author=theme.author,
+                    source="seed",
+                    status="ready",
+                    last_used=(
+                        None if theme.id in fresh_slugs else PUZZLE_DATE.isoformat()
+                    ),
+                )
+            )
+        await session.commit()
+    client, _ = _client()  # every game succeeds — no failure alerts
+    alerts = AlertRecorder()
+
+    results = await run_daily_scrape(
+        session_factory, client, alerts, settings, date=PUZZLE_DATE, sleep=no_sleep
+    )
+    assert all(result is not None for result in results.values())
+
+    # EXACTLY one alert, and it is the low-bank one.
+    assert len(alerts.alerts) == 1
+    to, subject, text = alerts.alerts[0]
+    assert to == "admin@example.com"
+    assert "fallback bank low" in subject
+    assert "2026-12-09" in subject
+    assert "only 3 fresh theme(s) left" in text
+    assert f"alert threshold {daily.LOW_BANK}" in text

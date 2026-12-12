@@ -209,11 +209,21 @@ def create_trails_admin_router() -> APIRouter:
                     f'{_csrf_input(csrf)}<select name="theme">{theme_options}</select>'
                     "<button>Regenerate</button></form>"
                 )
+            # S2 review N3: scraped rows carry the ``nyt`` theme sentinel,
+            # which has no theme page — render it as plain text, never as a
+            # dead ``/admin/trails/themes/nyt`` link. Generated rows keep
+            # their theme link.
+            if p.theme_slug == "nyt":
+                theme_cell = f"<td>{html.escape(p.theme_slug)}</td>"
+            else:
+                theme_cell = (
+                    f'<td><a href="/admin/trails/themes/{html.escape(p.theme_slug)}">'
+                    f"{html.escape(p.theme_slug)}</a></td>"
+                )
             puzzle_rows.append(
                 f"<tr><td>{p.puzzle_date}</td><td>{p.number}</td>"
                 f"<td>{html.escape(p.source)}</td>"
-                f'<td><a href="/admin/trails/themes/{html.escape(p.theme_slug)}">'
-                f"{html.escape(p.theme_slug)}</a></td><td>{action}</td></tr>"
+                f"{theme_cell}<td>{action}</td></tr>"
             )
         theme_rows = "".join(
             f'<tr><td><a href="/admin/trails/themes/{html.escape(t.slug)}">{html.escape(t.slug)}</a></td>'

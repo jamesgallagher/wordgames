@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 
-from app import models
+from app import models, strands
 from app.api import _today, _validate_date, enforce_public_rate_limit
 from app.trails import daily
 
@@ -55,7 +55,11 @@ async def _serve(state, day: date, today: date) -> models.TrailsPuzzle:
         row = await _load(session, day)
         if row is None and day == today:
             await daily.import_seed_themes(session)
-            await daily.ensure_day(session, day)
+            # S2 review N1 (consistency): on-demand generation keeps the
+            # COMPUTED NYT-style number — exactly like the daily-job fallback
+            # (``jobs._trails_fallback``) — so a generated day never shows
+            # "#1" while every fallback day shows the NYT-style number.
+            await daily.ensure_day(session, day, number=strands.puzzle_number(day))
             row = await _load(session, day)
         if row is None:
             raise HTTPException(status_code=404, detail="no puzzle for that date")
