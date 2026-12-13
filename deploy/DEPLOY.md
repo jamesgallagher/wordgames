@@ -117,15 +117,28 @@ URL or any env value) and exits 1.
    server-image.yml --branch main --json headSha,conclusion,status`) — NOT
    from `git log -1 -- server`, which for a merge-commit push would name a
    commit CI never built and tagged. A clear failure is raised when no
-   successful server-image run exists. `.privacy-terms` exists (Test-Path
-   only, never read). Restricted-key liveness: the `ping` verb answers `ok`.
+   successful server-image run exists. The resolved tag must also COVER HEAD's
+   `server/` tree: `git diff --quiet <tag> HEAD -- server` must come back
+   empty, otherwise preflight FAILS naming both shas — "server image for HEAD
+   is not built yet or failed". This catches the case where HEAD touches
+   `server/` and its image build is still running or failed: without the gate
+   the deploy would silently pin the OLDER image. A failing git diff command
+   also FAILS (a git error is never counted as "no difference"). `.privacy-terms`
+   exists (Test-Path only, never read). Restricted-key liveness: the `ping`
+   verb answers `ok`.
 2. **Version bump.** Reads `versionCode`/`versionName` from
    `android/app/build.gradle.kts`; asks the server (`verify` verb) which
    versionCode it currently serves (null on a first deploy; a NOT-OK day —
    e.g. a morning whose scrape failed — is TOLERATED here, because steps
-   5/7 are what repair the day and the hard verify gate is step 7/8); the
-   next code is `max(served+1, current+1)` so it stays monotonic even if the
-   server already publishes a newer build. Patch bump by default
+   5/7 are what repair the day and the hard verify gate is step 7/8; the
+   ssh EXIT CODE never poisons the probe — the forced command prints the
+   verify JSON even when it exits 1). EMPTY probe output (ssh non-zero with
+   no stdout) is a HARD FAILURE at every probe site — steps 2 and 4 included:
+   an empty answer is indistinguishable from "no server answered", so only
+   VALID JSON counts as an answer (`version: null` inside valid JSON is what
+   "first deploy / no previous release" means). The next code is
+   `max(served+1, current+1)` so it stays monotonic even if the server
+   already publishes a newer build. Patch bump by default
    (`0.4.0` → `0.4.1`), `-Minor` bumps the minor segment. Real run: rewrites
    the gradle file, commits, tags `v<name>`, pushes (the pre-push privacy hook
    runs on every push — never bypassed), then waits up to 30 minutes for CI
@@ -146,7 +159,11 @@ URL or any env value) and exits 1.
    PUBLIC `/releases/<file>` APK to a temp dir with a sha256 cross-check against
    the manifest — the forced-command contract has no fetch verb, and the APK is
    a public file, so this is the only way to get rollback bytes (documented
-   judgement call). Real run: the `backup` verb takes a consistent SQLite
+   judgement call). The `verify` probe here obeys the same rule as step 2:
+   EMPTY output is a hard failure, a not-ok day (valid JSON, `ok: false`) is
+   tolerated — the capture must not abort a deploy that step 7 is supposed to
+   repair — and only valid JSON with `version: null` means "no previous
+   release". Real run: the `backup` verb takes a consistent SQLite
    snapshot (last 10 kept in `/mnt/user/appdata/wordgames/backups/`).
    `-DryRun` skips the backup (it writes on the server) but still requires
    `verify` ok.
@@ -155,7 +172,16 @@ URL or any env value) and exits 1.
    the `<full-sha>` is the headSha of the newest successful `Server image` run
    resolved in preflight — the registry tags the image with it by construction,
    and the reply must report `revision=<full-sha>` (proving the image exists
-   and the container runs it), then `verify` must be ok.
+   and the container runs it). The post-update check is then HEALTH-ONLY
+   (pure `Test-PostUpdateHealth` in `deploy/deploy-lib.ps1`): the verify
+   probe's `health.status` must be `ok`, and the ssh exit code is ignored
+   (verify exits 1 on a not-ok day but still prints the JSON). Step 5 does
+   NOT require the whole verify `ok`: requiring every game's puzzle day here
+   would roll back a release that ADDS a game — or a deploy after a failed
+   scrape — BEFORE step 7's scrape-all could repair the day. Empty or
+   malformed probe output fails step 5 (an unknown health is never a pass).
+   The STRICT gate — every game's today matching `puzzle_day`, plus
+   versionCode and sha256 — stays at step 7.
 6. **Publish the APK.** The built APK is piped as raw bytes on stdin to the
    `publish` verb (`wordgames-<versionCode>.apk`, versionCode, versionName,
    sha256); the server hashes the upload and refuses a sha mismatch (the
@@ -202,7 +228,11 @@ republishes the previous release **whenever one existed** — a safe superset:
 the mid-failure publish state is unknowable, so republishing the captured
 previous APK/manifest is always safe (if no previous release existed, there was
 nothing to republish). It finishes with a `verify` and prints a rollback
-report; a failed rollback prints what to do next (run the verbs manually).
+report. A not-ok post-rollback `verify` is reported as **"restored, but verify
+is NOT ok"** — INFORMATIONAL, never a rollback failure: the restore already
+succeeded, and repairing the day is the scrape's job (step 7), not the
+rollback's. Only a rollback that actually failed to restore prints what to do
+next (run the verbs manually).
 
 **Manual** — the `remote-deploy.sh` verbs, over the restricted key:
 

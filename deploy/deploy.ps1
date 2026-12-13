@@ -97,6 +97,27 @@ function Invoke-Git {
     return $out
 }
 
+# git diff --quiet seam (card DEPLOY-1 cycle 3, finding C). Unlike Invoke-Git,
+# a NON-ZERO exit is NOT an error here: `git diff --quiet` exits 1 when the
+# trees DIFFER (a perfectly normal answer) and >1 only when git itself failed.
+# The raw exit code is returned and the decision lives in the pure
+# Test-ServerImageFresh helper (deploy-lib.ps1), so a git error can never be
+# counted as "no difference" and the stubbed git in tests can drive all three
+# outcomes (0 / 1 / error).
+function Invoke-GitDiffQuiet {
+    param(
+        [Parameter(Mandatory)][string]$Base,
+        [Parameter(Mandatory)][string]$Rev,
+        [Parameter(Mandatory)][string]$PathSpec
+    )
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'   # native stderr must not throw records
+    $null = & git diff --quiet $Base $Rev -- $PathSpec 2>&1
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $saved
+    return $code
+}
+
 function Invoke-Gh {
     param([Parameter(Mandatory)][string[]]$Arguments)
     $saved = $ErrorActionPreference
@@ -178,17 +199,23 @@ function Invoke-Ssh {
     return $result.StdOut
 }
 
-# Read-VerifyProbe — parse a verify-probe result (from Invoke-SshRaw) into JSON,
-# or $null when the probe produced no output. Tolerant by design (N2): the
-# forced command ALWAYS prints the verify JSON before exiting 1 on a not-ok
-# day, so the exit code must not poison a pre-update probe. Malformed output
-# (a broken ssh path, not a not-ok day) still throws — failing loudly there is
-# correct.
+# Read-VerifyProbe — parse a verify-probe result (from Invoke-SshRaw) into JSON.
+#
+# Tolerant of EXIT CODES (review finding N2): the forced command ALWAYS prints
+# the verify JSON before exiting 1 on a not-ok day, so "valid JSON + exit 1"
+# parses normally — a morning whose scrape failed is exactly when you deploy a
+# fix. NOT tolerant of EMPTY output (card DEPLOY-1 cycle 3, finding D): empty
+# output (ssh non-zero with no stdout — a broken path, not a not-ok day) is
+# indistinguishable from "no previous release" and would let a deploy proceed
+# without its rollback capture, so it is a HARD FAILURE here. Only VALID JSON
+# with version:null (a parsed 404-shaped response) means "first deploy / no
+# previous release". Malformed output throws via ConvertFrom-Json — failing
+# loudly there is correct.
 function Read-VerifyProbe {
     param($Result)
     $text = $Result.StdOut.Trim()
     if (-not $text) {
-        return $null
+        throw "verify probe produced no output (ssh exit $($Result.ExitCode)) — a not-ok day still prints the verify JSON; empty output means the probe never ran"
     }
     return ($text | ConvertFrom-Json)
 }
@@ -285,17 +312,24 @@ function Test-AdminBlocked {
         $null = Invoke-RestMethod -Uri ($PublicUrl + '/admin') -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 60 -StatusCodeVariable 'status'
         $blocked = [int]$status -in @(301, 302, 303, 307, 308, 403)
     } catch {
-        # A redirection-limit exception means the server answered 30x — exactly
-        # "blocked by Cloudflare Access". Any other failure is a real error; its
-        # text may contain the URL, so it is replaced.
-        if ($_.Exception.Message -match 'redirection') {
+        # pwsh 7.x does NOT raise a "redirection"-worded exception here: with
+        # $ErrorActionPreference=Stop, a 30x answer under -MaximumRedirection 0
+        # throws InvalidOperationException ("Operation is not valid due to the
+        # current state of the object.") — empirically reproduced on pwsh
+        # 7.6.11 — BUT -StatusCodeVariable has ALREADY set $status to the 30x
+        # code BEFORE the throw. So a captured 30x/403 status IS "blocked by
+        # Cloudflare Access". NO captured status (connection refused, DNS
+        # failure) is a real failure — an unknown outcome must never count as
+        # blocked. The exception text may contain the URL, so it is never
+        # surfaced.
+        if ($status -in @(301, 302, 303, 307, 308, 403)) {
             $blocked = $true
         } else {
-            throw 'public end-to-end check failed for GET /admin'
+            throw 'public end-to-end check failed for GET /admin (no HTTP status received — the request never reached the server)'
         }
     }
     if (-not $blocked) {
-        throw 'GET /admin returned a success status — the admin page is NOT blocked by Cloudflare Access'
+        throw "GET /admin returned HTTP $status — /admin must be blocked (30x redirect or 403) by Cloudflare Access"
     }
     Write-Output '  GET /admin is blocked (redirect/403) — Cloudflare Access is in front'
     return $true
@@ -333,12 +367,14 @@ function Invoke-Rollback {
             $report += 'No previous release existed (this was the first publish), so there was nothing to republish.'
         }
 
-        $v = Invoke-Ssh -Verb 'verify' | ConvertFrom-Json
-        if ($v.ok -eq $true) {
-            $report += 'Post-rollback verify: ok.'
-        } else {
-            $report += 'WARNING: post-rollback verify is NOT ok — investigate before retrying.'
-        }
+        # Same-class fix (card DEPLOY-1 cycle 3, finding B): remote-deploy.sh's
+        # verify verb EXITS 1 on a not-ok day, and the old Invoke-Ssh THREW
+        # there — so a restore that WORKED was reported as "Rollback failed".
+        # At this point the restore has already succeeded; a not-ok day is
+        # informational (repairing the day is step 7's scrape job, not the
+        # rollback's). Invoke-SshRaw never throws on the exit code; the report
+        # line comes from the pure Format-RollbackVerifyLine helper.
+        $report += Format-RollbackVerifyLine -ProbeResult (Invoke-SshRaw -Verb 'verify')
     } catch {
         $report += "Rollback failed: $($_.Exception.Message)"
         $report += 'The server may be in a mixed state — run the remote-deploy.sh verbs manually to recover.'
@@ -409,6 +445,19 @@ try {
     $serverSha = Resolve-DeployableServerSha -Runs $serverRuns
     if (-not $serverSha) {
         throw "no successful 'Server image' run on main (workflow server-image.yml) — cannot determine the image tag to deploy"
+    }
+    # Stale-image gate (card DEPLOY-1 cycle 3, finding C): the resolved tag must
+    # COVER HEAD's server/ tree. Resolve-DeployableServerSha names the newest
+    # SUCCESSFUL image build, which is an OLDER commit whenever HEAD touches
+    # server/ and its image build is still running or failed — deploying that
+    # tag would silently pin a stale server. `git diff --quiet` must come back
+    # empty; a non-empty diff or a failing git command both FAIL preflight
+    # (never "no difference" — see Invoke-GitDiffQuiet / Test-ServerImageFresh).
+    $imageFresh = Test-ServerImageFresh `
+        -DiffExitCode (Invoke-GitDiffQuiet -Base $serverSha -Rev $headSha -PathSpec 'server') `
+        -ServerSha $serverSha -HeadSha $headSha
+    if (-not $imageFresh.ok) {
+        throw $imageFresh.reason
     }
     # .privacy-terms must exist — Test-Path ONLY, never read (it holds private terms).
     if (-not (Test-Path -LiteralPath (Join-Path $root '.privacy-terms'))) {
@@ -679,12 +728,21 @@ try {
     if (-not $revLine -or $revLine.Matches[0].Groups[1].Value -ne $serverSha) {
         throw 'update did not report the expected revision label'
     }
-    # Health ok after the recreate (verify exits 0 only when everything matches).
-    $postUpdate = Invoke-Ssh -Verb 'verify' | ConvertFrom-Json
-    if ($postUpdate.ok -ne $true) {
-        throw 'container updated but verify reports not-ok'
+    # Health-only gate (card DEPLOY-1 cycle 3, finding B): step 5 proves the
+    # CONTAINER UPDATE worked — the revision label above plus health.status ok.
+    # Requiring the whole verify `ok` (every game's puzzle day matching today)
+    # here would roll back a release that ADDS a game, or a deploy after a
+    # failed scrape, BEFORE step 7's scrape-all could repair the day — and it
+    # would defeat the N2 tolerance steps 2/4 carry. Invoke-SshRaw never throws
+    # on exit 1 (verify exits 1 on a not-ok day but still prints the JSON); the
+    # decision lives in the pure Test-PostUpdateHealth helper. The STRICT gate
+    # (every game's today == puzzle_day + versionCode + sha256) stays at step 7.
+    $postUpdate = Invoke-SshRaw -Verb 'verify'
+    $health = Test-PostUpdateHealth -Result $postUpdate
+    if (-not $health.ok) {
+        throw $health.reason
     }
-    Write-Output "  container now runs revision $serverSha and verify is ok"
+    Write-Output "  container now runs revision $serverSha and health is ok"
 
     # --- Step 6: publish the new APK (binary-safe, via stdin) -------------------------
     $step = 6

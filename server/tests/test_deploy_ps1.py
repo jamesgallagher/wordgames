@@ -125,7 +125,12 @@ if /i "%C%"=="rev-parse" (
 )
 if /i "%C%"=="status" exit /b 0
 if /i "%C%"=="fetch" exit /b 0
+if /i "%C%"=="diff" exit /b %DEPLOY_STUB_DIFF_EXIT%
 if /i "%C%"=="log" (echo %DEPLOY_STUB_SHA% & exit /b 0)
+if /i "%C%"=="add" exit /b 0
+if /i "%C%"=="commit" exit /b 0
+if /i "%C%"=="tag" exit /b 0
+if /i "%C%"=="push" exit /b 0
 echo stub-git: unsupported command %* >&2
 exit /b 1
 """
@@ -136,18 +141,33 @@ exit /b 1
 #   * `gh run list --workflow server-image.yml --branch main --json headSha,...`
 #     (the N1 deployable-image resolution) -> the headSha-shaped run list.
 # The discriminator is the literal "--workflow" flag (the other call's JSON
-# field list contains "workflowName", never "--workflow").
+# field list contains "workflowName", never "--workflow"). DEPLOY_STUB_SERVER_SHA
+# lets a test resolve an OLDER image tag (finding C: stale-server-image gate).
 STUB_GH = """@echo off
 >> "%DEPLOY_STUB_LOG%" echo gh %*
 echo %*| findstr /i /c:"--workflow" >nul
 if %errorlevel%==0 (
-    echo [{"headSha":"%DEPLOY_STUB_SHA%","status":"completed","conclusion":"success"}]
+    echo [{"headSha":"%DEPLOY_STUB_SERVER_SHA%","status":"completed","conclusion":"success"}]
 ) else (
     echo [{"workflowName":"tests","status":"completed","conclusion":"success"},{"workflowName":"privacy-check","status":"completed","conclusion":"success"},{"workflowName":"Server image","status":"completed","conclusion":"success"}]
 )
 exit /b 0
 """
 
+# The ssh stub: one remote-deploy.sh verb per call. The remote command arrives
+# as the LAST argv element (see New-SshInvocation), so VERB ends up being the
+# whole command string after the shift loop; its FIRST word is the verb.
+#
+# verify is counter-driven (finding D): DEPLOY_STUB_EMPTY_AT names the verify
+# call number that must return EMPTY output (with DEPLOY_STUB_VERIFY_EXIT as
+# its exit code) — an empty probe must hard-fail steps 2/4/5. Every other
+# verify call echoes DEPLOY_STUB_VERIFY_JSON and exits DEPLOY_STUB_VERIFY_EXIT
+# (1 = the real forced-command behaviour on a not-ok day: JSON first, exit 1
+# after — the N2 tolerance the probe readers must carry).
+#
+# Mutating verbs answer only when DEPLOY_STUB_ALLOW_MUTATING=1 (real-run
+# harness); a dry run still must never invoke them (the dry-run tests assert
+# the stub log).
 STUB_SSH = """@echo off
 >> "%DEPLOY_STUB_LOG%" echo ssh %*
 set "VERB="
@@ -157,16 +177,36 @@ set "VERB=%~1"
 shift
 goto :ss_loop
 :ss_done
-if /i "%VERB%"=="ping" (echo ok & exit /b 0)
-if /i "%VERB%"=="current-image" (
+rem VERB is the whole remote command (last argv element); its first word is the
+rem verb. for /f DOUBLE-quoted string = a literal to parse (single quotes would
+rem make cmd EXECUTE the content as a command — verified empirically).
+for /f "tokens=1" %%v in ("%VERB%") do set "V1=%%v"
+if /i "%V1%"=="ping" (echo ok & exit /b 0)
+if /i "%V1%"=="current-image" (
     echo image=ghcr.io/jamesgallagher/wordgames-server:%DEPLOY_STUB_SHA%
     echo digest=sha256:%DEPLOY_STUB_DIGEST%
     echo revision=%DEPLOY_STUB_SHA%
     exit /b 0
 )
-if /i "%VERB%"=="verify" (echo %DEPLOY_STUB_VERIFY_JSON% & exit /b 0)
+if /i "%V1%"=="verify" goto :ss_verify
+if "%DEPLOY_STUB_ALLOW_MUTATING%"=="1" goto :ss_mutating
 echo stub-ssh: mutating verb '%VERB%' must never run in a dry run >&2
 exit /b 1
+:ss_mutating
+if /i "%V1%"=="update" (echo revision=%DEPLOY_STUB_SERVER_SHA% & exit /b 0)
+if /i "%V1%"=="publish" (echo published %V1% ok & exit /b 0)
+if /i "%V1%"=="backup" (echo backup wordgames-test-backup.db & exit /b 0)
+if /i "%V1%"=="scrape-all" (echo scraped all games & exit /b 0)
+if /i "%V1%"=="rollback" (echo rolled back restored=1 & exit /b 0)
+echo stub-ssh: unknown verb '%VERB%' >&2
+exit /b 1
+:ss_verify
+set "VN=0"
+if exist "%DEPLOY_STUB_LOG%.verifycount" set /p VN=<"%DEPLOY_STUB_LOG%.verifycount"
+set /a VN+=1
+>"%DEPLOY_STUB_LOG%.verifycount" echo %VN%
+if not "%DEPLOY_STUB_EMPTY_AT%"=="%VN%" echo %DEPLOY_STUB_VERIFY_JSON%
+exit /b %DEPLOY_STUB_VERIFY_EXIT%
 """
 
 
@@ -483,6 +523,150 @@ def test_served_version_code_null_or_absent_version(tmp_path, pwsh):
     assert _lib_out(pwsh, tmp_path, "Get-ServedVersionCode -VerifyJson $null") == "-1"
 
 
+# --- pure functions: step-5 health gate + rollback verify line (finding B) --------------
+
+
+def _probe_result_expr(std_out: str, exit_code: int = 0) -> str:
+    """A PowerShell expression building the @{ ExitCode; StdOut } shape
+    Invoke-SshRaw returns. PARENTHESISED on purpose: in command mode an
+    inline ``-Param [pscustomobject]@{...}`` literal binds an EMPTY object
+    (verified empirically — the members vanish), so every literal handed to a
+    function parameter needs its own parentheses."""
+    return "([pscustomobject]@{ExitCode=%d; StdOut=%s})" % (
+        exit_code, _ps_single_quote(std_out),
+    )
+
+
+def test_post_update_health_ok_with_missing_puzzle_day(tmp_path, pwsh):
+    """Finding B load-bearing: health ok but the whole verify NOT ok (a game's
+    puzzle day missing) -> step 5's gate PASSES. Requiring `ok` here would
+    roll back a release that ADDS a game — or a deploy after a failed scrape —
+    BEFORE step 7's scrape-all could repair the day (and would defeat N2)."""
+    probe = _probe_result_expr(json.dumps({"health": {"status": "ok"}, "ok": False}))
+    r = _lib_json(pwsh, tmp_path, "Test-PostUpdateHealth -Result " + probe)
+    assert r["ok"] is True
+
+
+def test_post_update_health_ignores_exit_code(tmp_path, pwsh):
+    """N2 + finding B: verify exits 1 on a not-ok day but prints the JSON;
+    health ok + exit 1 -> the gate still passes (the exit code says nothing
+    about the container's health)."""
+    probe = _probe_result_expr(
+        json.dumps({"health": {"status": "ok"}, "ok": False}), exit_code=1,
+    )
+    r = _lib_json(pwsh, tmp_path, "Test-PostUpdateHealth -Result " + probe)
+    assert r["ok"] is True
+
+
+def test_post_update_health_unhealthy_fails(tmp_path, pwsh):
+    """Finding B: health NOT ok -> step 5 FAILS with the actual status named
+    (an unhealthy container after the update is a real failure)."""
+    probe = _probe_result_expr(json.dumps({"health": {"status": "degraded"}, "ok": False}))
+    r = _lib_json(pwsh, tmp_path, "Test-PostUpdateHealth -Result " + probe)
+    assert r["ok"] is False
+    assert "degraded" in r["reason"]
+
+
+def test_post_update_health_missing_health_field_fails(tmp_path, pwsh):
+    """No health section at all -> fail closed (an unknown health is never a
+    pass)."""
+    probe = _probe_result_expr(json.dumps({"ok": True}))
+    r = _lib_json(pwsh, tmp_path, "Test-PostUpdateHealth -Result " + probe)
+    assert r["ok"] is False
+
+
+def test_post_update_health_empty_output_fails(tmp_path, pwsh):
+    """Finding D: empty probe output (ssh non-zero, no stdout) -> FAIL. An
+    empty answer is indistinguishable from 'no server answered'."""
+    probe = _probe_result_expr("", exit_code=1)
+    r = _lib_json(pwsh, tmp_path, "Test-PostUpdateHealth -Result " + probe)
+    assert r["ok"] is False
+    assert "no output" in r["reason"]
+
+
+def test_post_update_health_malformed_output_fails(tmp_path, pwsh):
+    """Finding D: non-empty but unparseable output -> FAIL (never a pass)."""
+    probe = _probe_result_expr("ssh: broken pipe", exit_code=1)
+    r = _lib_json(pwsh, tmp_path, "Test-PostUpdateHealth -Result " + probe)
+    assert r["ok"] is False
+
+
+def test_rollback_verify_line_ok(tmp_path, pwsh):
+    probe = _probe_result_expr(json.dumps({"ok": True}))
+    line = _lib_out(pwsh, tmp_path,
+                    "Format-RollbackVerifyLine -ProbeResult " + probe)
+    assert line == "Post-rollback verify: ok."
+
+
+def test_rollback_verify_line_not_ok_is_informational(tmp_path, pwsh):
+    """Finding B same-class fix: a NOT-OK day after a SUCCESSFUL restore must
+    report 'restored, but verify is NOT ok' — the old Invoke-Ssh threw on the
+    exit-1 verify and reported 'Rollback failed' for a restore that WORKED."""
+    probe = _probe_result_expr(json.dumps({"ok": False}), exit_code=1)
+    line = _lib_out(pwsh, tmp_path,
+                    "Format-RollbackVerifyLine -ProbeResult " + probe)
+    assert "restored" in line
+    assert "NOT ok" in line
+    assert "Rollback failed" not in line
+
+
+def test_rollback_verify_line_empty_or_malformed_probe(tmp_path, pwsh):
+    """Same informational line for an unusable probe: the restore already
+    succeeded; only the verify verdict is unknown."""
+    empty = _lib_out(pwsh, tmp_path,
+                     "Format-RollbackVerifyLine -ProbeResult "
+                     + _probe_result_expr("", exit_code=1))
+    malformed = _lib_out(pwsh, tmp_path,
+                         "Format-RollbackVerifyLine -ProbeResult "
+                         + _probe_result_expr("not json", exit_code=1))
+    for line in (empty, malformed):
+        assert "restored" in line
+        assert "NOT ok" in line
+
+
+# --- pure functions: preflight stale-image gate (finding C) --------------------------------
+
+
+def test_server_image_fresh_same_tree_passes(tmp_path, pwsh):
+    """Finding C: empty diff (server/ identical between the resolved tag and
+    HEAD) -> the gate passes."""
+    sha = "a" * 40
+    expr = (
+        "Test-ServerImageFresh -DiffExitCode 0 "
+        "-ServerSha '" + sha + "' -HeadSha '" + sha + "'"
+    )
+    r = _lib_json(pwsh, tmp_path, expr)
+    assert r["ok"] is True
+
+
+def test_server_image_fresh_different_trees_fails_naming_both_shas(tmp_path, pwsh):
+    """Finding C: non-empty diff (HEAD touches server/ but the image build is
+    not the resolved tag) -> FAIL with 'not built yet or failed', naming BOTH
+    shas. The older image must never be deployed."""
+    server_sha, head_sha = "f" * 40, "a" * 40
+    expr = (
+        "Test-ServerImageFresh -DiffExitCode 1 "
+        "-ServerSha '" + server_sha + "' -HeadSha '" + head_sha + "'"
+    )
+    r = _lib_json(pwsh, tmp_path, expr)
+    assert r["ok"] is False
+    assert "not built yet or failed" in r["reason"]
+    assert server_sha in r["reason"]
+    assert head_sha in r["reason"]
+
+
+def test_server_image_fresh_git_error_fails(tmp_path, pwsh):
+    """Finding C: a FAILING git diff command is never counted as 'no
+    difference' — an unproven image is a failed image (fail closed)."""
+    expr = (
+        "Test-ServerImageFresh -DiffExitCode 128 "
+        "-ServerSha '" + "f" * 40 + "' -HeadSha '" + "a" * 40 + "'"
+    )
+    r = _lib_json(pwsh, tmp_path, expr)
+    assert r["ok"] is False
+    assert "failed (exit 128)" in r["reason"]
+
+
 # --- pure functions: LF-joined deploy-log content (N6) ------------------------------------
 
 
@@ -725,6 +909,12 @@ def test_scripts_pin_signing_fingerprint():
     assert fingerprint in deploy_ps1
 
 
+def test_deploy_lib_ends_with_trailing_newline():
+    """Finding E (byte-verified): deploy-lib.ps1 ends with a newline — the
+    file's last byte is LF, not '}'."""
+    assert LIB_SOURCE.read_bytes().endswith(b"\n")
+
+
 def test_lib_has_no_side_effects_at_dot_source(pwsh, tmp_path):
     """AST walk: every top-level statement of deploy-lib.ps1 must be a function
     definition — dot-sourcing it can never run code, set env vars or touch files."""
@@ -757,7 +947,15 @@ def test_lib_has_no_side_effects_at_dot_source(pwsh, tmp_path):
 class _StubHandler(http.server.BaseHTTPRequestHandler):
     """Loopback stand-in for Cloudflare + the public app: the step-8 read-only
     GETs AND the step-4 previous-release APK download (N5 — the download path
-    the old version:null fixture never exercised)."""
+    the old version:null fixture never exercised).
+
+    ``admin_status`` (class attribute, set per test before the server starts)
+    drives the /admin answer — finding A needs EVERY block shape (301/302/303/
+    307/308/403) and the unblocked shapes (200/500) exercised against the real
+    Test-AdminBlocked function, the way the cycle-2 reviewer reproduced the
+    pwsh 7.6.11 30x throw."""
+
+    admin_status = 403
 
     def do_GET(self):  # noqa: N802
         if self.path == "/api/app/version":
@@ -771,8 +969,25 @@ class _StubHandler(http.server.BaseHTTPRequestHandler):
             # the sha256 against the verify JSON's .version.sha256.
             self._send(200, "application/octet-stream", PREVIOUS_APK_BYTES)
         elif self.path == "/admin":
-            # Cloudflare Access blocks the admin page: 403 (never the app's page).
-            self._send(403, "text/plain", b"blocked")
+            status = type(self).admin_status
+            if status == "reset":
+                # Connection-level failure stand-in (finding A): accept the
+                # request then close WITHOUT any response — Invoke-RestMethod
+                # throws with NO status captured, the same code path as
+                # connection-refused / DNS failure (a closed-port URL would
+                # fail earlier, at step 4's APK download or step 8's
+                # /api/app/version, before /admin is ever reached).
+                self.close_connection = True
+                return
+            if 300 <= status < 400:
+                # Cloudflare Access redirect to the login page.
+                self.send_response(status)
+                self.send_header("Location", "/login")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                # 403 (Access deny) / 200 (app page exposed) / 500 (broken).
+                self._send(status, "text/plain", b"admin answer")
         else:
             self._send(404, "text/plain", b"not found")
 
@@ -793,11 +1008,28 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _run_dry_run(tmp_path: Path, pwsh: str, verify_json: str):
-    """Set up the temp-tree dry-run world and run deploy.ps1 -DryRun against
-    it. Returns (CompletedProcess, stub_log_path). *verify_json* is the canned
-    verify JSON the ssh stub answers with — the mismatch test swaps in a
-    version whose sha256 disagrees with the served bytes (N5).
+def _run_deploy(
+    tmp_path: Path,
+    pwsh: str,
+    verify_json: str,
+    *,
+    dry_run: bool = True,
+    admin_status: int | str = 403,
+    extra_env: dict[str, str] | None = None,
+    fake_sdk: Path | None = None,
+):
+    """Set up the temp-tree world and run deploy.ps1 against it.
+
+    Returns (CompletedProcess, stub_log_path). *verify_json* is the canned
+    verify JSON the ssh stub answers with; *dry_run=False* runs the REAL flow
+    (version bump commit, build, capture, update, publish, scrape — all stubbed
+    at the external boundaries only), which is the only way to exercise steps
+    5-7 (finding B). *admin_status* drives the loopback /admin answer (finding
+    A: every block shape + the unblocked shapes + "reset" for the
+    no-captured-status failure). *extra_env* drives the stubs (verify exit
+    code / empty-at call number / diff exit / older server sha /
+    mutating-verb permission). *fake_sdk* (real runs) points ANDROID_HOME at
+    the compiled apksigner/aapt stubs.
 
     TEMP/TMP point INSIDE tmp_path so the script's step-4 rollback temp dir
     (built from [IO.Path]::GetTempPath()) stays inside the test tree."""
@@ -814,12 +1046,13 @@ def _run_dry_run(tmp_path: Path, pwsh: str, verify_json: str):
     # EXIST. Placeholder content, never real terms.
     (tmp_path / ".privacy-terms").write_text("# placeholder terms for tests\n", encoding="utf-8")
 
+    _StubHandler.admin_status = admin_status
     port = _free_port()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), _StubHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    public_url = f"http://127.0.0.1:{port}"
     try:
-        public_url = f"http://127.0.0.1:{port}"
         key_path = tmp_path / "fake_deploy_key"
         key_path.write_text("not a real key — stub boundary only\n", encoding="utf-8")
         (deploy / ".env.deploy").write_text(
@@ -838,6 +1071,39 @@ def _run_dry_run(tmp_path: Path, pwsh: str, verify_json: str):
         for name, content in (("git.bat", STUB_GIT), ("gh.bat", STUB_GH), ("ssh.bat", STUB_SSH)):
             (stub_dir / name).write_bytes(content.replace("\n", "\r\n").encode("utf-8"))
 
+        if not dry_run:
+            # Real-run harness (finding B): the build's external tools. The APK
+            # bytes are pre-seeded; gradlew.bat "builds" by copying them into
+            # the release output dir the script scans.
+            apk_bytes = tmp_path / "stub-apk.bin"
+            apk_bytes.write_bytes(b"stub release apk bytes for the real-run harness")
+            gradlew = tmp_path / "android" / "gradlew.bat"
+            gradlew.write_bytes(
+                '@echo off\r\n'
+                'mkdir "%~dp0app\\build\\outputs\\apk\\release" 2>nul\r\n'
+                'copy /y "%DEPLOY_STUB_APK%" "%~dp0app\\build\\outputs\\apk\\release\\app-release.apk" >nul\r\n'
+                'exit /b 0\r\n'.encode("utf-8")
+            )
+            # BuildConfig.java with a NON-placeholder URL (the step-3 boolean
+            # check must pass; the value is stub-world only).
+            bc = (
+                tmp_path / "android" / "app" / "build" / "generated" / "source"
+                / "buildConfig" / "release" / "io" / "github" / "jamesgallagher"
+                / "wordgames" / "BuildConfig.java"
+            )
+            bc.parent.mkdir(parents=True)
+            bc.write_text(
+                "package io.github.jamesgallagher.wordgames;\n"
+                "public final class BuildConfig {\n"
+                '    public static final String SERVER_BASE_URL = "https://app.example.com";\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            assert fake_sdk is not None, "real runs need the fake_sdk fixture (apksigner + aapt)"
+            # The gradle stub (4) + served code 3 -> deployed 5 / 0.4.1; the
+            # compiled aapt.exe prints exactly that badging line.
+            assert fake_sdk.joinpath("build-tools", "36.0.0", "aapt.exe").exists()
+
         temp_dir = tmp_path / "temp"
         temp_dir.mkdir()
         env = dict(os.environ)
@@ -848,15 +1114,79 @@ def _run_dry_run(tmp_path: Path, pwsh: str, verify_json: str):
         env["DEPLOY_STUB_SHA"] = TEST_SHA
         env["DEPLOY_STUB_DIGEST"] = TEST_DIGEST
         env["DEPLOY_STUB_VERIFY_JSON"] = verify_json
+        # Stub controls with safe defaults: image tag == HEAD, no diff, verify
+        # exits 0, no empty probe, mutating verbs forbidden (dry run).
+        env["DEPLOY_STUB_SERVER_SHA"] = TEST_SHA
+        env["DEPLOY_STUB_DIFF_EXIT"] = "0"
+        env["DEPLOY_STUB_VERIFY_EXIT"] = "0"
+        env["DEPLOY_STUB_ALLOW_MUTATING"] = "0"
+        if extra_env:
+            env.update(extra_env)
+        if not dry_run:
+            env["DEPLOY_STUB_ALLOW_MUTATING"] = "1"
+            env["DEPLOY_STUB_APK"] = str(tmp_path / "stub-apk.bin")
+            env["ANDROID_HOME"] = str(fake_sdk)
 
+        argv = [pwsh, "-File", str(deploy / "deploy.ps1")]
+        if dry_run:
+            argv.append("-DryRun")
         result = subprocess.run(
-            [pwsh, "-File", str(deploy / "deploy.ps1"), "-DryRun"],
-            capture_output=True, text=True, cwd=str(tmp_path), env=env, timeout=120,
+            argv,
+            capture_output=True, text=True, cwd=str(tmp_path), env=env, timeout=180,
         )
         return result, stub_log
     finally:
-        server.shutdown()
-        thread.join(timeout=5)
+        if server is not None:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+def _run_dry_run(tmp_path: Path, pwsh: str, verify_json: str):
+    """The dry-run harness (unchanged contract for the existing tests)."""
+    return _run_deploy(tmp_path, pwsh, verify_json, dry_run=True)
+
+
+@pytest.fixture(scope="module")
+def fake_sdk(tmp_path_factory) -> Path:
+    """Fake Android SDK for the REAL-RUN harness (finding B): ANDROID_HOME with
+    build-tools/36.0.0 holding apksigner.bat + aapt.exe.
+
+    WHY a compiled aapt.exe: deploy.ps1 probes ONLY for aapt.exe/aapt2.exe, and
+    a batch file named .exe is not a valid Win32 application (verified: pwsh
+    throws "The specified executable is not a valid application"). The .NET
+    Framework csc.exe ships with Windows, so the stub is compiled ONCE per
+    module: it prints the badging line for the deployed version every real-run
+    test computes (gradle 4 + served 3 -> versionCode 5 / 0.4.1). apksigner.bat
+    prints the REAL build-tools 36.0.0 certificate output (REAL_APKSIGNER_OUTPUT).
+    """
+    csc = (
+        Path(os.environ.get("WINDIR", r"C:\Windows"))
+        / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
+    )
+    if not csc.exists():
+        pytest.fail("csc.exe (.NET Framework 4) not found — cannot build the aapt.exe test stub")
+    sdk = tmp_path_factory.mktemp("fake-sdk")
+    bt = sdk / "build-tools" / "36.0.0"
+    bt.mkdir(parents=True)
+    signer_lines = "".join(
+        "echo " + line + "\r\n" for line in REAL_APKSIGNER_OUTPUT.splitlines() if line
+    )
+    (bt / "apksigner.bat").write_bytes(
+        ('@echo off\r\n' + signer_lines + 'exit /b 0\r\n').encode("utf-8")
+    )
+    src = sdk / "aapt.cs"
+    src.write_text(
+        'using System;class P{static void Main(){Console.WriteLine('
+        '"versionCode=\'5\' versionName=\'0.4.1\'");}}',
+        encoding="utf-8",
+    )
+    out = bt / "aapt.exe"
+    r = subprocess.run(
+        [str(csc), "/nologo", "/out:" + str(out), str(src)],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert r.returncode == 0 and out.exists(), r.stdout + r.stderr
+    return sdk
 
 
 @pytest.mark.skipif(
@@ -931,4 +1261,236 @@ def test_dry_run_previous_release_sha_mismatch_fails(tmp_path, pwsh):
     assert "sha256" in combined
     # The URL must never leak into the failure message (privacy rules).
     assert "127.0.0.1" not in combined
+
+
+# --- finding A: Test-AdminBlocked against every Cloudflare-Access answer shape ------------
+
+_WIN_ONLY = dict(
+    reason=(
+        "deploy.ps1 is a Windows build-box orchestrator (D24/C2): it drives "
+        "gradlew.bat and the Windows ssh client; the stub shims are batch files"
+    ),
+)
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+@pytest.mark.parametrize("admin_status", [301, 302, 303, 307, 308, 403])
+def test_dry_run_admin_blocked_statuses_pass(tmp_path, pwsh, admin_status):
+    """Finding A load-bearing: EVERY block shape passes — including all five
+    30x codes. On pwsh 7.x (reproduced on 7.6.11) a 30x under
+    -MaximumRedirection 0 THROWS InvalidOperationException ("Operation is not
+    valid due to the current state of the object.") — a message with NO
+    'redirection' word — while -StatusCodeVariable has ALREADY captured the
+    code. The real function must treat the CAPTURED status as blocked; the old
+    exception-message match never fired and failed a healthy deploy.
+
+    NOTE: in a DRY RUN the dry-run step 8 assigns the function's result
+    ($adminBlocked = Test-AdminBlocked ...), so the function's Write-Output
+    line is captured, not printed — the PASS itself (returncode 0 + DRY RUN
+    PASSED with a 30x/403 /admin) is the proof the blocked path ran; a
+    non-blocked verdict would have failed the run at step 8."""
+    result, _ = _run_deploy(tmp_path, pwsh, VERIFY_JSON, admin_status=admin_status)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "DRY RUN PASSED" in result.stdout
+    assert "127.0.0.1" not in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+@pytest.mark.parametrize("admin_status", [200, 500])
+def test_dry_run_admin_unblocked_fails_with_actual_status(tmp_path, pwsh, admin_status):
+    """Finding A: a 200 (admin page exposed) or 500 must FAIL, and the message
+    states the ACTUAL status (the old 'returned a success status' wording was
+    wrong for 404/500 — and for 200 it was the only true case). No URL may
+    appear in any error text."""
+    result, _ = _run_deploy(tmp_path, pwsh, VERIFY_JSON, admin_status=admin_status)
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "DEPLOY FAILED at step 8" in combined
+    assert f"HTTP {admin_status}" in combined
+    assert "must be blocked" in combined
+    assert "127.0.0.1" not in combined
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+def test_dry_run_admin_connection_refused_fails(tmp_path, pwsh):
+    """Finding A: NO captured status (the connection-level failure shape —
+    connection refused, DNS failure; the loopback handler stands in by closing
+    /admin WITHOUT any response, because a dead-URL harness would fail earlier
+    at step 4's APK download or step 8's /api/app/version) is a real failure,
+    never 'blocked': an unknown outcome must not pass. The URL must not leak
+    into the error text."""
+    result, _ = _run_deploy(tmp_path, pwsh, VERIFY_JSON, admin_status="reset")
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "DEPLOY FAILED at step 8" in combined
+    assert "no HTTP status" in combined
+    assert "127.0.0.1" not in combined
+
+
+# --- finding C: stale server image fails preflight (dry run reaches step 1) ---------------
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+def test_dry_run_same_tree_preflight_passes(tmp_path, pwsh):
+    """Finding C: empty diff (the server image covers HEAD) -> preflight
+    passes and the run completes."""
+    result, _ = _run_deploy(tmp_path, pwsh, VERIFY_JSON)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "preflight ok" in result.stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+def test_dry_run_stale_server_image_fails_preflight(tmp_path, pwsh):
+    """Finding C load-bearing: HEAD touches server/ but the resolved image tag
+    is an OLDER commit (its build is still running or failed) -> preflight
+    FAILS naming BOTH shas; the older image is never deployed."""
+    older_sha = "f" * 40
+    result, _ = _run_deploy(
+        tmp_path, pwsh, VERIFY_JSON,
+        extra_env={"DEPLOY_STUB_SERVER_SHA": older_sha, "DEPLOY_STUB_DIFF_EXIT": "1"},
+    )
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "DEPLOY FAILED at step 1" in combined
+    assert "not built yet or failed" in combined
+    assert older_sha in combined
+    assert TEST_SHA in combined
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+def test_dry_run_git_diff_error_fails_preflight(tmp_path, pwsh):
+    """Finding C: a FAILING git diff command is never counted as 'no
+    difference' — preflight fails closed."""
+    result, _ = _run_deploy(
+        tmp_path, pwsh, VERIFY_JSON,
+        extra_env={"DEPLOY_STUB_DIFF_EXIT": "128"},
+    )
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "DEPLOY FAILED at step 1" in combined
+    assert "failed (exit 128)" in combined
+
+
+# --- finding D: empty verify probe is a hard failure at steps 2 and 4 ----------------------
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+def test_dry_run_empty_verify_probe_fails_step2(tmp_path, pwsh):
+    """Finding D load-bearing: the step-2 probe empty (ssh non-zero, no
+    stdout) -> HARD FAILURE at step 2. Empty output is indistinguishable from
+    'no server answered'; only VALID JSON counts as an answer."""
+    result, _ = _run_deploy(
+        tmp_path, pwsh, VERIFY_JSON,
+        extra_env={"DEPLOY_STUB_EMPTY_AT": "1", "DEPLOY_STUB_VERIFY_EXIT": "1"},
+    )
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "DEPLOY FAILED at step 2" in combined
+    assert "no output" in combined
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+def test_dry_run_valid_json_exit1_tolerated_then_empty_fails_step4(tmp_path, pwsh):
+    """Finding D + N2 in one run: verify call 1 (step 2) = VALID JSON + exit 1
+    -> TOLERATED (parsed normally, the note is printed, the run continues);
+    call 2 (step 4) = EMPTY -> HARD FAILURE at step 4. The ssh stub can now
+    exit 1, which is the real forced-command behaviour on a not-ok day."""
+    result, _ = _run_deploy(
+        tmp_path, pwsh, VERIFY_JSON,
+        extra_env={"DEPLOY_STUB_EMPTY_AT": "2", "DEPLOY_STUB_VERIFY_EXIT": "1"},
+    )
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "note: verify reports not-ok (exit 1)" in combined  # step 2 tolerated
+    assert "DEPLOY FAILED at step 4" in combined
+    assert "no output" in combined
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+def test_dry_run_valid_json_exit1_whole_run_tolerated(tmp_path, pwsh):
+    """Finding D: valid JSON + exit 1 at EVERY probe -> tolerated everywhere
+    (step 2 reads the served code, step 4 captures, the dry-run verify check
+    sees ok:true) and the run completes. The exit code alone never poisons a
+    probe — the JSON does."""
+    result, _ = _run_deploy(
+        tmp_path, pwsh, VERIFY_JSON,
+        extra_env={"DEPLOY_STUB_VERIFY_EXIT": "1"},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "note: verify reports not-ok (exit 1)" in result.stdout
+    assert "DRY RUN PASSED" in result.stdout
+
+
+# --- finding B: step 5 health-only gate + step 7 strict gate (REAL run) ---------------------
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+def test_real_run_missing_puzzle_passes_step5_fails_step7(tmp_path, pwsh, fake_sdk):
+    """Finding B load-bearing, through the REAL function the same way the
+    cycle-2 reviewer runs it: a healthy server (health ok) whose day is
+    MISSING a puzzle (ok:false, verify exits 1 like the real forced command)
+    — step 5 must PASS (the container update worked; step 7's scrape-all is
+    what repairs the day) and step 7 must FAIL. The old gate ('verify must be
+    ok') rolled back BEFORE the scrape could repair it. The rollback report
+    must say 'restored, but verify is NOT ok' — NOT 'Rollback failed' (the
+    restore worked; the not-ok day is informational)."""
+    vj = json.loads(VERIFY_JSON)
+    vj["ok"] = False
+    vj["checks"][0]["match"] = False   # connections' today is missing
+    vj["checks"][0]["today"] = None
+    result, _ = _run_deploy(
+        tmp_path, pwsh, json.dumps(vj),
+        dry_run=False,
+        extra_env={"DEPLOY_STUB_VERIFY_EXIT": "1"},
+        fake_sdk=fake_sdk,
+    )
+    combined = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "container now runs revision" in combined   # step 5 PASSED
+    assert "DEPLOY FAILED at step 7" in combined       # step 7 is the strict gate
+    assert "note: verify reports not-ok (exit 1)" in combined  # N2 tolerated at step 2
+    assert "--- rollback report ---" in combined
+    assert "restored" in combined and "NOT ok" in combined   # same-class fix
+    assert "Rollback failed" not in combined
+    assert "127.0.0.1" not in combined               # no URL in any error text
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+def test_real_run_unhealthy_health_fails_step5(tmp_path, pwsh, fake_sdk):
+    """Finding B: health NOT ok after the update -> step 5 FAILS (an unhealthy
+    container is a real failure — unlike a missing puzzle day, which step 7
+    repairs). The reason names the actual health status."""
+    vj = json.loads(VERIFY_JSON)
+    vj["ok"] = False
+    vj["health"]["status"] = "degraded"
+    result, _ = _run_deploy(
+        tmp_path, pwsh, json.dumps(vj),
+        dry_run=False,
+        extra_env={"DEPLOY_STUB_VERIFY_EXIT": "1"},
+        fake_sdk=fake_sdk,
+    )
+    combined = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "DEPLOY FAILED at step 5" in combined
+    assert "degraded" in combined
+    assert "--- rollback report ---" in combined
+
+
+@pytest.mark.skipif(sys.platform != "win32", **_WIN_ONLY)
+def test_real_run_empty_probe_fails_step5(tmp_path, pwsh, fake_sdk):
+    """Finding D + B: the step-5 probe empty (verify call 3, ssh exit 1) ->
+    step 5 FAILS — an unknown health is never a pass. Calls 1-2 (steps 2/4)
+    returned valid JSON + exit 1 and were tolerated, proving the empty probe
+    at call 3 is what fails, not the exit code."""
+    result, _ = _run_deploy(
+        tmp_path, pwsh, VERIFY_JSON,
+        dry_run=False,
+        extra_env={"DEPLOY_STUB_EMPTY_AT": "3", "DEPLOY_STUB_VERIFY_EXIT": "1"},
+        fake_sdk=fake_sdk,
+    )
+    combined = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "DEPLOY FAILED at step 5" in combined
+    assert "no output" in combined
+    assert "--- rollback report ---" in combined
 

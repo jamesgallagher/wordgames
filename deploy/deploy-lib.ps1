@@ -324,3 +324,118 @@ function Get-ServedVersionCode {
     }
     return [int]$code
 }
+
+# Test-PostUpdateHealth — step 5's gate (card DEPLOY-1 cycle 3, finding B):
+# @{ ok; reason } from a post-update verify probe (@{ ExitCode; StdOut }, as
+# Invoke-SshRaw returns).
+#
+# WHY health-only: step 5 must prove the CONTAINER UPDATE itself worked —
+# health.status == "ok" — and nothing more. Requiring the whole verify `ok`
+# (every game's puzzle day matching today) here would roll back a release that
+# ADDS a game, or a deploy after a failed scrape, BEFORE step 7's scrape-all
+# could repair the day — and it would defeat the N2 tolerance that steps 2/4
+# already carry. The strict per-game gate stays at step 7.
+#
+# WHY the ssh EXIT CODE is ignored: remote-deploy.sh's verify verb exits 1 on a
+# not-ok day but ALWAYS prints the JSON first (N2), and health can be ok on
+# such a day — the exit code says nothing about the container's health.
+#
+# WHY empty/malformed output FAILS (finding D): an empty probe (ssh non-zero,
+# no stdout) is indistinguishable from "no server answered" — it must never be
+# mistaken for a healthy update. Only parsed JSON with health.status ok passes.
+function Test-PostUpdateHealth {
+    param($Result)
+    $text = ''
+    if ($Result -and $Result.StdOut) { $text = $Result.StdOut.Trim() }
+    if (-not $text) {
+        $exit = ''
+        if ($Result) { $exit = " (ssh exit $($Result.ExitCode))" }
+        return @{
+            ok     = $false
+            reason = "post-update verify probe produced no output$exit — cannot prove the updated container is healthy"
+        }
+    }
+    try {
+        $json = $text | ConvertFrom-Json
+    } catch {
+        return @{
+            ok     = $false
+            reason = 'post-update verify probe is not valid JSON — cannot prove the updated container is healthy'
+        }
+    }
+    $status = $null
+    if ($json.health) { $status = $json.health.status }
+    if ($status -ne 'ok') {
+        return @{
+            ok     = $false
+            reason = "post-update verify: health status is '$status' (expected 'ok')"
+        }
+    }
+    return @{ ok = $true; reason = '' }
+}
+
+# Format-RollbackVerifyLine — the rollback report's post-rollback verify line
+# (card DEPLOY-1 cycle 3, finding B, same-class fix): @{ } -> the report line.
+#
+# WHY the restore verdict is separated from the verify verdict: the rollback
+# has ALREADY restored the previous image + DB snapshot by the time verify
+# runs, and remote-deploy.sh's verify verb exits 1 on a not-ok day — the old
+# Invoke-Ssh THREW there, so a successful restore was reported as "Rollback
+# failed". After a rollback a not-ok day is INFORMATIONAL (repairing the day
+# is step 7's scrape job, not the rollback's). So: ok -> "verify: ok.";
+# anything else (not-ok JSON, empty probe, malformed output) -> "restored, but
+# verify is NOT ok" — the restore stands, the not-ok day is flagged for
+# investigation. The probe's exit code is ignored for the same N2 reason as
+# Test-PostUpdateHealth.
+function Format-RollbackVerifyLine {
+    param($ProbeResult)
+    $json = $null
+    if ($ProbeResult -and $ProbeResult.StdOut -and $ProbeResult.StdOut.Trim()) {
+        try {
+            $json = $ProbeResult.StdOut.Trim() | ConvertFrom-Json
+        } catch {
+            $json = $null   # unusable probe output: same informational line
+        }
+    }
+    if ($json -and $json.ok -eq $true) {
+        return 'Post-rollback verify: ok.'
+    }
+    return 'The rollback restored the previous image and database, but the post-rollback verify is NOT ok — investigate before retrying.'
+}
+
+# Test-ServerImageFresh — the preflight stale-image gate (card DEPLOY-1 cycle 3,
+# finding C): @{ ok; reason } from `git diff --quiet <serverSha> HEAD -- server`'s
+# EXIT CODE.
+#
+# WHY exit-code semantics matter: git diff --quiet exits 0 when the server/
+# trees are IDENTICAL, 1 when they DIFFER (a perfectly normal answer, NOT an
+# error), and anything else when git itself failed (bad object, corrupt repo).
+# A git error must NEVER be counted as "no difference" — an unproven image is
+# a failed image (fail closed, like the rest of preflight).
+#
+# WHY this gate exists: Resolve-DeployableServerSha names the newest SUCCESSFUL
+# server-image run, which is an OLDER commit whenever HEAD touches server/ and
+# its image build is still running or failed. Deploying that older tag would
+# silently ship a stale server; the diff proves the tag covers HEAD's server/
+# tree before anything changes. The reason names BOTH shas so the operator
+# sees exactly which commit's image is missing.
+function Test-ServerImageFresh {
+    param(
+        [Parameter(Mandatory)][int]$DiffExitCode,
+        [Parameter(Mandatory)][string]$ServerSha,
+        [Parameter(Mandatory)][string]$HeadSha
+    )
+    if ($DiffExitCode -eq 0) {
+        return @{ ok = $true; reason = '' }
+    }
+    if ($DiffExitCode -eq 1) {
+        return @{
+            ok     = $false
+            reason = "server image for HEAD is not built yet or failed: server/ differs between $ServerSha (the deployable image tag) and HEAD $HeadSha"
+        }
+    }
+    return @{
+        ok     = $false
+        reason = "git diff --quiet $ServerSha HEAD -- server failed (exit $DiffExitCode) — cannot prove the server image covers HEAD"
+    }
+}
