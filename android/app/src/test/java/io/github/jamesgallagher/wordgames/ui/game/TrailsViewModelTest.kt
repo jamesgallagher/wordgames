@@ -1121,11 +1121,16 @@ class TrailsViewModelTest {
         }
 
     @Test
-    fun `no give-up card after a win`() = runTest(mainDispatcherRule.testDispatcher) {
+    fun `after a win the card says there is nothing left to reveal`() = runTest(mainDispatcherRule.testDispatcher) {
         val vm = viewModel()
         advanceUntilIdle()
         win(vm)
-        assertNull(trailsGiveUpCard(vm.state.value))
+        val card = trailsGiveUpCard(vm.state.value)!!
+        assertEquals(TrailsGiveUpCard.FoundAll, card)
+        assertEquals(
+            "Spoiler. You found them all. Nothing left to reveal.",
+            trailsGiveUpDescription(card),
+        )
     }
 
     @Test

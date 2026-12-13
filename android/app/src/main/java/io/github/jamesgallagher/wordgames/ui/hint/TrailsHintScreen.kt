@@ -53,18 +53,25 @@ sealed interface TrailsGiveUpCard {
 
     /** Gave up: the answers the player had not found, as shown to the player. */
     data class Answers(val words: List<String>) : TrailsGiveUpCard
+
+    /** Won: says so, because a card that vanishes looks like a fault. */
+    data object FoundAll : TrailsGiveUpCard
 }
 
+/** The card after a win. */
+const val TRAILS_FOUND_ALL = "You found them all. Nothing left to reveal."
+
 /**
- * The card for [game], or null for none: after a win every answer is already
- * found, and without a loaded game there is nothing to give up. The answers
- * come from the game itself, so another day's hint cannot leak them.
+ * The card for [game], or null for none: without a loaded game there is
+ * nothing to give up. The answers come from the game itself, so another day's
+ * hint cannot leak them.
  */
 fun trailsGiveUpCard(game: TrailsUiState): TrailsGiveUpCard? = when {
     game is TrailsUiState.Playing -> TrailsGiveUpCard.Offer
     game is TrailsUiState.Ended && game.game.gaveUp -> TrailsGiveUpCard.Answers(
         game.game.revealedAnswers.map { trailsRevealWord(it, game.game.crossingDisplay) },
     )
+    game is TrailsUiState.Ended -> TrailsGiveUpCard.FoundAll
     else -> null
 }
 
@@ -72,6 +79,7 @@ fun trailsGiveUpCard(game: TrailsUiState): TrailsGiveUpCard? = when {
 fun trailsGiveUpDescription(card: TrailsGiveUpCard): String = when (card) {
     TrailsGiveUpCard.Offer -> "Spoiler. ${giveUpPrompt("answers")}"
     is TrailsGiveUpCard.Answers -> "Spoiler. The answers were ${card.words.joinToString(", ")}"
+    TrailsGiveUpCard.FoundAll -> "Spoiler. $TRAILS_FOUND_ALL"
 }
 
 /**
@@ -270,6 +278,12 @@ private fun GiveUpCard(card: TrailsGiveUpCard, onGiveUp: () -> Unit) {
         when (card) {
             TrailsGiveUpCard.Offer -> Text(
                 text = giveUpPrompt("answers"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            TrailsGiveUpCard.FoundAll -> Text(
+                text = TRAILS_FOUND_ALL,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

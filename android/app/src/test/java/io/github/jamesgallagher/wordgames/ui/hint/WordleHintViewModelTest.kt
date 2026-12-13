@@ -350,7 +350,7 @@ class WordleHintViewModelTest {
     @Test
     fun `spoiler descriptions cover the gate and the reveal`() {
         assertEquals(
-            "Spoiler. Tap to reveal the word and definition",
+            "Spoiler. You've finished today's Wordle, so it's safe to look. Tap to see the word.",
             spoilerDescription("ZILCH", "definition", revealed = false, gate = SpoilerGate.Free),
         )
         assertEquals(
