@@ -64,8 +64,16 @@ function Get-NextVersion {
 # break updates). apksigner prints the certificate's SHA-256 fingerprint; we
 # compare it against the pinned constant. 'missing' covers an APK apksigner
 # cannot fingerprint at all (unsigned / unreadable cert) — treated as a failure,
-# never as a pass. Whitespace-insensitive and case-insensitive, because tools
-# differ in spacing/case but the value is the same certificate.
+# never as a pass.
+#
+# BOTH sides are normalised before comparing (colons AND whitespace stripped,
+# case-insensitive): apksigner's output form differs between build-tools
+# versions — older ones print a colon-separated "29:76:5B:..." fingerprint,
+# build-tools 36.0.0 prints a bare lowercase-hex "certificate SHA-256 digest:
+# 29765bdf..." — while the pinned constant in deploy.ps1 stays colon-form.
+# The value is the same certificate either way, so the comparison must accept
+# either form (review finding B1: the old colon-only comparison could never
+# match the real 36.0.0 output).
 function Compare-SigningFingerprint {
     param(
         [AllowNull()][string]$Actual,
@@ -74,11 +82,47 @@ function Compare-SigningFingerprint {
     if ([string]::IsNullOrWhiteSpace($Actual)) {
         return 'missing'
     }
-    $a = $Actual -replace '\s', ''
-    if ($a.Equals($Expected, [StringComparison]::OrdinalIgnoreCase)) {
+    $a = $Actual -replace '[\s:]', ''
+    $e = $Expected -replace '[\s:]', ''
+    if ($a.Equals($e, [StringComparison]::OrdinalIgnoreCase)) {
         return 'match'
     }
     return 'mismatch'
+}
+
+# Parse-ApksignerCerts — extract the signer DN + SHA-256 digest/fingerprint
+# from `apksigner verify --print-certs` output. Returns @{ dn; fingerprint }
+# with $null members when a line is absent.
+#
+# WHY a parser instead of a grep in the orchestrator: apksigner's LABEL TEXT
+# varies across build-tools versions. Real build-tools 36.0.0 output (verified
+# against this repo's release APK, review finding B1):
+#     Signer #1 certificate DN: CN=WordGames
+#     Signer #1 certificate SHA-256 digest: 29765bdf3b73f969...aa1b7fee
+# (bare lowercase hex, NO colons). Older versions printed
+#     Signer #1 certificate SHA-256 fingerprint: 29:76:5B:...
+# Both label forms and both value forms are accepted here; Compare-Signing-
+# Fingerprint normalises the value forms, so the pinned colon-form constant
+# keeps working. Returns nulls (never throws) so the caller decides.
+function Parse-ApksignerCerts {
+    param(
+        [AllowNull()][string]$Output
+    )
+    $dn = $null
+    $fp = $null
+    if (-not [string]::IsNullOrWhiteSpace($Output)) {
+        foreach ($line in ($Output -split "`r?`n")) {
+            if (-not $dn) {
+                $m = [regex]::Match($line, 'certificate DN:\s*(.+?)\s*$')
+                if ($m.Success) { $dn = $m.Groups[1].Value }
+            }
+            if (-not $fp) {
+                $m = [regex]::Match($line, 'SHA-256 (?:digest|fingerprint):\s*(.+?)\s*$')
+                if ($m.Success) { $fp = $m.Groups[1].Value }
+            }
+        }
+    }
+    return @{ dn = $dn; fingerprint = $fp }
 }
 
 # Test-BuildConfigPlaceholder — BOOLEAN: does the generated BuildConfig.java
@@ -213,4 +257,70 @@ function Format-DeployLogLine {
         [Parameter(Mandatory)][string]$Sha256
     )
     return "| $Date | $Version | $Commit | $Digest | $Sha256 |"
+}
+
+# Join-LfLines — join lines with EXPLICIT LF newlines, no trailing newline.
+#
+# WHY: deploy.ps1 step 10 rewrites deploy/DEPLOY.md on every real deploy.
+# Set-Content writes PLATFORM newlines (CRLF on the Windows build box), and
+# DEPLOY.md is NOT in .gitattributes' eol=lf list — a CRLF rewrite would churn
+# every line of the file in the deploy-log commit (review finding N6). The
+# caller joins with this and writes via [IO.File]::WriteAllText, which emits
+# exactly the bytes given.
+function Join-LfLines {
+    param(
+        [AllowNull()][string[]]$Lines
+    )
+    if (-not $Lines -or $Lines.Count -eq 0) {
+        return ''
+    }
+    return ($Lines -join "`n")
+}
+
+# Resolve-DeployableServerSha — the headSha of the NEWEST successful
+# server-image run, or $null when no run succeeded.
+#
+# WHY gh-runs and not `git log -1 -- server` (review finding N1): the server-
+# image workflow tags the image with the RUN's headSha. For a fast-forward or
+# squash merge those coincide, but for a MERGE-commit push M, `git log -1 --
+# server` names the branch tip the merge brought in while CI tagged M — the
+# deploy would then pin an image tag that was never built. `gh run list
+# --workflow server-image.yml --branch main` lists runs NEWEST-FIRST, so the
+# first completed/success run IS the image the registry holds by construction.
+# $Runs: the parsed JSON array from that gh invocation (headSha/status/
+# conclusion fields); an empty/missing list yields $null (the caller throws).
+function Resolve-DeployableServerSha {
+    param($Runs)
+    foreach ($run in @($Runs)) {
+        if ($null -eq $run) { continue }
+        if ($run.status -eq 'completed' -and $run.conclusion -eq 'success' -and $run.headSha) {
+            return $run.headSha
+        }
+    }
+    return $null
+}
+
+# Get-ServedVersionCode — the versionCode the server currently serves, or -1
+# when there is no published release (verify JSON .version null/absent) or the
+# probe returned nothing parseable.
+#
+# WHY a helper (review finding N2): step 2 must read the served code WITHOUT
+# aborting on a not-ok server — a morning whose scrape failed is exactly when
+# you deploy a fix, and verify exits 1 in that case. The tolerant parse lives
+# here so both platforms test it as a pure function. $VerifyJson: the parsed
+# verify JSON (PSCustomObject/hashtable) or $null.
+function Get-ServedVersionCode {
+    param($VerifyJson)
+    if ($null -eq $VerifyJson) {
+        return -1
+    }
+    $version = $VerifyJson.version
+    if ($null -eq $version) {
+        return -1
+    }
+    $code = $version.version_code
+    if ($null -eq $code) {
+        return -1
+    }
+    return [int]$code
 }

@@ -70,14 +70,15 @@ by container NAME, never ID (the ID changes on every recreate).
 
 ### (d) Fill the local env file
 
-Copy `deploy/.env.deploy.example` to `deploy/.env.deploy` and fill the four
-values (git-ignored by the root `.gitignore`):
+Copy `deploy/.env.deploy.example` to `deploy/.env.deploy` and fill the three
+required values (git-ignored by the root `.gitignore`); `WORDGAMES_CONTAINER`
+is optional/informational:
 
 | Key | Value |
 |---|---|
 | `WORDGAMES_SSH_TARGET` | the Unraid box, e.g. `root@192.0.2.10` |
 | `WORDGAMES_SSH_KEY` | path to the restricted private key, e.g. `~/.ssh/wordgames_deploy` |
-| `WORDGAMES_CONTAINER` | container name, e.g. `wordgames` |
+| `WORDGAMES_CONTAINER` | container name, e.g. `wordgames` — OPTIONAL; the name Unraid actually uses lives in `remote-deploy.conf` on the server, `deploy.ps1` never reads it |
 | `WORDGAMES_PUBLIC_URL` | the public HTTPS URL, e.g. `https://app.example.com` |
 
 The values are **never committed and never printed** — `deploy.ps1` loads them
@@ -103,25 +104,33 @@ The orchestrator runs ten steps in order; any failure prints
 `DEPLOY FAILED at step N: <reason>` (the reason never contains the target, the
 URL or any env value) and exits 1.
 
-1. **Preflight.** `deploy/.env.deploy` exists and carries all four required
-   keys; `WORDGAMES_PUBLIC_URL` is not still the `example.com` placeholder
-   (fail-closed: a config error must fail BEFORE anything changes). Branch is
-   `main`; working tree clean; `HEAD == origin/main`; CI green for HEAD
-   (`tests` + `privacy-check` completed/success); a successful `Server image`
-   build for HEAD **or** for the last commit touching `server/` (a version-bump
-   commit touches `android/` only — the image tag to deploy is the last
-   server-touching commit). `.privacy-terms` exists (Test-Path only, never
-   read). Restricted-key liveness: the `ping` verb answers `ok`.
+1. **Preflight.** `deploy/.env.deploy` exists and carries the three required
+   keys (`WORDGAMES_SSH_TARGET`, `WORDGAMES_SSH_KEY`, `WORDGAMES_PUBLIC_URL`;
+   `WORDGAMES_CONTAINER` is OPTIONAL/informational — the container name Unraid
+   actually uses lives in `remote-deploy.conf` on the server, and `deploy.ps1`
+   never reads the build-box value); `WORDGAMES_PUBLIC_URL` is not still the
+   `example.com` placeholder (fail-closed: a config error must fail BEFORE
+   anything changes). Branch is `main`; working tree clean; `HEAD ==
+   origin/main`; CI green for HEAD (`tests` + `privacy-check`
+   completed/success); the deployable server image tag is resolved from the
+   NEWEST SUCCESSFUL `Server image` run on `main` (`gh run list --workflow
+   server-image.yml --branch main --json headSha,conclusion,status`) — NOT
+   from `git log -1 -- server`, which for a merge-commit push would name a
+   commit CI never built and tagged. A clear failure is raised when no
+   successful server-image run exists. `.privacy-terms` exists (Test-Path
+   only, never read). Restricted-key liveness: the `ping` verb answers `ok`.
 2. **Version bump.** Reads `versionCode`/`versionName` from
    `android/app/build.gradle.kts`; asks the server (`verify` verb) which
-   versionCode it currently serves (null on a first deploy); the next code is
-   `max(served+1, current+1)` so it stays monotonic even if the server already
-   publishes a newer build. Patch bump by default (`0.4.0` → `0.4.1`),
-   `-Minor` bumps the minor segment. Real run: rewrites the gradle file,
-   commits, tags `v<name>`, pushes (the pre-push privacy hook runs on every
-   push — never bypassed), then waits up to 30 minutes for CI green on the bump
-   commit. `-SkipVersionBump` deploys the current version instead. `-DryRun`
-   reports the computed version and changes nothing.
+   versionCode it currently serves (null on a first deploy; a NOT-OK day —
+   e.g. a morning whose scrape failed — is TOLERATED here, because steps
+   5/7 are what repair the day and the hard verify gate is step 7/8); the
+   next code is `max(served+1, current+1)` so it stays monotonic even if the
+   server already publishes a newer build. Patch bump by default
+   (`0.4.0` → `0.4.1`), `-Minor` bumps the minor segment. Real run: rewrites
+   the gradle file, commits, tags `v<name>`, pushes (the pre-push privacy hook
+   runs on every push — never bypassed), then waits up to 30 minutes for CI
+   green on the bump commit. `-SkipVersionBump` deploys the current version
+   instead. `-DryRun` reports the computed version and changes nothing.
 3. **Build + signing checks.** `gradlew :app:assembleRelease`, then:
    `apksigner verify --print-certs` must show DN `CN=WordGames` and the pinned
    SHA-256 fingerprint (below — a different key would break in-app updates,
@@ -143,7 +152,10 @@ URL or any env value) and exits 1.
    `verify` ok.
 5. **Update the container.** `update <full-sha>` verb (pinned image pull +
    recreate — see [The update mechanism](#the-update-mechanism-documented-deviation));
-   the reply must report `revision=<full-sha>`, then `verify` must be ok.
+   the `<full-sha>` is the headSha of the newest successful `Server image` run
+   resolved in preflight — the registry tags the image with it by construction,
+   and the reply must report `revision=<full-sha>` (proving the image exists
+   and the container runs it), then `verify` must be ok.
 6. **Publish the APK.** The built APK is piped as raw bytes on stdin to the
    `publish` verb (`wordgames-<versionCode>.apk`, versionCode, versionName,
    sha256); the server hashes the upload and refuses a sha mismatch (the

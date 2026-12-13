@@ -52,10 +52,16 @@ fi
 # --- value containing spaces (e.g. an env value "Word Games Admin") stays ONE argv
 # --- element. Cmd/Entrypoint are deliberately NOT captured/passed: the image
 # --- supplies them (verified live).
+# --- Restart policy (review finding B3): Docker's inspect schema is
+# --- HostConfig.RestartPolicy.Name (verified against the Docker Engine API
+# --- reference) — the old filter read the non-existent HostConfig.Restart, so
+# --- every recreate silently lost the template's `--restart unless-stopped`
+# --- (docker defaulted to `no`). on-failure keeps its retry count as
+# --- `on-failure:<MaximumRetryCount>` when the count is > 0.
 CONFIG_FILTER='(.[0].Config.Env[]? | "env=" + .),
 (.[0].HostConfig.Binds[]? | "bind=" + .),
 (.[0].HostConfig.PortBindings // {} | to_entries[] | (.key | sub("/.*"; "")) as $cp | .value[]? | "port=" + .HostPort + ":" + $cp),
-(.[0].HostConfig.Restart.Name // .[0].HostConfig.Restart.Policy.Name // "" | select(. != "") | "restart=" + .),
+(.[0].HostConfig.RestartPolicy.Name // "") as $rn | select($rn != "") | ("restart=" + (if ($rn == "on-failure") and ((.[0].HostConfig.RestartPolicy.MaximumRetryCount // 0) > 0) then ("on-failure:" + (.[0].HostConfig.RestartPolicy.MaximumRetryCount | tostring)) else $rn end)),
 (.[0].HostConfig.NetworkMode // "" | select(. != "") | "network=" + .),
 (.[0].Config.User // "" | select(. != "") | "user=" + .),
 (.[0].Config.Labels // {} | to_entries[] | "label=" + .key + "=" + .value)'
@@ -114,6 +120,14 @@ backup() {
     docker exec "$CONTAINER" python3 -c "import sqlite3; s=sqlite3.connect('/data/wordgames.db'); d=sqlite3.connect('/data/.wg-backup-tmp'); s.backup(d); d.close(); s.close()" >/dev/null 2>&1
     docker cp "$CONTAINER:/data/.wg-backup-tmp" "$dest" >/dev/null 2>&1
     docker exec "$CONTAINER" rm -f /data/.wg-backup-tmp >/dev/null 2>&1
+  fi
+
+  # Verify the copy actually landed (review finding N4): a failed `sqlite3
+  # .backup` or `docker cp` must NOT report a backup name — the deploy would
+  # record a name that cannot be restored. Fail loudly, print no name.
+  if [ ! -s "$dest" ]; then
+    echo "backup FAILED: the backup copy is missing or empty at $dest" >&2
+    exit 1
   fi
 
   # Prune to the LAST 10 wordgames-*.db by mtime. Pure sh (no sort/find): an

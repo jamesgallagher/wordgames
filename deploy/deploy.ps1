@@ -50,7 +50,11 @@ $ServerUrlPlaceholder = 'wordgames.example.com'
 # time (fail-closed) even though the spec places its use at step 8: a missing or
 # placeholder URL discovered AFTER the container update would trigger a rollback
 # for a configuration error, so it must fail before anything changes.
-$RequiredEnvKeys = @('WORDGAMES_SSH_TARGET', 'WORDGAMES_SSH_KEY', 'WORDGAMES_CONTAINER', 'WORDGAMES_PUBLIC_URL')
+# WORDGAMES_CONTAINER is deliberately NOT required (review finding N3): the
+# authoritative container name lives in remote-deploy.conf ON UNRAID (default
+# "wordgames"); the build-box value is informational only and deploy.ps1 never
+# uses it — requiring it would fail deploys over dead config.
+$RequiredEnvKeys = @('WORDGAMES_SSH_TARGET', 'WORDGAMES_SSH_KEY', 'WORDGAMES_PUBLIC_URL')
 
 # --- step tracking + failure reporting ---------------------------------------------
 # $step is the step currently executing; every failure prints
@@ -114,7 +118,14 @@ function Invoke-Gh {
 # ssh's stderr is read but NEVER surfaced or thrown: connection error text can
 # contain the target hostname (privacy rules). Only the verb name and the exit
 # code reach any message.
-function Invoke-Ssh {
+#
+# Invoke-SshRaw NEVER throws on a non-zero exit: it returns @{ ExitCode;
+# StdOut } so the caller decides. That is deliberate (review finding N2):
+# remote-deploy.sh's verify verb exits 1 when the day's state is not-ok, and a
+# PRE-update probe must tolerate that (a morning whose scrape failed is exactly
+# when you deploy a fix — steps 5/7 are what repair the day). Invoke-Ssh keeps
+# the old throw-on-non-zero contract for every other call site.
+function Invoke-SshRaw {
     param(
         [Parameter(Mandatory)][string]$Verb,
         [string[]]$VerbArgs = @(),
@@ -151,10 +162,35 @@ function Invoke-Ssh {
     # the pipe; the content never leaves this function.
     $null = $p.StandardError.ReadToEnd()
     $p.WaitForExit()
-    if ($p.ExitCode -ne 0) {
-        throw "ssh '$Verb' failed (exit $($p.ExitCode))"
+    return @{ ExitCode = $p.ExitCode; StdOut = $stdout }
+}
+
+function Invoke-Ssh {
+    param(
+        [Parameter(Mandatory)][string]$Verb,
+        [string[]]$VerbArgs = @(),
+        [string]$StdinFile
+    )
+    $result = Invoke-SshRaw -Verb $Verb -VerbArgs $VerbArgs -StdinFile $StdinFile
+    if ($result.ExitCode -ne 0) {
+        throw "ssh '$Verb' failed (exit $($result.ExitCode))"
     }
-    return $stdout
+    return $result.StdOut
+}
+
+# Read-VerifyProbe — parse a verify-probe result (from Invoke-SshRaw) into JSON,
+# or $null when the probe produced no output. Tolerant by design (N2): the
+# forced command ALWAYS prints the verify JSON before exiting 1 on a not-ok
+# day, so the exit code must not poison a pre-update probe. Malformed output
+# (a broken ssh path, not a not-ok day) still throws — failing loudly there is
+# correct.
+function Read-VerifyProbe {
+    param($Result)
+    $text = $Result.StdOut.Trim()
+    if (-not $text) {
+        return $null
+    }
+    return ($text | ConvertFrom-Json)
 }
 
 # Native tool calls that must not throw on stderr under $ErrorActionPreference=Stop
@@ -209,19 +245,28 @@ function Test-CiGreen {
 }
 
 # --- step 8 HTTP helper ----------------------------------------------------------------
-# Every public-URL request goes through here. Invoke-WebRequest exception text
-# CONTAINS the URI, so the exception is swallowed and replaced with a message
-# naming only the endpoint PATH (never the URL host).
+# Every public-URL request goes through here. Invoke-RestMethod/Invoke-WebRequest
+# exception text CONTAINS the URI, so the exception is swallowed and replaced
+# with a message naming only the endpoint PATH (never the URL host).
+#
+# Status is read via -StatusCodeVariable (PS 7.x), NOT from the cmdlet's return
+# value (review finding B2, class fix): Invoke-WebRequest -OutFile returns $null
+# on PS 7.6, so a status inspected off the return value reads 0 and "throws HTTP
+# 0" on a healthy 200. -StatusCodeVariable fills a variable reliably for every
+# status, verified on pwsh 7.6.11 against 200/302/403 (HTML body included).
+# Returns the int status; the body is irrelevant for these checks.
 function Invoke-PublicGet {
     param(
         [Parameter(Mandatory)][string]$Url,
         [Parameter(Mandatory)][string]$Label
     )
+    $status = $null
     try {
-        return Invoke-WebRequest -Uri $Url -SkipHttpErrorCheck -TimeoutSec 60
+        $null = Invoke-RestMethod -Uri $Url -SkipHttpErrorCheck -TimeoutSec 60 -StatusCodeVariable 'status'
     } catch {
         throw "public end-to-end check failed for GET $Label"
     }
+    return [int]$status
 }
 
 # Test-AdminBlocked — GET /admin must be blocked by Cloudflare Access: a 30x
@@ -232,11 +277,13 @@ function Test-AdminBlocked {
     param([Parameter(Mandatory)][string]$PublicUrl)
     $blocked = $false
     try {
-        # -MaximumRedirection 0 + -SkipHttpErrorCheck: inspect the status instead
-        # of following the redirect to the Cloudflare login page.
-        $resp = Invoke-WebRequest -Uri ($PublicUrl + '/admin') -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 60
-        $status = [int]$resp.StatusCode
-        $blocked = $status -in @(301, 302, 303, 307, 308, 403)
+        # -MaximumRedirection 0 + -SkipHttpErrorCheck + -StatusCodeVariable:
+        # inspect the status instead of following the redirect to the Cloudflare
+        # login page (B2 class fix — status read off the variable, never off a
+        # possibly-$null return value).
+        $status = $null
+        $null = Invoke-RestMethod -Uri ($PublicUrl + '/admin') -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 60 -StatusCodeVariable 'status'
+        $blocked = [int]$status -in @(301, 302, 303, 307, 308, 403)
     } catch {
         # A redirection-limit exception means the server answered 30x — exactly
         # "blocked by Cloudflare Access". Any other failure is a real error; its
@@ -349,27 +396,19 @@ try {
     if (-not (Test-CiGreen -Runs $headRuns -RequiredNormalized @('tests', 'privacycheck'))) {
         throw "CI is not green for HEAD ($headSha): 'tests' and 'privacy-check' must be completed/success"
     }
-    # Server image: succeeded for HEAD OR for the last commit that touched server/.
-    # A version-bump commit touches android/ only, so the server image is NOT
-    # rebuilt for it — $serverSha (the image tag to deploy) comes from the last
-    # server-touching commit and is kept for steps 5 and the log.
-    $serverSha = (Invoke-Git @('log', '-1', '--format=%H', '--', 'server') | Select-Object -Last 1).Trim()
+    # Server image tag (review finding N1): resolved from the NEWEST SUCCESSFUL
+    # server-image run on main via gh — NOT from `git log -1 -- server`. The
+    # workflow tags the image with the run's headSha, and for a MERGE-commit
+    # push M those diverge: `git log -1 -- server` would name the branch tip
+    # the merge brought in while CI tagged M, so the deploy would pin an image
+    # tag that was never built (preflight would abort, and `docker pull :tag`
+    # in step 5 would miss). The run's headSha IS the tag by construction;
+    # step 5's revision-label check still proves the image exists and runs.
+    # $serverSha is kept for step 5 and the dry-run report.
+    $serverRuns = Invoke-Gh @('run', 'list', '--workflow', 'server-image.yml', '--branch', 'main', '--json', 'headSha,conclusion,status') | ConvertFrom-Json
+    $serverSha = Resolve-DeployableServerSha -Runs $serverRuns
     if (-not $serverSha) {
-        throw 'no commit touching server/ found — cannot determine the image tag to deploy'
-    }
-    $serverImageOk = $false
-    if ($serverSha -ne $headSha) {
-        $serverRuns = Get-CiRuns -Sha $serverSha
-        if (Test-CiGreen -Runs $serverRuns -RequiredNormalized @('serverimage')) {
-            $serverImageOk = $true
-        }
-    } else {
-        if (Test-CiGreen -Runs $headRuns -RequiredNormalized @('serverimage')) {
-            $serverImageOk = $true
-        }
-    }
-    if (-not $serverImageOk) {
-        throw "no successful 'Server image' build for HEAD or for the last server commit ($serverSha)"
+        throw "no successful 'Server image' run on main (workflow server-image.yml) — cannot determine the image tag to deploy"
     }
     # .privacy-terms must exist — Test-Path ONLY, never read (it holds private terms).
     if (-not (Test-Path -LiteralPath (Join-Path $root '.privacy-terms'))) {
@@ -403,12 +442,15 @@ try {
         Write-Output "  version bump skipped — deploying current $deployedName (versionCode $deployedCode)"
     } else {
         # Served versionCode from the verify JSON (.version is null on a first
-        # deploy). verify exits non-zero unless the day's state is ok; that is a
-        # legitimate stop here — do not deploy over an unhealthy server.
-        $verifyJson = Invoke-Ssh -Verb 'verify' | ConvertFrom-Json
-        $servedCode = -1
-        if ($verifyJson.version) {
-            $servedCode = [int]$verifyJson.version.version_code
+        # deploy). Tolerant probe (review finding N2): verify exits 1 when the
+        # day's state is not-ok — a morning whose scrape failed is exactly when
+        # you deploy a fix — so this probe must NOT abort: it reads .version
+        # only (Get-ServedVersionCode -> -1 when null/absent). The HARD verify
+        # gate stays at step 7 (post-update) and step 8 (end-to-end).
+        $verifyRes = Invoke-SshRaw -Verb 'verify'
+        $servedCode = Get-ServedVersionCode -VerifyJson (Read-VerifyProbe -Result $verifyRes)
+        if ($verifyRes.ExitCode -ne 0) {
+            Write-Output "  note: verify reports not-ok (exit $($verifyRes.ExitCode)) — continuing; the hard gate is step 7/8"
         }
         $next = Get-NextVersion -CurrentCode ([int]$currentCode) -CurrentName $currentName -ServedCode $servedCode -Minor:$Minor
         $deployedCode = $next.code
@@ -488,16 +530,17 @@ try {
             throw "apksigner.bat not found under $($newestTools.Name) build-tools"
         }
         $certs = Invoke-Native -File $apksigner -Arguments @('verify', '--print-certs', $apkPath) -SurfaceOutput
-        $dnLine = $certs | Select-String -Pattern 'certificate DN:' | Select-Object -First 1
-        if (-not $dnLine -or $dnLine.Line -notmatch [regex]::Escape($SigningDn)) {
+        # Parse via the shared helper (review finding B1): build-tools 36.0.0
+        # prints "Signer #1 certificate SHA-256 digest: <bare lowercase hex>" —
+        # the old grep for "SHA-256 fingerprint:" matched NOTHING on that
+        # output, so the fingerprint check could never pass. Parse-ApksignerCerts
+        # accepts both label forms; Compare-SigningFingerprint normalises both
+        # value forms (colon / no-colon) against the pinned colon-form constant.
+        $certsParsed = Parse-ApksignerCerts -Output $certs
+        if (-not $certsParsed.dn -or $certsParsed.dn -notmatch [regex]::Escape($SigningDn)) {
             throw "APK signing DN is not $SigningDn — the release key changed (decision D17)"
         }
-        $fpLine = $certs | Select-String -Pattern 'SHA-256 fingerprint:' | Select-Object -First 1
-        $actualFp = $null
-        if ($fpLine) {
-            $actualFp = ($fpLine.Line -split 'fingerprint:')[-1].Trim()
-        }
-        $fpResult = Compare-SigningFingerprint -Actual $actualFp -Expected $SigningFingerprint
+        $fpResult = Compare-SigningFingerprint -Actual $certsParsed.fingerprint -Expected $SigningFingerprint
         if ($fpResult -ne 'match') {
             throw "APK signing certificate fingerprint is '$fpResult' — the release signing key is not the pinned one (decision D17)"
         }
@@ -552,24 +595,33 @@ try {
     # (the same path the in-app updater downloads from). Judgement call, flagged
     # in the card report: fetching the APK "over ssh" is impossible under the
     # forced-command contract (card DEPLOY-1a).
-    $verifyJson = Invoke-Ssh -Verb 'verify' | ConvertFrom-Json
-    if ($verifyJson.version) {
+    #
+    # Tolerant probe (same class as step 2, review finding N2): a not-ok day
+    # still carries .version, and the capture must not abort a deploy that
+    # step 7 is supposed to repair. The DryRun gate below still requires ok.
+    $verifyJson = Read-VerifyProbe -Result (Invoke-SshRaw -Verb 'verify')
+    if ($verifyJson -and $verifyJson.version) {
         $prevDir = Join-Path ([IO.Path]::GetTempPath()) ("wordgames-deploy-rollback-" + (Get-Date -Format 'yyyyMMddHHmmss'))
         New-Item -ItemType Directory -Force -Path $prevDir | Out-Null
         $prevApkPath = Join-Path $prevDir $verifyJson.version.file
         try {
-            $dl = Invoke-WebRequest -Uri ($env:WORDGAMES_PUBLIC_URL + '/releases/' + $verifyJson.version.file) -OutFile $prevApkPath -TimeoutSec 120 -SkipHttpErrorCheck
-            if ([int]$dl.StatusCode -ne 200) {
-                throw "could not download the currently published APK (HTTP $([int]$dl.StatusCode))"
-            }
+            # B2 class fix: NO -SkipHttpErrorCheck and NO status inspection off
+            # the return value — Invoke-WebRequest -OutFile returns $null on
+            # PS 7.6, so the old "[int]$dl.StatusCode -ne 200" check read 0 and
+            # threw "HTTP 0" on a healthy 200. Invoke-WebRequest throws on
+            # 4xx/5xx by default, so "no throw" IS the success condition; the
+            # sha256 cross-check below validates the content anyway.
+            $null = Invoke-WebRequest -Uri ($env:WORDGAMES_PUBLIC_URL + '/releases/' + $verifyJson.version.file) -OutFile $prevApkPath -TimeoutSec 120
             $dlSha = (Get-FileHash -LiteralPath $prevApkPath -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($dlSha -ne $verifyJson.version.sha256) {
                 throw 'the currently published APK does not match its manifest sha256 — refusing to capture a corrupt rollback copy'
             }
         } catch {
-            # The URL must not reach the message: Invoke-WebRequest errors carry it.
-            if ($_.Exception.Message -match 'sha256|HTTP') { throw $_.Exception.Message }
-            throw 'could not download the currently published APK for rollback capture'
+            # The URL must not reach the message: Invoke-WebRequest errors carry
+            # it. Only the URL-free sha256 message passes through; every other
+            # download failure becomes a path-only message.
+            if ($_.Exception.Message -match 'sha256') { throw $_.Exception.Message }
+            throw "could not download the currently published APK for rollback capture (GET /releases/$($verifyJson.version.file))"
         }
         $prevRelease = @{
             code   = [string]$verifyJson.version.version_code
@@ -605,13 +657,13 @@ try {
         $step = 8
         Write-Output 'Step 8: end-to-end checks through Cloudflare (read-only)'
         $publicUrl = $env:WORDGAMES_PUBLIC_URL
-        $versionResp = Invoke-PublicGet -Url ($publicUrl + '/api/app/version') -Label '/api/app/version'
-        if ([int]$versionResp.StatusCode -ne 200) {
-            throw "GET /api/app/version returned HTTP $([int]$versionResp.StatusCode)"
+        $versionStatus = Invoke-PublicGet -Url ($publicUrl + '/api/app/version') -Label '/api/app/version'
+        if ($versionStatus -ne 200) {
+            throw "GET /api/app/version returned HTTP $versionStatus"
         }
-        $gamesResp = Invoke-PublicGet -Url ($publicUrl + '/api/games') -Label '/api/games'
-        if ([int]$gamesResp.StatusCode -ne 200) {
-            throw "GET /api/games returned HTTP $([int]$gamesResp.StatusCode)"
+        $gamesStatus = Invoke-PublicGet -Url ($publicUrl + '/api/games') -Label '/api/games'
+        if ($gamesStatus -ne 200) {
+            throw "GET /api/games returned HTTP $gamesStatus"
         }
         $adminBlocked = Test-AdminBlocked -PublicUrl $publicUrl
         Write-Output "  dry run passed all checks — nothing was changed"
@@ -677,25 +729,28 @@ try {
     $step = 8
     Write-Output 'Step 8: end-to-end checks through Cloudflare'
     $publicUrl = $env:WORDGAMES_PUBLIC_URL
-    $versionResp = Invoke-PublicGet -Url ($publicUrl + '/api/app/version') -Label '/api/app/version'
-    if ([int]$versionResp.StatusCode -ne 200) {
-        throw "GET /api/app/version returned HTTP $([int]$versionResp.StatusCode)"
+    # Invoke-PublicGet returns the int status via -StatusCodeVariable (B2 class
+    # fix — never a status inspected off a possibly-$null return value).
+    $versionStatus = Invoke-PublicGet -Url ($publicUrl + '/api/app/version') -Label '/api/app/version'
+    if ($versionStatus -ne 200) {
+        throw "GET /api/app/version returned HTTP $versionStatus"
     }
-    $gamesResp = Invoke-PublicGet -Url ($publicUrl + '/api/games') -Label '/api/games'
-    if ([int]$gamesResp.StatusCode -ne 200) {
-        throw "GET /api/games returned HTTP $([int]$gamesResp.StatusCode)"
+    $gamesStatus = Invoke-PublicGet -Url ($publicUrl + '/api/games') -Label '/api/games'
+    if ($gamesStatus -ne 200) {
+        throw "GET /api/games returned HTTP $gamesStatus"
     }
     $e2eDir = Join-Path ([IO.Path]::GetTempPath()) ('wordgames-deploy-e2e-' + (Get-Date -Format 'yyyyMMddHHmmss'))
     New-Item -ItemType Directory -Force -Path $e2eDir | Out-Null
     $e2eApk = Join-Path $e2eDir $publishFile
     try {
-        $dl = Invoke-WebRequest -Uri ($publicUrl + '/releases/' + $publishFile) -OutFile $e2eApk -TimeoutSec 300 -SkipHttpErrorCheck
-        if ([int]$dl.StatusCode -ne 200) {
-            throw "GET /releases/$publishFile returned HTTP $([int]$dl.StatusCode)"
-        }
+        # B2 class fix (same as step 4): no -SkipHttpErrorCheck, no status off
+        # the $null return value — Invoke-WebRequest throws on 4xx/5xx by
+        # default, so "no throw" IS the success condition; the sha256 check
+        # below validates the bytes anyway.
+        $null = Invoke-WebRequest -Uri ($publicUrl + '/releases/' + $publishFile) -OutFile $e2eApk -TimeoutSec 300
     } catch {
-        if ($_.Exception.Message -match 'HTTP') { throw $_.Exception.Message }
-        throw 'could not download the published APK through the public URL'
+        # Invoke-WebRequest error text carries the URL — name only the path.
+        throw "could not download the published APK through the public URL (GET /releases/$publishFile)"
     }
     $e2eSha = (Get-FileHash -LiteralPath $e2eApk -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($e2eSha -ne $apkSha) {
@@ -735,7 +790,14 @@ try {
     $logLine = Format-DeployLogLine -Date (Get-Date -Format 'yyyy-MM-dd') -Version $deployedName -Commit $headSha -Digest $newDigest -Sha256 $apkSha
     $before = @(); if ($insertAt -gt 0) { $before = @($mdLines[0..($insertAt - 1)]) }
     $after = @(); if ($insertAt -lt $mdLines.Count) { $after = @($mdLines[$insertAt..($mdLines.Count - 1)]) }
-    Set-Content -LiteralPath $deployMd -Value (@($before + @($logLine) + $after)) -Encoding utf8NoBOM
+    # N6: write with EXPLICIT LF newlines — Set-Content writes platform newlines
+    # (CRLF on the Windows build box), and deploy/DEPLOY.md is NOT in
+    # .gitattributes' eol=lf list, so a CRLF rewrite would churn every line of
+    # the file in the deploy-log commit. Join-LfLines + WriteAllText emit
+    # exactly the bytes given; DEPLOY.md ends with a single LF (which
+    # Get-Content strips), so one trailing LF is re-added to stay byte-stable.
+    $newContent = (Join-LfLines -Lines (@($before + @($logLine) + $after))) + "`n"
+    [System.IO.File]::WriteAllText($deployMd, $newContent, [System.Text.UTF8Encoding]::new($false))
     Invoke-Git @('add', 'deploy/DEPLOY.md') | Out-Null
     Invoke-Git @('commit', '-m', "Deploy log: $deployedName (versionCode $deployedCode)") | Out-Null
     # The pre-push privacy hook runs on every push — no bypass flag is ever

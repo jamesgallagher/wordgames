@@ -40,7 +40,12 @@ SIGNING_FINGERPRINT = (
     "62:F3:46:D5:E8:E4:19:39:AA:1B:7F:EE"
 )
 
-REQUIRED_ENV_KEYS = (
+# The keys deploy/.env.deploy.example lists. WORDGAMES_CONTAINER is OPTIONAL
+# (review finding N3): the authoritative container name lives in
+# remote-deploy.conf ON UNRAID; deploy.ps1 only REQUIRES the other three (see
+# test_deploy_ps1.py's test_container_env_key_is_optional_not_required). The
+# example keeps the key so users' local .env.deploy files stay valid.
+EXAMPLE_ENV_KEYS = (
     "WORDGAMES_SSH_TARGET",
     "WORDGAMES_SSH_KEY",
     "WORDGAMES_CONTAINER",
@@ -212,6 +217,8 @@ def test_opencode_deploy_command():
 
 
 def test_env_example_lists_all_four_keys():
+    """The example lists all four keys (WORDGAMES_CONTAINER stays for local
+    reference even though it is optional — N3)."""
     text = ENV_EXAMPLE.read_text(encoding="utf-8")
-    for key in REQUIRED_ENV_KEYS:
+    for key in EXAMPLE_ENV_KEYS:
         assert re.search(rf"^{key}=", text, re.MULTILINE), f"{key} missing from .env.deploy.example"

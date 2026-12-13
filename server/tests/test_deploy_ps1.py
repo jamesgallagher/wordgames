@@ -55,13 +55,29 @@ TEST_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4"
 TEST_DIGEST = "deadbeef" * 8  # 64 hex chars
 TEST_APK_SHA = hashlib.sha256(b"fake apk bytes for the dry-run test").hexdigest()
 
-# The canned verify JSON the ssh stub returns: a healthy server with NO
-# published release yet (version: null — the first-deploy case), so the dry run
-# exercises the full check path without any previous-release capture.
+# The PREVIOUS release the loopback server serves at /releases/wordgames-3.apk
+# (N5): step 4 of the dry run downloads it and cross-checks its sha256 against
+# the verify JSON's .version.sha256 — the bytes and the claimed sha must agree,
+# or the run fails. The old VERIFY_JSON carried version:null, so this download
+# path never ran in the dry-run test — which is how B2 (the -OutFile status
+# check) stayed hidden.
+PREVIOUS_APK_BYTES = b"previous published apk bytes for the dry-run test"
+PREVIOUS_APK_SHA = hashlib.sha256(PREVIOUS_APK_BYTES).hexdigest()
+PREVIOUS_VERSION = {
+    "version_code": 3,
+    "version_name": "0.3.0",
+    "file": "wordgames-3.apk",
+    "sha256": PREVIOUS_APK_SHA,
+    "size_bytes": len(PREVIOUS_APK_BYTES),
+}
+
+# The canned verify JSON the ssh stub returns: a healthy server WITH a
+# published release (version_code 3), so the dry run exercises the full check
+# path INCLUDING the step-4 previous-release download + sha cross-check (N5).
 VERIFY_JSON = json.dumps(
     {
         "health": {"status": "ok", "version": "1.0.0"},
-        "version": None,
+        "version": PREVIOUS_VERSION,
         "games": [
             {"key": "connections", "available": True,
              "endpoints": {"puzzle": "/svc/connections/v2/{date}.json"}},
@@ -114,9 +130,21 @@ echo stub-git: unsupported command %* >&2
 exit /b 1
 """
 
+# The gh stub answers BOTH shapes deploy.ps1 uses:
+#   * `gh run list --commit <sha> --json workflowName,status,conclusion`
+#     (the preflight HEAD CI-green check) -> the workflowName-shaped run list.
+#   * `gh run list --workflow server-image.yml --branch main --json headSha,...`
+#     (the N1 deployable-image resolution) -> the headSha-shaped run list.
+# The discriminator is the literal "--workflow" flag (the other call's JSON
+# field list contains "workflowName", never "--workflow").
 STUB_GH = """@echo off
 >> "%DEPLOY_STUB_LOG%" echo gh %*
-echo [{"workflowName":"tests","status":"completed","conclusion":"success"},{"workflowName":"privacy-check","status":"completed","conclusion":"success"},{"workflowName":"Server image","status":"completed","conclusion":"success"}]
+echo %*| findstr /i /c:"--workflow" >nul
+if %errorlevel%==0 (
+    echo [{"headSha":"%DEPLOY_STUB_SHA%","status":"completed","conclusion":"success"}]
+) else (
+    echo [{"workflowName":"tests","status":"completed","conclusion":"success"},{"workflowName":"privacy-check","status":"completed","conclusion":"success"},{"workflowName":"Server image","status":"completed","conclusion":"success"}]
+)
 exit /b 0
 """
 
@@ -179,6 +207,13 @@ def _lib_out(pwsh: str, tmp_path: Path, expr: str) -> str:
     return result.stdout.strip()
 
 
+def _ps_single_quote(value: str) -> str:
+    """A PowerShell single-quoted string literal for *value* (embedded ' doubled).
+    Single-quoted literals may span lines, so real multi-line tool output (the
+    apksigner fixture below) survives verbatim into the .ps1 body."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 # --- pure functions: version bump ---------------------------------------------------
 
 
@@ -226,18 +261,113 @@ def test_version_bump_rejects_non_numeric_name(tmp_path, pwsh):
 
 # --- pure functions: signing fingerprint ---------------------------------------------
 
+# The EXACT real output of `apksigner verify --print-certs` on this repo's
+# release APK with build-tools 36.0.0 (review finding B1 — the reviewer ran it
+# and pasted the result): the digest is BARE LOWERCASE HEX with NO colons, and
+# the label is "certificate SHA-256 digest:", not "SHA-256 fingerprint:". The
+# old grep could never match this, so step 3's fingerprint check could never
+# pass. These tests feed the real bytes, not an idealised fixture.
+REAL_APKSIGNER_OUTPUT = (
+    "Signer #1 certificate DN: CN=WordGames\r\n"
+    "Signer #1 certificate SHA-256 digest: "
+    "29765bdf3b73f969cdb33535d48e8ba7bec6d9bf62f346d5e8e41939aa1b7fee\r\n"
+)
+# The pinned colon-form constant (deploy.ps1 / DEPLOY.md) — the SAME
+# certificate as the bare-hex digest above.
+PINNED_FINGERPRINT = (
+    "29:76:5B:DF:3B:73:F9:69:CD:B3:35:35:D4:8E:8B:A7:BE:C6:D9:BF:"
+    "62:F3:46:D5:E8:E4:19:39:AA:1B:7F:EE"
+)
+
+
+def test_fingerprint_parse_real_apksigner_output(tmp_path, pwsh):
+    """B1 load-bearing: the parser extracts DN + digest from the REAL
+    build-tools 36.0.0 output, and the comparison accepts the bare-hex digest
+    against the pinned colon-form constant. Reverting either half (the parser
+    or the colon normalisation) fails this test."""
+    r = _lib_json(
+        pwsh, tmp_path,
+        "Parse-ApksignerCerts -Output " + _ps_single_quote(REAL_APKSIGNER_OUTPUT),
+    )
+    assert r["dn"] == "CN=WordGames"
+    assert r["fingerprint"] == (
+        "29765bdf3b73f969cdb33535d48e8ba7bec6d9bf62f346d5e8e41939aa1b7fee"
+    )
+    # The parsed (no-colon) digest vs the pinned (colon-form) constant: match.
+    assert _lib_out(
+        pwsh, tmp_path,
+        "Compare-SigningFingerprint -Actual " + _ps_single_quote(r["fingerprint"])
+        + " -Expected " + _ps_single_quote(PINNED_FINGERPRINT),
+    ) == "match"
+
+
+def test_fingerprint_real_output_wrong_digest_mismatches(tmp_path, pwsh):
+    """B1: a different certificate digest parsed from the same real output
+    shape is 'mismatch' — never a pass."""
+    wrong = (
+        "Signer #1 certificate DN: CN=WordGames\n"
+        "Signer #1 certificate SHA-256 digest: "
+        "00005bdf3b73f969cdb33535d48e8ba7bec6d9bf62f346d5e8e41939aa1b7fee\n"
+    )
+    r = _lib_json(pwsh, tmp_path, "Parse-ApksignerCerts -Output " + _ps_single_quote(wrong))
+    assert _lib_out(
+        pwsh, tmp_path,
+        "Compare-SigningFingerprint -Actual " + _ps_single_quote(r["fingerprint"])
+        + " -Expected " + _ps_single_quote(PINNED_FINGERPRINT),
+    ) == "mismatch"
+
+
+def test_fingerprint_missing_line_is_missing(tmp_path, pwsh):
+    """B1: output without the digest line (unsigned / unreadable cert) parses
+    to a null fingerprint -> 'missing', never a pass."""
+    no_digest = "Signer #1 certificate DN: CN=WordGames\n"
+    r = _lib_json(pwsh, tmp_path, "Parse-ApksignerCerts -Output " + _ps_single_quote(no_digest))
+    assert r["fingerprint"] is None
+    assert _lib_out(
+        pwsh, tmp_path,
+        "Compare-SigningFingerprint -Actual $null -Expected "
+        + _ps_single_quote(PINNED_FINGERPRINT),
+    ) == "missing"
+
+
+def test_fingerprint_colon_and_no_colon_forms_equivalent(tmp_path, pwsh):
+    """B1: the comparison is robust to EITHER value form — colon-form vs
+    bare-hex, either direction, any case/spacing — same certificate."""
+    bare = "29765bdf3b73f969cdb33535d48e8ba7bec6d9bf62f346d5e8e41939aa1b7fee"
+    # bare actual vs colon expected
+    assert _lib_out(
+        pwsh, tmp_path,
+        "Compare-SigningFingerprint -Actual " + _ps_single_quote(bare)
+        + " -Expected " + _ps_single_quote(PINNED_FINGERPRINT),
+    ) == "match"
+    # colon actual vs bare expected
+    assert _lib_out(
+        pwsh, tmp_path,
+        "Compare-SigningFingerprint -Actual " + _ps_single_quote(PINNED_FINGERPRINT)
+        + " -Expected " + _ps_single_quote(bare),
+    ) == "match"
+    # upper-case bare vs colon expected
+    assert _lib_out(
+        pwsh, tmp_path,
+        "Compare-SigningFingerprint -Actual " + _ps_single_quote(bare.upper())
+        + " -Expected " + _ps_single_quote(PINNED_FINGERPRINT),
+    ) == "match"
+
 
 def test_fingerprint_match_and_mismatch(tmp_path, pwsh):
-    expected = "29:76:5B:DF:3B:73:F9:69:CD:B3:35:35:D4:8E:8B:A7:BE:C6:D9:BF:62:F3:46:D5:E8:E4:19:39:AA:1B:7F:EE"
+    expected = PINNED_FINGERPRINT
     assert _lib_out(pwsh, tmp_path,
-                    f"Compare-SigningFingerprint -Actual '{expected}' -Expected '{expected}'") == "match"
+                    "Compare-SigningFingerprint -Actual " + _ps_single_quote(expected)
+                    + " -Expected " + _ps_single_quote(expected)) == "match"
     # Case/whitespace differences are the SAME certificate.
     spaced = expected.replace(":", ": ").lower()
     assert _lib_out(pwsh, tmp_path,
-                    f"Compare-SigningFingerprint -Actual '{spaced}' -Expected '{expected}'") == "match"
+                    "Compare-SigningFingerprint -Actual " + _ps_single_quote(spaced)
+                    + " -Expected " + _ps_single_quote(expected)) == "match"
     other = "00" + expected[2:]
     assert _lib_out(pwsh, tmp_path,
-                    f"Compare-SigningFingerprint -Actual '{other}' -Expected '{expected}'") == "mismatch"
+                    "Compare-SigningFingerprint -Actual " + _ps_single_quote(other)
+                    + " -Expected " + _ps_single_quote(expected)) == "mismatch"
 
 
 def test_fingerprint_missing(tmp_path, pwsh):
@@ -246,6 +376,126 @@ def test_fingerprint_missing(tmp_path, pwsh):
     assert _lib_out(pwsh, tmp_path, "Compare-SigningFingerprint -Actual '' -Expected 'x'") == "missing"
     assert _lib_out(pwsh, tmp_path, "Compare-SigningFingerprint -Actual $null -Expected 'x'") == "missing"
     assert _lib_out(pwsh, tmp_path, "Compare-SigningFingerprint -Actual '   ' -Expected 'x'") == "missing"
+
+
+# --- pure functions: server-image tag resolution (N1) -----------------------------------
+
+
+def _runs_json(*runs: dict) -> str:
+    """A PowerShell expression building the gh-run object array (newest first,
+    exactly as `gh run list --json headSha,conclusion,status` returns it)."""
+    items = ", ".join(
+        "[pscustomobject]@{headSha=%s; status=%s; conclusion=%s}"
+        % (_ps_single_quote(r.get("headSha") or ""), _ps_single_quote(r.get("status") or ""),
+           _ps_single_quote(r.get("conclusion") or ""))
+        for r in runs
+    )
+    return "@(" + items + ")"
+
+
+def test_server_sha_resolution_newest_success_wins(tmp_path, pwsh):
+    """N1: gh lists runs NEWEST-FIRST; the deployable tag is the headSha of the
+    newest COMPLETED/SUCCESS run — a newer failed/in-progress run above it is
+    skipped, and older successes below it lose."""
+    expr = (
+        "Resolve-DeployableServerSha -Runs "
+        + _runs_json(
+            {"headSha": "f" * 40, "status": "completed", "conclusion": "failure"},
+            {"headSha": "e" * 40, "status": "in_progress", "conclusion": ""},
+            {"headSha": "d" * 40, "status": "completed", "conclusion": "success"},
+            {"headSha": "c" * 40, "status": "completed", "conclusion": "success"},
+        )
+    )
+    assert _lib_out(pwsh, tmp_path, expr) == "d" * 40
+
+
+def test_server_sha_resolution_newest_success_first(tmp_path, pwsh):
+    """The common case: the newest run succeeded — its headSha is the tag."""
+    expr = (
+        "Resolve-DeployableServerSha -Runs "
+        + _runs_json(
+            {"headSha": "b" * 40, "status": "completed", "conclusion": "success"},
+            {"headSha": "a" * 40, "status": "completed", "conclusion": "success"},
+        )
+    )
+    assert _lib_out(pwsh, tmp_path, expr) == "b" * 40
+
+
+def test_server_sha_resolution_no_success_is_null(tmp_path, pwsh):
+    """N1: no successful server-image run -> $null (the caller throws a clear
+    failure; deploying an un-built tag must be impossible)."""
+    expr = (
+        "Resolve-DeployableServerSha -Runs "
+        + _runs_json(
+            {"headSha": "f" * 40, "status": "completed", "conclusion": "failure"},
+            {"headSha": "e" * 40, "status": "queued", "conclusion": ""},
+        )
+    )
+    r = _lib_json(pwsh, tmp_path, expr)
+    assert r is None
+
+
+def test_server_sha_resolution_empty_list_is_null(tmp_path, pwsh):
+    expr = "Resolve-DeployableServerSha -Runs @()"
+    assert _lib_json(pwsh, tmp_path, expr) is None
+
+
+# --- pure functions: tolerant served-version parse (N2) ----------------------------------
+
+
+def test_served_version_code_ok_json(tmp_path, pwsh):
+    """N2: a healthy verify JSON with a published release -> its version_code."""
+    expr = (
+        "Get-ServedVersionCode -VerifyJson (ConvertFrom-Json "
+        + _ps_single_quote('{"ok": true, "version": {"version_code": 3, "file": "wordgames-3.apk"}}')
+        + ")"
+    )
+    assert _lib_out(pwsh, tmp_path, expr) == "3"
+
+
+def test_served_version_code_not_ok_json(tmp_path, pwsh):
+    """N2: verify exits 1 on a not-ok day BUT still prints the JSON (the
+    forced command assembles it before exiting) — the served code is read the
+    same way; only the hard gates (step 7/8) care about ok."""
+    expr = (
+        "Get-ServedVersionCode -VerifyJson (ConvertFrom-Json "
+        + _ps_single_quote('{"ok": false, "version": {"version_code": 7}}')
+        + ")"
+    )
+    assert _lib_out(pwsh, tmp_path, expr) == "7"
+
+
+def test_served_version_code_null_or_absent_version(tmp_path, pwsh):
+    """N2: .version null (first deploy) or absent, or the probe returned
+    nothing parseable ($null) -> -1, never a crash."""
+    expr_null = (
+        "Get-ServedVersionCode -VerifyJson (ConvertFrom-Json "
+        + _ps_single_quote('{"ok": true, "version": null}')
+        + ")"
+    )
+    assert _lib_out(pwsh, tmp_path, expr_null) == "-1"
+    expr_absent = (
+        "Get-ServedVersionCode -VerifyJson (ConvertFrom-Json "
+        + _ps_single_quote('{"ok": true}')
+        + ")"
+    )
+    assert _lib_out(pwsh, tmp_path, expr_absent) == "-1"
+    assert _lib_out(pwsh, tmp_path, "Get-ServedVersionCode -VerifyJson $null") == "-1"
+
+
+# --- pure functions: LF-joined deploy-log content (N6) ------------------------------------
+
+
+def test_join_lf_lines_is_lf_only(tmp_path, pwsh):
+    """N6: the step-10 rewrite joins with EXPLICIT LF — no CR anywhere — so
+    DEPLOY.md (not in .gitattributes' eol=lf list) cannot churn to CRLF."""
+    expr = "Join-LfLines -Lines @('line one', 'line two', 'line three')"
+    out = _lib_out(pwsh, tmp_path, expr)
+    assert "\r" not in out
+    assert out == "line one\nline two\nline three"
+    # empty input -> empty string (never throws)
+    assert _lib_out(pwsh, tmp_path, "Join-LfLines -Lines @()") == ""
+    assert _lib_out(pwsh, tmp_path, "Join-LfLines -Lines $null") == ""
 
 
 # --- pure functions: BuildConfig placeholder detection --------------------------------
@@ -421,8 +671,44 @@ def test_scripts_contain_no_private_address():
 
 def test_scripts_reference_env_contract():
     deploy_ps1, _ = _read_scripts()
-    for key in ("WORDGAMES_SSH_TARGET", "WORDGAMES_SSH_KEY", "WORDGAMES_CONTAINER", "WORDGAMES_PUBLIC_URL"):
+    for key in ("WORDGAMES_SSH_TARGET", "WORDGAMES_SSH_KEY", "WORDGAMES_PUBLIC_URL"):
         assert key in deploy_ps1, f"deploy.ps1 does not reference {key}"
+
+
+def test_container_env_key_is_optional_not_required():
+    """N3: WORDGAMES_CONTAINER is informational only — the authoritative
+    container name lives in remote-deploy.conf ON UNRAID. deploy.ps1 must NOT
+    list it as required (a missing/stale build-box value must never block a
+    deploy over dead config)."""
+    deploy_ps1, _ = _read_scripts()
+    m = re.search(r"\$RequiredEnvKeys\s*=\s*@\(([^)]*)\)", deploy_ps1)
+    assert m, "deploy.ps1 has no $RequiredEnvKeys list"
+    assert "WORDGAMES_CONTAINER" not in m.group(1), (
+        "WORDGAMES_CONTAINER must stay OUT of the required-keys list (N3)"
+    )
+    # The three real required keys are still enforced.
+    for key in ("WORDGAMES_SSH_TARGET", "WORDGAMES_SSH_KEY", "WORDGAMES_PUBLIC_URL"):
+        assert key in m.group(1)
+
+
+def test_step3_uses_the_apksigner_parser():
+    """B1 static anchor: step 3 parses the certificate output through
+    Parse-ApksignerCerts — the old grep for the literal label
+    'SHA-256 fingerprint:' could never match build-tools 36.0.0's real
+    'certificate SHA-256 digest:' output."""
+    deploy_ps1, _ = _read_scripts()
+    assert "Parse-ApksignerCerts" in deploy_ps1
+    assert "Select-String -Pattern 'SHA-256 fingerprint:'" not in deploy_ps1
+
+
+def test_step10_writes_deploy_md_with_lf():
+    """N6 static anchor: step 10 rewrites DEPLOY.md with Join-LfLines +
+    WriteAllText (explicit LF), never Set-Content (platform CRLF on the
+    Windows build box would churn the whole file)."""
+    deploy_ps1, _ = _read_scripts()
+    assert "Join-LfLines" in deploy_ps1
+    assert "[System.IO.File]::WriteAllText($deployMd" in deploy_ps1
+    assert "Set-Content -LiteralPath $deployMd" not in deploy_ps1
 
 
 def test_scripts_never_bypass_privacy_hook():
@@ -469,18 +755,21 @@ def test_lib_has_no_side_effects_at_dot_source(pwsh, tmp_path):
 
 
 class _StubHandler(http.server.BaseHTTPRequestHandler):
-    """Loopback stand-in for Cloudflare + the public app (step-8 GETs only)."""
+    """Loopback stand-in for Cloudflare + the public app: the step-8 read-only
+    GETs AND the step-4 previous-release APK download (N5 — the download path
+    the old version:null fixture never exercised)."""
 
     def do_GET(self):  # noqa: N802
         if self.path == "/api/app/version":
-            body = json.dumps({
-                "version_code": 3, "version_name": "0.3.0",
-                "file": "wordgames-3.apk", "sha256": TEST_APK_SHA, "size_bytes": 123,
-            }).encode()
+            body = json.dumps(PREVIOUS_VERSION).encode()
             self._send(200, "application/json", body)
         elif self.path == "/api/games":
             body = json.dumps({"games": []}).encode()
             self._send(200, "application/json", body)
+        elif self.path == "/releases/" + PREVIOUS_VERSION["file"]:
+            # The currently published APK: step 4 downloads it and cross-checks
+            # the sha256 against the verify JSON's .version.sha256.
+            self._send(200, "application/octet-stream", PREVIOUS_APK_BYTES)
         elif self.path == "/admin":
             # Cloudflare Access blocks the admin page: 403 (never the app's page).
             self._send(403, "text/plain", b"blocked")
@@ -504,6 +793,72 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _run_dry_run(tmp_path: Path, pwsh: str, verify_json: str):
+    """Set up the temp-tree dry-run world and run deploy.ps1 -DryRun against
+    it. Returns (CompletedProcess, stub_log_path). *verify_json* is the canned
+    verify JSON the ssh stub answers with — the mismatch test swaps in a
+    version whose sha256 disagrees with the served bytes (N5).
+
+    TEMP/TMP point INSIDE tmp_path so the script's step-4 rollback temp dir
+    (built from [IO.Path]::GetTempPath()) stays inside the test tree."""
+    deploy = tmp_path / "deploy"
+    deploy.mkdir()
+    shutil.copyfile(SCRIPT_SOURCE, deploy / "deploy.ps1")
+    shutil.copyfile(LIB_SOURCE, deploy / "deploy-lib.ps1")
+
+    app = tmp_path / "android" / "app"
+    app.mkdir(parents=True)
+    (app / "build.gradle.kts").write_text(TEMP_GRADLE_KTS, encoding="utf-8")
+
+    # .privacy-terms: Test-Path only in the script — the stub file just needs to
+    # EXIST. Placeholder content, never real terms.
+    (tmp_path / ".privacy-terms").write_text("# placeholder terms for tests\n", encoding="utf-8")
+
+    port = _free_port()
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), _StubHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        public_url = f"http://127.0.0.1:{port}"
+        key_path = tmp_path / "fake_deploy_key"
+        key_path.write_text("not a real key — stub boundary only\n", encoding="utf-8")
+        (deploy / ".env.deploy").write_text(
+            "# test env — placeholder values only\n"
+            f"WORDGAMES_SSH_TARGET={FAKE_SSH_TARGET}\n"
+            f"WORDGAMES_SSH_KEY={key_path}\n"
+            "WORDGAMES_CONTAINER=wordgames\n"  # optional key (N3): present is fine
+            f"WORDGAMES_PUBLIC_URL={public_url}\n",
+            encoding="utf-8",
+        )
+
+        # --- stub shims ------------------------------------------------------------
+        stub_dir = tmp_path / "stub"
+        stub_dir.mkdir()
+        stub_log = tmp_path / "stub-calls.log"
+        for name, content in (("git.bat", STUB_GIT), ("gh.bat", STUB_GH), ("ssh.bat", STUB_SSH)):
+            (stub_dir / name).write_bytes(content.replace("\n", "\r\n").encode("utf-8"))
+
+        temp_dir = tmp_path / "temp"
+        temp_dir.mkdir()
+        env = dict(os.environ)
+        env["PATH"] = str(stub_dir) + os.pathsep + env["PATH"]
+        env["TEMP"] = str(temp_dir)
+        env["TMP"] = str(temp_dir)
+        env["DEPLOY_STUB_LOG"] = str(stub_log)
+        env["DEPLOY_STUB_SHA"] = TEST_SHA
+        env["DEPLOY_STUB_DIGEST"] = TEST_DIGEST
+        env["DEPLOY_STUB_VERIFY_JSON"] = verify_json
+
+        result = subprocess.run(
+            [pwsh, "-File", str(deploy / "deploy.ps1"), "-DryRun"],
+            capture_output=True, text=True, cwd=str(tmp_path), env=env, timeout=120,
+        )
+        return result, stub_log
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
 @pytest.mark.skipif(
     sys.platform != "win32",
     reason=(
@@ -520,67 +875,19 @@ def test_dry_run_checks_everything_and_changes_nothing(tmp_path, pwsh):
     test_publish_apk.py). git/gh/ssh are external-boundary stubs (D26); the
     deploy logic under test is the real, unmodified script bytes. A loopback
     HTTP server stands in for Cloudflare so no live network is touched.
-    """
-    # --- temp tree ----------------------------------------------------------------
-    deploy = tmp_path / "deploy"
-    deploy.mkdir()
-    shutil.copyfile(SCRIPT_SOURCE, deploy / "deploy.ps1")
-    shutil.copyfile(LIB_SOURCE, deploy / "deploy-lib.ps1")
 
-    app = tmp_path / "android" / "app"
-    app.mkdir(parents=True)
-    (app / "build.gradle.kts").write_text(TEMP_GRADLE_KTS, encoding="utf-8")
-
-    # .privacy-terms: Test-Path only in the script — the stub file just needs to
-    # EXIST. Placeholder content, never real terms.
-    (tmp_path / ".privacy-terms").write_text("# placeholder terms for tests\n", encoding="utf-8")
-
-    # Fake env file — test values only (never real ones). The public URL is the
-    # loopback stub server; the example.com placeholder would be rejected by the
-    # script's own fail-closed check, which is itself proven by the static tests.
-    port = _free_port()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), _StubHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        public_url = f"http://127.0.0.1:{port}"
-        key_path = tmp_path / "fake_deploy_key"
-        key_path.write_text("not a real key — stub boundary only\n", encoding="utf-8")
-        (deploy / ".env.deploy").write_text(
-            "# test env — placeholder values only\n"
-            f"WORDGAMES_SSH_TARGET={FAKE_SSH_TARGET}\n"
-            f"WORDGAMES_SSH_KEY={key_path}\n"
-            "WORDGAMES_CONTAINER=wordgames\n"
-            f"WORDGAMES_PUBLIC_URL={public_url}\n",
-            encoding="utf-8",
-        )
-
-        # --- stub shims ------------------------------------------------------------
-        stub_dir = tmp_path / "stub"
-        stub_dir.mkdir()
-        stub_log = tmp_path / "stub-calls.log"
-        for name, content in (("git.bat", STUB_GIT), ("gh.bat", STUB_GH), ("ssh.bat", STUB_SSH)):
-            (stub_dir / name).write_bytes(content.replace("\n", "\r\n").encode("utf-8"))
-
-        env = dict(os.environ)
-        env["PATH"] = str(stub_dir) + os.pathsep + env["PATH"]
-        env["DEPLOY_STUB_LOG"] = str(stub_log)
-        env["DEPLOY_STUB_SHA"] = TEST_SHA
-        env["DEPLOY_STUB_DIGEST"] = TEST_DIGEST
-        env["DEPLOY_STUB_VERIFY_JSON"] = VERIFY_JSON
-
-        result = subprocess.run(
-            [pwsh, "-File", str(deploy / "deploy.ps1"), "-DryRun"],
-            capture_output=True, text=True, cwd=str(tmp_path), env=env, timeout=120,
-        )
-    finally:
-        server.shutdown()
-        thread.join(timeout=5)
+    N5: the verify JSON carries a REAL published release (version_code 3), so
+    step 4's previous-release download + sha256 cross-check actually runs —
+    the old version:null JSON hid that path (and with it B2)."""
+    result, stub_log = _run_dry_run(tmp_path, pwsh, VERIFY_JSON)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "DRY RUN PASSED" in result.stdout
-    # The computed version is reported: gradle 0.4.0/4 + served null -> 0.4.1/5.
+    # The computed version is reported: gradle 0.4.0/4 + served 3 -> 0.4.1/5.
     assert "0.4.1" in result.stdout
+    # N5: step 4 captured the previous release — downloaded it from the public
+    # URL and cross-checked its sha256 against the manifest.
+    assert "previous release captured: wordgames-3.apk" in result.stdout
 
     # --- the stub call log: read-only verbs only ------------------------------------
     assert stub_log.exists(), "the external-command stubs were never called"
@@ -600,3 +907,28 @@ def test_dry_run_checks_everything_and_changes_nothing(tmp_path, pwsh):
     git_lines = [l for l in stub_log.read_text(encoding="utf-8").splitlines() if l.startswith("git ")]
     for line in git_lines:
         assert not any(v in line for v in ("commit", "tag", "push", "add")), line
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason=(
+        "deploy.ps1 is a Windows build-box orchestrator (D24/C2): it drives "
+        "gradlew.bat and the Windows ssh client; the stub shims are batch files"
+    ),
+)
+def test_dry_run_previous_release_sha_mismatch_fails(tmp_path, pwsh):
+    """N5: when the downloaded APK's sha256 disagrees with the manifest the
+    verify JSON claims, step 4 must FAIL the run — a corrupt rollback copy is
+    never captured. This exercises the real download path (the old
+    version:null fixture never did, which is how B2 hid)."""
+    wrong = json.loads(VERIFY_JSON)
+    wrong["version"] = dict(wrong["version"], sha256="0" * 64)  # served bytes disagree
+    result, _ = _run_dry_run(tmp_path, pwsh, json.dumps(wrong))
+
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "DEPLOY FAILED at step 4" in combined
+    assert "sha256" in combined
+    # The URL must never leak into the failure message (privacy rules).
+    assert "127.0.0.1" not in combined
+

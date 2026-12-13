@@ -13,11 +13,18 @@ the APK (for ``publish``) arrives on stdin.
 External boundaries are stubbed or served for real (AGENTS.md D26 — mock only
 external boundaries):
 
-* ``docker``, ``sqlite3`` and ``jq`` are stub scripts in a temp bin dir. They
-  log every invocation (tab-separated) and emit canned output; ``docker
-  inspect`` returns a realistic inspect fixture and the ``jq`` stub delegates to
-  the Python running pytest (``WORDGAMES_TEST_PYTHON`` = ``sys.executable``)
-  and faithfully implements the script's jq programs against the fixture.
+* ``docker`` and ``sqlite3`` are stub scripts in a temp bin dir. They log every
+  invocation (tab-separated) and emit canned output; ``docker inspect`` returns
+  a realistic inspect fixture (the live container's shape, incl. the real
+  ``HostConfig.RestartPolicy`` nesting — review finding B3).
+* ``jq`` is NOT stubbed: the tests run the REAL jq binary (preinstalled on the
+  Ubuntu CI runner; the system PATH stays available while the stub dir is
+  prepended for the docker/sqlite3 stubs). Mocking the script's own jq programs
+  with a Python reimplementation was a D26 violation (review finding B4) — it
+  hid B3, because the stand-in pattern-matched filter text instead of
+  executing the committed filters against the fixture. The committed
+  ``CONFIG_FILTER``/``IMAGE_FILTER``/``REGISTRY_FILTER``/``ASSEMBLY_FILTER``
+  now execute for real, and the assertions below check their real outputs.
 * ``curl`` is NOT stubbed: a real local HTTP server serves the canned
   endpoints and ``HEALTH_URL`` points at it — the real curl (present on the CI
   runner and Unraid) hits it. ``sha256sum`` is likewise the real tool; the
@@ -25,12 +32,6 @@ external boundaries):
 
 The script's own logic — argv construction, ordering, secret handling, exit
 codes, JSON assembly — is the real, unmodified committed bytes.
-
-NOTE for the reviewer: the jq programs are not run against a real ``jq``
-binary here (none ships on Windows); the exact ``docker inspect`` field paths
-(especially the restart-policy nesting) should be confirmed against a live
-``docker inspect`` — the script hedges the restart path with a
-``Restart.Name // Restart.Policy.Name`` fallback.
 
 The ``backup`` fallback branch (no host sqlite3) is pinned with a PATH that
 contains the docker stub but no sqlite3, so the branch is deterministic.
@@ -68,9 +69,14 @@ pytestmark = pytest.mark.skipif(
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "deploy" / "unraid" / "remote-deploy.sh"
 
-# A realistic inspect fixture (the live container's shape, verified 2026-12-13).
-# The revision label is the current public commit; the update/rollback tests
-# deploy/restore a DIFFERENT sha and assert the revision label tracks it.
+# A realistic inspect fixture (the live container's shape, verified 2026-12-13
+# and against the Docker Engine API reference — review finding B3): the restart
+# policy lives at HostConfig.RestartPolicy{Name, MaximumRetryCount} — NOT a
+# "Restart" key, which the old fixture copied from the script's own wrong path
+# (that is how B3 slipped through the suite). The revision label is the current
+# public commit; the update/rollback tests deploy/restore a DIFFERENT sha and
+# assert the revision label tracks it. Cmd is present as on a real inspect but
+# is deliberately NOT captured (the image supplies it).
 INSPECT_REVISION = "e46d2cb1336d3ec0dfa69eae49617034f5fdeacf"
 INSPECT_IMAGE = "ghcr.io/jamesgallagher/wordgames-server:latest"
 INSPECT_DIGEST = "ghcr.io/jamesgallagher/wordgames-server@sha256:" + "a" * 64
@@ -92,6 +98,7 @@ INSPECT_FIXTURE = {
             "ADMIN_EMAIL=admin@example.com",
             "SCHEDULER_ENABLED=true",
         ],
+        "Cmd": ["/usr/local/bin/python", "-m", "uvicorn", "app.main:app"],
         "Labels": {
             "net.unraid.docker.managed": "dockerman",
             "org.opencontainers.image.revision": INSPECT_REVISION,
@@ -106,7 +113,7 @@ INSPECT_FIXTURE = {
             "/mnt/user/appdata/wordgames/releases:/releases",
         ],
         "PortBindings": {"8080/tcp": [{"HostIp": "", "HostPort": "8087"}]},
-        "Restart": {"Name": "unless-stopped", "MaximumRetryCount": 0},
+        "RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0},
         "NetworkMode": "bridge",
     },
     "RepoDigests": [INSPECT_DIGEST],
@@ -165,9 +172,16 @@ case "$verb" in
     cat "$DOCKER_INSPECT_FIXTURE"
     ;;
   cp)
-    # docker cp <container>:<src> <dest>: create the dest so the backup exists.
+    # docker cp <container>:<src> <dest>. DOCKER_CP_FAIL emulates a FAILED copy
+    # (non-zero exit, no dest file) so the backup copy-verification branch (N4)
+    # is testable. On success the dest gets NON-EMPTY content: a real docker cp
+    # copies the container's backup bytes, and remote-deploy.sh's backup verb
+    # verifies the copy exists and is non-empty before reporting a name.
+    if [ -n "${DOCKER_CP_FAIL:-}" ]; then
+      exit 1
+    fi
     dest="$2"
-    [ -n "$dest" ] && : > "$dest"
+    [ -n "$dest" ] && printf '%s' "${DOCKER_CP_CONTENT:-container-backup-bytes}" > "$dest"
     ;;
   exec)
     # Emulate the container CLI's output + exit code so scrape-all propagation
@@ -185,114 +199,21 @@ SQLITE3_STUB = """#!/bin/sh
   for a in "$@"; do printf '\\t%s' "$a"; done
   printf '\\n'
 } >> "$STUB_LOG"
-# Emulate `sqlite3 <db> ".backup '<dest>'"` with a real copy.
+# Emulate `sqlite3 <db> ".backup '<dest>'"` with a real copy. Knobs (N4):
+# SQLITE3_FAIL_EXIT emulates sqlite3 exiting non-zero with no copy made;
+# SQLITE3_NO_COPY emulates sqlite3 exiting 0 but leaving no file behind — both
+# must make remote-deploy.sh's backup verb fail loudly without a backup name.
+if [ -n "${SQLITE3_FAIL_EXIT:-}" ]; then
+  exit 1
+fi
 db="$1"
 arg="$2"
 dest=$(printf '%s' "$arg" | sed "s/^\\.backup '\\(.*\\)'$/\\1/")
-if [ -n "$dest" ] && [ -f "$db" ]; then
+if [ -z "${SQLITE3_NO_COPY:-}" ] && [ -n "$dest" ] && [ -f "$db" ]; then
   cp "$db" "$dest"
 fi
 exit 0
 """
-
-JQ_STUB = """#!/bin/sh
-exec "$WORDGAMES_TEST_PYTHON" "$WORDGAMES_TEST_JQ_IMPL" "$@"
-"""
-
-JQ_IMPL = '''\
-import json
-import sys
-
-
-def _parse_args(argv):
-    null_input = False
-    named = {}
-    filt = None
-    i = 0
-    while i < len(argv):
-        a = argv[i]
-        if a in ("-r", "--raw-output"):
-            pass
-        elif a in ("-n", "--null-input"):
-            null_input = True
-        elif a in ("--arg", "--argjson"):
-            name = argv[i + 1]
-            value = argv[i + 2]
-            named[name] = value if a == "--arg" else json.loads(value)
-            i += 2
-        elif a.startswith("-") and a != "-" and filt is None:
-            pass
-        else:
-            filt = a
-        i += 1
-    return null_input, named, filt
-
-
-def main():
-    null_input, named, filt = _parse_args(sys.argv[1:])
-    filt = filt or ""
-
-    if null_input and "health:" in filt:
-        print(json.dumps({
-            "health": named.get("health"),
-            "version": named.get("version"),
-            "games": named.get("games"),
-            "puzzle_day": named.get("puzzle_day"),
-            "checks": named.get("checks"),
-            "ok": named.get("ok"),
-        }))
-        return
-
-    data = sys.stdin.read()
-    obj = json.loads(data) if data.strip() else None
-
-    if filt == ".date":
-        d = (obj or {}).get("date")
-        print("null" if d is None else d)
-    elif ".games[]" in filt:
-        for game in (obj or {}).get("games", []):
-            key = game.get("key")
-            puzzle = (game.get("endpoints") or {}).get("puzzle", "")
-            print(f"{key}\\t{puzzle.replace(chr(123) + 'date' + chr(125), 'today')}")
-    elif "RepoDigests" in filt:
-        c = obj[0]
-        config = c.get("Config") or {}
-        digests = c.get("RepoDigests") or []
-        digest = digests[0] if digests else (c.get("Image") or "missing")
-        labels = config.get("Labels") or {}
-        revision = labels.get("org.opencontainers.image.revision") or "missing"
-        print(f"image={config.get('Image')}")
-        print(f"digest={digest}")
-        print(f"revision={revision}")
-    elif "HostConfig.Binds" in filt:
-        c = obj[0]
-        config = c.get("Config") or {}
-        host = c.get("HostConfig") or {}
-        for e in config.get("Env") or []:
-            print(f"env={e}")
-        for b in host.get("Binds") or []:
-            print(f"bind={b}")
-        for key, bindings in (host.get("PortBindings") or {}).items():
-            cp = key.split("/")[0]
-            for binding in bindings or []:
-                print(f"port={binding.get('HostPort')}:{cp}")
-        restart = host.get("Restart") or {}
-        rname = restart.get("Name") or (restart.get("Policy") or {}).get("Name")
-        if rname:
-            print(f"restart={rname}")
-        network = host.get("NetworkMode")
-        if network:
-            print(f"network={network}")
-        user = config.get("User")
-        if user:
-            print(f"user={user}")
-        for k, v in (config.get("Labels") or {}).items():
-            print(f"label={k}={v}")
-
-
-if __name__ == "__main__":
-    main()
-'''
 
 
 def _find_bash() -> str | None:
@@ -315,21 +236,20 @@ def bash() -> str:
 
 @pytest.fixture(scope="module")
 def stub_bin(tmp_path_factory) -> Path:
-    """A bin dir with the docker/sqlite3/jq stubs + the jq implementation.
-    Prepended to PATH so they win over host tools. curl/sha256sum are NOT
-    stubbed (a local HTTP server and hashlib stand in — see the module
-    docstring)."""
+    """A bin dir with the docker/sqlite3 stubs. Prepended to PATH so they win
+    over host tools; the REAL jq, curl and sha256sum resolve from the system
+    PATH that stays available (jq is preinstalled on the Ubuntu CI runner —
+    stubbing jq with a Python reimplementation was a D26 violation, review
+    finding B4: it never executed the committed jq filters, which is how the
+    restart-policy bug B3 slipped through)."""
     bin_dir = tmp_path_factory.mktemp("rd-bin")
     for name, content in (
         ("docker", DOCKER_STUB),
         ("sqlite3", SQLITE3_STUB),
-        ("jq", JQ_STUB),
     ):
         p = bin_dir / name
         p.write_bytes(content.encode("utf-8"))  # LF, no translation
         os.chmod(p, 0o755)
-    impl = bin_dir / "jq_impl.py"
-    impl.write_bytes(JQ_IMPL.encode("utf-8"))
     return bin_dir
 
 
@@ -428,8 +348,6 @@ def _run(
         env["STUB_LOG"] = str(log_path)
     if fixture_path is not None:
         env["DOCKER_INSPECT_FIXTURE"] = str(fixture_path)
-    env.setdefault("WORDGAMES_TEST_PYTHON", sys.executable)
-    env.setdefault("WORDGAMES_TEST_JQ_IMPL", str(stub_bin / "jq_impl.py"))
     # The real curl must reach the local stub server directly, never a system
     # proxy (harmless when none is set).
     env["NO_PROXY"] = "127.0.0.1,localhost"
@@ -545,7 +463,10 @@ def test_update_sequence_and_preserved_config(bash, stub_bin, tmp_path, stub_ser
     assert "-d" in args
     assert "--name" in args and "wordgames" in args
     assert f"{IMAGE_REPO}:{NEW_SHA}" in args
-    # preserved user / restart / network
+    # preserved user / restart / network. The restart assertion is LOAD-BEARING
+    # for B3: it is derived by the REAL jq from HostConfig.RestartPolicy.Name —
+    # reverting the filter fix (the non-existent HostConfig.Restart path) drops
+    # --restart entirely and this test fails.
     assert "--user" in args and "1000:1000" in args
     assert "--restart" in args and "unless-stopped" in args
     assert "--network" in args and "bridge" in args
@@ -575,6 +496,52 @@ def test_update_sequence_and_preserved_config(bash, stub_bin, tmp_path, stub_ser
     assert SECRET_SMTP not in combined
     assert f"JWT_SECRET={SECRET_JWT}" in args
     assert f"SMTP_PASS={SECRET_SMTP}" in args
+
+
+def test_update_preserves_on_failure_restart_with_retry_count(
+    bash, stub_bin, tmp_path, stub_server
+):
+    """B3: Docker's real inspect schema is HostConfig.RestartPolicy{Name,
+    MaximumRetryCount}. The REAL jq (not a stand-in) runs the committed
+    CONFIG_FILTER: on-failure with MaximumRetryCount > 0 must reach docker run
+    as --restart on-failure:<count>; a zero count keeps the bare policy name.
+    Reverting the filter fix (reading the non-existent HostConfig.Restart)
+    drops the restart line entirely and this test fails."""
+    app_dir = _appdata(tmp_path)
+
+    # Case 1: on-failure with a retry count -> on-failure:5
+    log = tmp_path / "stub.log"
+    of = json.loads(json.dumps(INSPECT_FIXTURE))
+    of[0]["HostConfig"]["RestartPolicy"] = {"Name": "on-failure", "MaximumRetryCount": 5}
+    fixture = tmp_path / "inspect-onfailure.json"
+    fixture.write_text(json.dumps([of]), encoding="utf-8")
+    result = _run(
+        bash, stub_bin, f"update {NEW_SHA}",
+        app_dir=app_dir, log_path=log, fixture_path=fixture,
+        env_overrides={"HEALTH_URL": _health_url(stub_server)},
+    )
+    assert result.returncode == 0, result.stderr
+    run = next(c for c in _docker_calls(log) if c[1] == "run")
+    args = run[2:]
+    assert "--restart" in args, f"restart policy lost: {args}"
+    assert args[args.index("--restart") + 1] == "on-failure:5"
+
+    # Case 2: on-failure with zero retries -> bare policy name (docker default)
+    log2 = tmp_path / "stub2.log"
+    of0 = json.loads(json.dumps(INSPECT_FIXTURE))
+    of0[0]["HostConfig"]["RestartPolicy"] = {"Name": "on-failure", "MaximumRetryCount": 0}
+    fixture2 = tmp_path / "inspect-onfailure0.json"
+    fixture2.write_text(json.dumps([of0]), encoding="utf-8")
+    result2 = _run(
+        bash, stub_bin, f"update {NEW_SHA}",
+        app_dir=app_dir, log_path=log2, fixture_path=fixture2,
+        env_overrides={"HEALTH_URL": _health_url(stub_server)},
+    )
+    assert result2.returncode == 0, result2.stderr
+    run2 = next(c for c in _docker_calls(log2) if c[1] == "run")
+    args2 = run2[2:]
+    assert "--restart" in args2, f"restart policy lost: {args2}"
+    assert args2[args2.index("--restart") + 1] == "on-failure"
 
 
 def test_update_rejects_bad_sha(bash, stub_bin, tmp_path):
@@ -719,6 +686,54 @@ def test_backup_docker_exec_fallback(bash, stub_bin, tmp_path):
     # second exec removes the temp
     assert "rm" in calls[2] and "-f" in calls[2]
     assert "backup wordgames-" in result.stdout
+
+
+def test_backup_sqlite3_failure_reports_no_name(bash, stub_bin, tmp_path):
+    """N4: the backup verb must verify the copy landed. A sqlite3 stub that
+    exits non-zero (no file) or exits 0 but leaves no file behind must make
+    the verb fail loudly — a backup NAME is only printed when the deploy can
+    actually restore it."""
+    app_dir = _appdata(tmp_path)
+
+    # Case 1: sqlite3 exits non-zero, no file produced.
+    result = _run(bash, stub_bin, "backup", app_dir=app_dir,
+                  env_overrides={"SQLITE3_FAIL_EXIT": "1"})
+    assert result.returncode != 0
+    assert "backup FAILED" in result.stderr
+    assert "backup wordgames-" not in result.stdout, "failure reported a backup name"
+    assert not list((app_dir / "backups").glob("wordgames-*.db"))
+
+    # Case 2: sqlite3 exits 0 but leaves no file behind.
+    result2 = _run(bash, stub_bin, "backup", app_dir=app_dir,
+                   env_overrides={"SQLITE3_NO_COPY": "1"})
+    assert result2.returncode != 0
+    assert "backup FAILED" in result2.stderr
+    assert "backup wordgames-" not in result2.stdout, "failure reported a backup name"
+    assert not list((app_dir / "backups").glob("wordgames-*.db"))
+
+
+def test_backup_docker_cp_failure_reports_no_name(bash, stub_bin, tmp_path):
+    """N4 fallback branch: a docker cp that fails (non-zero exit, no dest file)
+    must fail the backup verb loudly — no backup name, no restore lie."""
+    app_dir = _appdata(tmp_path)
+    log = tmp_path / "stub.log"
+    # A bin dir with ONLY the docker stub (no sqlite3), so the container-side
+    # fallback branch is taken deterministically.
+    fallback_bin = tmp_path / "fallback-bin"
+    fallback_bin.mkdir()
+    docker_stub = fallback_bin / "docker"
+    docker_stub.write_bytes(DOCKER_STUB.encode("utf-8"))
+    os.chmod(docker_stub, 0o755)
+
+    result = _run(
+        bash, stub_bin, "backup", app_dir=app_dir, log_path=log,
+        path=str(fallback_bin),
+        env_overrides={"DOCKER_CP_FAIL": "1"},
+    )
+    assert result.returncode != 0
+    assert "backup FAILED" in result.stderr
+    assert "backup wordgames-" not in result.stdout, "failure reported a backup name"
+    assert not list((app_dir / "backups").glob("wordgames-*.db"))
 
 
 def test_backup_prunes_to_last_ten(bash, stub_bin, tmp_path):
