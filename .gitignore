@@ -8,6 +8,9 @@
 # ...but keep the committed documentation example trackable
 # (deploy/unraid/.env.example documents the env vars with placeholders).
 !.env.example
+# ...and the deploy pipeline's committed example (deploy/.env.deploy itself
+# stays ignored: it holds the real SSH target / key path / public URL).
+!deploy/.env.deploy.example
 local.properties
 
 # Signing keys — never commit
