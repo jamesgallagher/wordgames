@@ -108,6 +108,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Trails T4 — Board UI: Canvas grid, drag/tap input, earned-hint meter, play clock, chrome (commit `6550e0e` + review fix `2e30c84`; 560 tests; card-reviewer PASS cycle 2; N2 loss quote deferred to T5, N6 tap semantics deferred to T3 baseline)
 - [x] Trails T5 — End flow + hint screen: Sidekick artwork fetch (T2-N1), loss quote (T4-N2), give-up reveals answers (§8.2), leaderboard submit (D39 engine stars) + 3 s auto-open, per-game routing (commit `a9b7108` + review fix `1050dc1`; 615 tests; card-reviewer PASS cycle 2)
 - [ ] Trails T6 — Release prep: version bump done + card-reviewer PASS (`e7ecc4d`; 0.4.0 / versionCode 4; branch release-ready — server 504/1, android 618/0/1, registry serves Trails `available: True`). Remaining — APK build/publish (`deploy/publish-apk.ps1`), merge to `main`, Unraid deploy — are the user's steps.
+- [ ] Stage DEPLOY-1 — Deploy pipeline (cli + remote-deploy.sh + deploy.ps1 + docs) — built on feature/deploy-pipeline; pending card-reviewer PASS
 - [x] Trails S1 — Server: Strands scrape module (`server/app/strands.py`: URLs, fetch+validate, parse→payload, Sidekick artwork, `source` column) + sanitised fixtures + tests — done (cycle-2 review confirmed the code); privacy-cleanup follow-up closed: `d6aad95` quick-confirmation review PASS (fresh-DB `source` default pinned via `PRAGMA dflt_value` + raw insert, load-bearing — reviewer verified by mutation), `206f01a` placeholder-sanitised fixtures; the sanitised names were already public in `main` (introduced pre-`e46d2cb`), the branch commits only remove them, and the current tree is clean — pushing exposes no new real names
 - [x] Trails S2 — Server: `trails` in `jobs.GAMES` (retry/backoff/ScrapeRun/D8 alert), generator fallback on final failure, retire the 7-day top-up, admin surface — done (commit `13b545e`; 500 tests; card-reviewer PASS; N1–N5 follow-up `386beaa`; 503 tests; review PASS)
 - [x] Trails S3 — Server: registry `available: True` + REGISTRY_VERSION 3→4 when the app screens ship; API/leaderboard checks (commit `0bf9af8`; 504 tests; card-reviewer PASS — leaderboard-isolation test valid per D34, load-bearing, D26-clean)
@@ -130,6 +131,14 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - Time: all puzzle dates are **Melbourne calendar dates**. Never use server local time for the app's "today".
 - Scraping: realistic browser User-Agent, ~2–3 requests per day, retries with backoff, never parallel hammering.
 - **Branch scope**: an agent works only on the branch it was assigned for the task. Other branches and git worktrees (including anything under `.claude/worktrees/`) are out of scope: do not read, edit, commit to, or mention them unless the user explicitly asks.
+
+## Deploy
+
+When the user says "deploy" (or runs `/deploy`):
+
+- Run `pwsh deploy/deploy.ps1` from the repo root on `main` (clean tree, equal to `origin/main` — the script's preflight enforces this).
+- Run `pwsh deploy/deploy.ps1 -DryRun` FIRST if anything in the pipeline (`deploy/`, `server/app/cli.py`, `remote-deploy.sh`, CI workflows) changed since the last deploy — the newest line of the Deploy log in `deploy/DEPLOY.md` marks it.
+- Follow `deploy/DEPLOY.md`; never improvise steps; never bypass the pre-push privacy hook or use `--no-verify`.
 
 ## Testing, mocks & review gate (mandatory for every change)
 
