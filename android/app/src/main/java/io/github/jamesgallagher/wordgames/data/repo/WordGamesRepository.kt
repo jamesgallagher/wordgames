@@ -943,6 +943,8 @@ class WordGamesRepository(
     ): LeaderboardLoad? {
         val saved = loadTrailsGame(date) ?: return null
         if (saved.resultSubmitted) return null
+        // Giving up takes the player out of the day's competition (D48).
+        if (saved.gaveUp) return null
         val cached = trailsPuzzleDao.getByDate(date) ?: return null
         val puzzle = runCatching {
             WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(cached.rawJson).toDomain()

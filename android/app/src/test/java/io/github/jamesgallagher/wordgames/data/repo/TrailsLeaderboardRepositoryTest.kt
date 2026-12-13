@@ -139,26 +139,11 @@ class TrailsLeaderboardRepositoryTest {
     }
 
     @Test
-    fun `a give-up submits zero stars and not solved`() = runBlocking {
+    fun `a give-up is never sent`() = runBlocking {
         warmPuzzleCache()
-        save(lostState(puzzle()), elapsedMs = 12_050)
-        submit()
-        val request = api.submissions.single().second
-        assertEquals(GAME_KEY_TRAILS, request.game)
-        assertEquals(0, request.stars) // starsFor(true, ...)
-        assertFalse(request.solved)
-        assertEquals(12, request.seconds)
-    }
-
-    @Test
-    fun `a give-up after a bulb still submits zero stars`() = runBlocking {
-        warmPuzzleCache()
-        val game = TrailsGame(puzzle())
-        game.openBulb()
-        game.giveUp()
-        save(game.state)
-        submit()
-        assertEquals(0, api.submissions.single().second.stars)
+        save(lostState(puzzle()))
+        assertNull(submit())
+        assertTrue(api.submissions.isEmpty())
     }
 
     @Test

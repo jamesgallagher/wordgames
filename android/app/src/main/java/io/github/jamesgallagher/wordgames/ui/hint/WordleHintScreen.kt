@@ -14,8 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -68,18 +66,10 @@ fun spoilerGate(game: WordleUiState, hintDate: String): SpoilerGate = when {
 
 /** The prompt on the unrevealed spoiler card. */
 fun spoilerPrompt(gate: SpoilerGate): String = when (gate) {
-    SpoilerGate.GiveUpFirst -> "Tap to give up and see the answer"
+    SpoilerGate.GiveUpFirst -> giveUpPrompt("answer")
     SpoilerGate.Free -> "Tap to reveal the word and definition"
     SpoilerGate.Locked -> "Available once today's puzzle has loaded"
 }
-
-/** The give-up warning (D47). */
-const val GIVE_UP_TITLE = "Give up and see the answer?"
-const val GIVE_UP_WARNING =
-    "Today's Wordle will end as \u201CGave up\u201D, not solved. You'll lose all your stars " +
-        "and won't be on today's leaderboard.\n\nYou can't undo this."
-const val GIVE_UP_CONFIRM = "Give up"
-const val GIVE_UP_CANCEL = "Keep playing"
 
 /** What a screen reader says for the gated spoiler card. */
 fun spoilerDescription(word: String, text: String, revealed: Boolean, gate: SpoilerGate): String =
@@ -224,6 +214,8 @@ private fun ReadyContent(
     var confirmGiveUp by rememberSaveable { mutableStateOf(false) }
     if (confirmGiveUp && gate == SpoilerGate.GiveUpFirst) {
         GiveUpDialog(
+            gameName = "Wordle",
+            answer = "answer",
             onConfirm = {
                 confirmGiveUp = false
                 onGiveUp()
@@ -308,27 +300,6 @@ private fun HintEntryCard(entry: WordleHintEntryUi, onClick: () -> Unit) {
             )
         }
     }
-}
-
-/** Warns that seeing the answer ends the game as "Gave up" (D47). */
-@Composable
-private fun GiveUpDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(GIVE_UP_TITLE) },
-        text = { Text(GIVE_UP_WARNING) },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error,
-                ),
-            ) { Text(GIVE_UP_CONFIRM) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(GIVE_UP_CANCEL) }
-        },
-    )
 }
 
 /**

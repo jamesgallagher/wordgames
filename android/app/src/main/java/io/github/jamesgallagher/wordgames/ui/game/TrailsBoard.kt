@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import io.github.jamesgallagher.wordgames.domain.game.Cell
+import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
 
 /*
@@ -86,6 +87,7 @@ fun TrailsBoard(
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = widthPx * TRAILS_ROWS / TRAILS_COLS
         val geometry = trailsBoardGeometry(widthPx, heightPx)
+        val playing = game.outcome == GameOutcome.Ongoing
         val cellDp = with(density) { geometry.cellWidth.toDp() }
         val originXDp = with(density) { geometry.originX.toDp() }
         val originYDp = with(density) { geometry.originY.toDp() }
@@ -93,7 +95,9 @@ fun TrailsBoard(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .pointerInput(geometry) {
+                .pointerInput(geometry, playing) {
+                    // A finished board takes no input, so a drag on it scrolls.
+                    if (!playing) return@pointerInput
                     trailsGestures(
                         geometry = geometry,
                         onGestureActive = onGestureActive,
@@ -117,7 +121,7 @@ fun TrailsBoard(
             game.rows.forEachIndexed { row, letters ->
                 letters.forEachIndexed { col, letter ->
                     val cell = Cell(row, col)
-                    val drawing = trailsCellDrawing(cell, game.path, game.foundAnswers, game.hintCells)
+                    val drawing = trailsCellDrawing(cell, game.path, game.boardAnswers, game.hintCells)
                     Box(
                         modifier = Modifier
                             .offset(
@@ -191,7 +195,7 @@ private fun DrawScope.drawBoard(
     }
 
     // Found answers keep their connector line under their coloured circles.
-    game.foundAnswers.forEach { answer ->
+    game.boardAnswers.forEach { answer ->
         drawConnector(
             geometry,
             answer.cells,
@@ -225,7 +229,7 @@ private fun DrawScope.drawBoard(
         for (col in 0 until geometry.cols) {
             val cell = Cell(row, col)
             val centre = geometry.centre(cell).toOffset()
-            val drawing = trailsCellDrawing(cell, game.path, game.foundAnswers, game.hintCells)
+            val drawing = trailsCellDrawing(cell, game.path, game.boardAnswers, game.hintCells)
             drawCircle(Color(TrailsColours.cellFill(drawing.visual, palette)), radius, centre)
 
             // Membership, not fill: a found answer's letters reused by a
