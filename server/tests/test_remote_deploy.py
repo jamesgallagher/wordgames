@@ -567,11 +567,14 @@ def test_update_sequence_and_preserved_config(bash, stub_bin, tmp_path, stub_ser
     assert f"org.opencontainers.image.revision={NEW_SHA}" in args
     assert f"org.opencontainers.image.revision={INSPECT_REVISION}" not in args
 
-    # secrets passed through to docker run but NEVER echoed to stdout/stderr
+    # secrets passed through to docker run but NEVER echoed to stdout/stderr.
+    # The stub log records whole argv elements, so the secret rides inside the
+    # full "JWT_SECRET=<value>" element — never as a bare value, never in output.
     combined = result.stdout + result.stderr
     assert SECRET_JWT not in combined
     assert SECRET_SMTP not in combined
-    assert SECRET_JWT in args  # it IS in the run argv (the stub log), not the output
+    assert f"JWT_SECRET={SECRET_JWT}" in args
+    assert f"SMTP_PASS={SECRET_SMTP}" in args
 
 
 def test_update_rejects_bad_sha(bash, stub_bin, tmp_path):
