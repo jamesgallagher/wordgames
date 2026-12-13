@@ -19,6 +19,9 @@ import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
 import io.github.jamesgallagher.wordgames.testing.FixedAppClock
 import io.github.jamesgallagher.wordgames.testing.MainDispatcherRule
 import io.github.jamesgallagher.wordgames.testing.TestFixtures
+import io.github.jamesgallagher.wordgames.ui.hint.TrailsGiveUpCard
+import io.github.jamesgallagher.wordgames.ui.hint.trailsGiveUpCard
+import io.github.jamesgallagher.wordgames.ui.hint.trailsGiveUpDescription
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -809,7 +812,6 @@ class TrailsViewModelTest {
             val state = vm.state.value
             check(state is TrailsUiState.Ended) { "expected Ended, got $state" }
             assertEquals(GameOutcome.Lost, state.outcome)
-            assertTrue(state.showEndSequence)
             assertEquals(0, state.game.stars)
             assertTrue(state.game.gaveUp)
             assertFalse(state.game.timerRunning)
@@ -986,7 +988,7 @@ class TrailsViewModelTest {
         }
 
     @Test
-    fun `give-up breaks every star and posts a not-solved result on the trails board`() =
+    fun `giving up breaks every star and is never sent, even after reopening`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val ticker = TestTicker()
             val vm = viewModel(elapsedRealtime = ticker::read)
@@ -1001,17 +1003,14 @@ class TrailsViewModelTest {
             assertEquals(0, ended.game.stars)
             assertTrue(ended.game.gaveUp)
             assertFalse(ended.game.timerRunning)
-            assertTrue(ended.showEndSequence)
-            assertTrue(ended.showLeaderboardSoon)
+            assertFalse("the leaderboard does not open by itself", ended.showLeaderboardSoon)
             assertEquals("0 of 7 found", trailsCounterText(ended.game.foundCount, ended.game.totalCount))
 
-            awaitSubmissions(1)
-            val sent = api.submissions.single().second
-            assertEquals("trails", sent.game)
-            assertEquals(0, sent.stars)
-            assertFalse(sent.solved)
-            assertEquals(12, sent.seconds)
-            assertTrue(awaitSaved().resultSubmitted)
+            advanceUntilIdle()
+            val again = viewModel()
+            advanceUntilIdle()
+            assertTrue(gameOf(settled(again)).gaveUp)
+            assertTrue(api.submissions.isEmpty())
         }
 
     @Test
@@ -1056,23 +1055,6 @@ class TrailsViewModelTest {
             assertFalse((again.state.value as TrailsUiState.Ended).showLeaderboardSoon)
         }
 
-    @Test
-    fun `a give-up after a bulb and a bonus word still posts zero stars`() =
-        runTest(mainDispatcherRule.testDispatcher) {
-            val vm = viewModel()
-            advanceUntilIdle()
-            vm.onHintOpened()
-            findBonus(vm, "ADDLE")
-            findAnswer(vm, "STORM")
-            vm.onGiveUp()
-            assertEquals(0, gameOf(vm.state.value).stars)
-            awaitSubmissions(1)
-            val sent = api.submissions.single().second
-            assertEquals(0, sent.stars)
-            assertFalse(sent.solved)
-            assertEquals("trails", sent.game)
-        }
-
     // ------------------------------------------------------------------
     // T5 review B1: a give-up reveals every answer (plan §8.2)
     // ------------------------------------------------------------------
@@ -1086,6 +1068,7 @@ class TrailsViewModelTest {
             findAnswer(vm, "STORM")
             findAnswer(vm, "CLOUDS")
             assertTrue(gameOf(vm.state.value).revealedAnswers.isEmpty()) // hidden in play
+            assertEquals(2, gameOf(vm.state.value).boardAnswers.size)
             vm.onGiveUp()
 
             val game = gameOf(vm.state.value)
@@ -1105,6 +1088,8 @@ class TrailsViewModelTest {
                 game.foundWords + game.revealedAnswers.map { it.word },
             )
             assertEquals(game.totalCount, game.foundWords.size + game.revealedAnswers.size)
+            // The board is drawn complete: every letter belongs to an answer.
+            assertEquals(game.rows.sumOf { it.length }, game.boardAnswers.flatMap { it.cells }.toSet().size)
             // The crossing answer is revealed with its cells and spaced form.
             val crossing = game.revealedAnswers.single { it.crossing }
             assertEquals("WETWEATHER", crossing.word)
@@ -1113,6 +1098,35 @@ class TrailsViewModelTest {
             assertEquals("Crossing word", trailsRevealLabel(true))
             assertTrue(game.revealedAnswers.filterNot { it.crossing }.all { it.cells.isNotEmpty() })
         }
+
+    @Test
+    fun `the hint screen offers giving up in play and lists the missed answers after`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            assertNull(trailsGiveUpCard(TrailsUiState.Loading))
+            val vm = viewModel()
+            advanceUntilIdle()
+            findAnswer(vm, "STORM")
+            val offer = trailsGiveUpCard(vm.state.value)!!
+            assertEquals(TrailsGiveUpCard.Offer, offer)
+            assertEquals("Spoiler. Tap to give up and see the answers", trailsGiveUpDescription(offer))
+
+            vm.onGiveUp()
+            assertEquals(
+                TrailsGiveUpCard.Answers(
+                    listOf("CLOUDS", "PUDDLE", "SPLASH", "DROPLET", "UMBRELLA", "WET WEATHER").sorted(),
+                ),
+                (trailsGiveUpCard(vm.state.value) as TrailsGiveUpCard.Answers)
+                    .let { card -> card.copy(words = card.words.sorted()) },
+            )
+        }
+
+    @Test
+    fun `no give-up card after a win`() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = viewModel()
+        advanceUntilIdle()
+        win(vm)
+        assertNull(trailsGiveUpCard(vm.state.value))
+    }
 
     @Test
     fun `a win does not duplicate its found list in the reveal`() =
