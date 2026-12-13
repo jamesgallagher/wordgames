@@ -104,8 +104,8 @@ class WordleGameStateCodecTest {
         assertFalse(saved.solved)
         assertEquals(SavedOutcome.Ongoing, saved.outcome)
         assertTrue(saved.hintUsed)
-        // Stars snapshot: 5 - 1 hint - 2 wrong.
-        assertEquals(2, saved.stars)
+        // Stars snapshot: 5 - 1 hint - 1 (the second wrong guess).
+        assertEquals(3, saved.stars)
         // elapsedMs/resultSubmitted are repository-level, not engine state.
         assertEquals(0L, saved.elapsedMs)
         assertFalse(saved.resultSubmitted)
@@ -136,8 +136,8 @@ class WordleGameStateCodecTest {
         val restored = won.toSaved().toEngineState(puzzle())
         assertEquals(GameOutcome.Won, restored.outcome)
         assertTrue(restored.solved)
-        // 5 - 1 wrong guess (the winning guess is not wrong).
-        assertEquals(4, restored.stars)
+        // Solved on row 2: the first wrong guess is free (D50).
+        assertEquals(5, restored.stars)
     }
 
     @Test

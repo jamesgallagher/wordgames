@@ -190,7 +190,7 @@ class LeaderboardRepositoryTest {
         assertEquals("wordle", request.game) // the W2 plumbing, now live
         assertEquals("player-alex-0001", request.playerId)
         assertEquals("Alex", request.name)
-        assertEquals(4, request.stars) // 5 - 1 wrong guess (the win is not wrong)
+        assertEquals(5, request.stars) // solved on row 2 (D50)
         assertTrue(request.solved)
         assertEquals(90, request.seconds) // elapsedMs 90_000 → 90 s
 
