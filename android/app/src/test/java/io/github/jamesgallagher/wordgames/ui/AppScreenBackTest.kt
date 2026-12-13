@@ -31,8 +31,8 @@ class AppScreenBackTest {
     fun `back from a wordle hint or leaderboard lands on the wordle board`() {
         // W4: wordle has a real board, so boardFor routes the key there. Coming
         // back from a hint/leaderboard only the key is known, so the board title
-        // falls back to the key itself (see boardFor's gameName default).
-        val wordle = AppScreen.Wordle(GAME_KEY_WORDLE)
+        // falls back to "Wordle", never the lowercase key.
+        val wordle = AppScreen.Wordle("Wordle")
         assertEquals(wordle, AppScreen.Hint(GAME_KEY_WORDLE).backTarget())
         assertEquals(wordle, AppScreen.Leaderboard(GAME_KEY_WORDLE).backTarget())
     }
@@ -64,13 +64,13 @@ class AppScreenBackTest {
         // available=false → "Coming soon" in the menu until S3; the board
         // itself is gated like every other gameplay surface. Coming back from
         // a hint/leaderboard only the key is known, so the title falls back
-        // to the key itself (boardFor's gameName default).
+        // to "Trails", never the lowercase key.
         assertEquals(AppScreen.Trails("Trails"), boardFor(GAME_KEY_TRAILS, "Trails"))
-        assertEquals(AppScreen.Trails(GAME_KEY_TRAILS), boardFor(GAME_KEY_TRAILS))
+        assertEquals(AppScreen.Trails("Trails"), boardFor(GAME_KEY_TRAILS))
         assertEquals(AppScreen.Menu, AppScreen.Trails("Trails").backTarget())
-        assertEquals(AppScreen.Trails(GAME_KEY_TRAILS), AppScreen.Hint(GAME_KEY_TRAILS).backTarget())
+        assertEquals(AppScreen.Trails("Trails"), AppScreen.Hint(GAME_KEY_TRAILS).backTarget())
         assertEquals(
-            AppScreen.Trails(GAME_KEY_TRAILS),
+            AppScreen.Trails("Trails"),
             AppScreen.Leaderboard(GAME_KEY_TRAILS).backTarget(),
         )
     }
@@ -113,7 +113,7 @@ class AppScreenBackTest {
     fun `T5 trails end-flow routing returns to the trails board from hint and leaderboard`() {
         // The bulb (hint) and the "View Family Leaderboard" button / 3-second
         // auto-open (leaderboard) are game-aware: back lands on Trails.
-        val board = AppScreen.Trails(GAME_KEY_TRAILS)
+        val board = AppScreen.Trails("Trails")
         assertEquals(board, AppScreen.Hint(GAME_KEY_TRAILS).backTarget())
         assertEquals(board, AppScreen.Leaderboard(GAME_KEY_TRAILS).backTarget())
         assertEquals(AppScreen.Menu, board.backTarget())
