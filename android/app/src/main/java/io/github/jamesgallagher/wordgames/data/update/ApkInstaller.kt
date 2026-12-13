@@ -25,6 +25,19 @@ interface ApkInstaller {
      * plain guidance, no dark patterns: the user decides whether to allow it.
      */
     fun openUnknownSourcesSettings()
+
+    /**
+     * True when Screen Time's kid app manages this device and can install the
+     * update for us (D48), so no system installer or permission is needed.
+     */
+    fun screenTimeInstalls(): Boolean
+
+    /**
+     * Hands the verified [apkFile] to Screen Time and waits for the answer.
+     * On success Android replaces this app, so the call normally never returns;
+     * false means it was not installed and the system installer is next.
+     */
+    suspend fun installWithScreenTime(apkFile: File): Boolean
 }
 
 /**
@@ -70,6 +83,12 @@ object ApkInstallIntents {
 
 /** Real implementation: launches the system installer from the app context. */
 class SystemApkInstaller(private val context: Context) : ApkInstaller {
+
+    private val screenTime = ScreenTimeInstaller(context)
+
+    override fun screenTimeInstalls(): Boolean = screenTime.available()
+
+    override suspend fun installWithScreenTime(apkFile: File): Boolean = screenTime.install(apkFile)
 
     override fun canRequestPackageInstalls(): Boolean =
         context.packageManager.canRequestPackageInstalls()

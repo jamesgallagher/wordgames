@@ -195,6 +195,62 @@ class UpdateViewModelTest {
     // ------------------------------------------------------------------
 
     @Test
+    fun `with Screen Time one tap downloads and installs, without the system installer or its permission`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            api.versionResponse = newerReleaseManifest()
+            installer.screenTime = true
+            installer.canInstall = false
+            val vm = viewModel()
+            vm.checkForUpdate()
+            assertTrue(vm.awaitSettled().oneTap)
+            vm.startDownload()
+            assertEquals(UpdatePhase.SILENT, vm.awaitSettled().phase)
+            assertEquals(1, installer.screenTimeFiles.size)
+            assertArrayEquals(payload, installer.screenTimeFiles.single().readBytes())
+            assertTrue(installer.installedFiles.isEmpty())
+        }
+
+    @Test
+    fun `when Screen Time says no the system installer is offered`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            api.versionResponse = newerReleaseManifest()
+            installer.screenTime = true
+            installer.screenTimeAnswer = false
+            val vm = viewModel()
+            vm.checkForUpdate()
+            vm.awaitSettled()
+            vm.startDownload()
+            assertEquals(UpdatePhase.READY_TO_INSTALL, vm.awaitSettled().phase)
+            vm.install()
+            assertEquals(1, installer.installedFiles.size)
+        }
+
+    @Test
+    fun `without Screen Time it is never asked and the flow is as before`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            api.versionResponse = newerReleaseManifest()
+            val vm = viewModel()
+            vm.checkForUpdate()
+            assertEquals(false, vm.awaitSettled().oneTap)
+            vm.startDownload()
+            assertEquals(UpdatePhase.READY_TO_INSTALL, vm.awaitSettled().phase)
+            assertTrue(installer.screenTimeFiles.isEmpty())
+        }
+
+    @Test
+    fun `a download that fails its check never reaches Screen Time`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            api.versionResponse = newerReleaseManifest().copy(sha256 = "0".repeat(64))
+            installer.screenTime = true
+            val vm = viewModel()
+            vm.checkForUpdate()
+            vm.awaitSettled()
+            vm.startDownload()
+            assertEquals(UpdatePhase.ERROR, vm.awaitSettled().phase)
+            assertTrue(installer.screenTimeFiles.isEmpty())
+        }
+
+    @Test
     fun `verified download reaches ready-to-install and the fake installer receives the file`() =
         runTest(mainDispatcherRule.testDispatcher) {
             api.versionResponse = newerReleaseManifest()

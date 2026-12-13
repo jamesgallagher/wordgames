@@ -44,6 +44,9 @@ enum class UpdatePhase {
     /** Downloaded + sha256-verified — offer the system installer. */
     READY_TO_INSTALL,
 
+    /** Screen Time is installing the verified file; Android then restarts the app (D48). */
+    INSTALLING,
+
     /** Verified, but the app lacks REQUEST_INSTALL_PACKAGES permission. */
     NEEDS_PERMISSION,
 
@@ -76,6 +79,8 @@ data class UpdateUiState(
     val bytesRead: Long = 0,
     val totalBytes: Long = 0,
     val errorMessage: String? = null,
+    /** Screen Time installs on this device, so one tap on Update does it all (D48). */
+    val oneTap: Boolean = false,
     /** The footer's view of the installed version (D36). */
     val versionStatus: VersionStatus = VersionStatus.CHECKING,
     /** The newer release from the last check; kept when the dialog is dismissed. */
@@ -215,6 +220,7 @@ class UpdateViewModel(
                                 else -> UpdatePhase.AVAILABLE
                             },
                             available = if (popUp) check else state.available,
+                            oneTap = installer.screenTimeInstalls(),
                             versionStatus = VersionStatus.UPDATE_AVAILABLE,
                             latest = check,
                         )
@@ -253,6 +259,14 @@ class UpdateViewModel(
                 },
             )) {
                 is UpdateDownloader.Result.Success -> {
+                    if (installer.screenTimeInstalls()) {
+                        _state.update { it.copy(phase = UpdatePhase.INSTALLING, bytesRead = result.sizeBytes) }
+                        if (installer.installWithScreenTime(result.file)) {
+                            _state.update { it.copy(phase = UpdatePhase.SILENT) }
+                            return@launch
+                        }
+                    }
+                    // No Screen Time here, or it said no: the system installer.
                     _state.update {
                         it.copy(
                             downloadedFile = result.file,
