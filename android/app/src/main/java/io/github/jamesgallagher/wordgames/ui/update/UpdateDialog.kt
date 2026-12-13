@@ -36,9 +36,14 @@ fun UpdateDialog(
             AlertDialog(
                 onDismissRequest = onDismiss,
                 title = { Text("Update available") },
-                text = { Text("Word Games ${release?.versionName} is available — download?") },
+                text = {
+                    Text(
+                        "Word Games ${release?.versionName} is available" +
+                            if (state.oneTap) ". The app closes for a moment to update." else " — download?",
+                    )
+                },
                 confirmButton = {
-                    TextButton(onClick = onDownload) { Text("Download") }
+                    TextButton(onClick = onDownload) { Text(if (state.oneTap) "Update" else "Download") }
                 },
                 dismissButton = {
                     TextButton(onClick = onDismiss) { Text("Not now") }
@@ -69,6 +74,16 @@ fun UpdateDialog(
                         )
                     }
                 },
+                confirmButton = { /* progress only */ },
+            )
+        }
+
+        UpdatePhase.INSTALLING -> {
+            AlertDialog(
+                // No dismissal: Android replaces the app any moment now.
+                onDismissRequest = {},
+                title = { Text("Installing update") },
+                text = { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) },
                 confirmButton = { /* progress only */ },
             )
         }

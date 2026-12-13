@@ -12,6 +12,18 @@ class FakeApkInstaller(var canInstall: Boolean = true) : ApkInstaller {
     val installedFiles = mutableListOf<File>()
     var settingsOpened = 0
 
+    /** Whether Screen Time manages the device, and its answer to an install (D49). */
+    var screenTime = false
+    var screenTimeAnswer = true
+    val screenTimeFiles = mutableListOf<File>()
+
+    override fun screenTimeInstalls(): Boolean = screenTime
+
+    override suspend fun installWithScreenTime(apkFile: File): Boolean {
+        screenTimeFiles += apkFile
+        return screenTimeAnswer
+    }
+
     override fun canRequestPackageInstalls(): Boolean = canInstall
 
     override fun installApk(apkFile: File) {
