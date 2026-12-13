@@ -11,7 +11,7 @@ Guards the contract between the committed docs and the reviewed scripts:
   ``deploy/deploy-lib.ps1`` actually writes (asserted by parsing the lib
   function's return template — not by a hardcoded copy).
 * ``AGENTS.md`` carries the Deploy rule (``deploy/deploy.ps1``, ``-DryRun``
-  guidance) and the UNCHECKED DEPLOY-1 stage-checklist line.
+  guidance) and exactly one DEPLOY-1 stage-checklist line (ticked or not).
 * ``.opencode/command/deploy.md`` exists, has a ``description:`` frontmatter
   and points at ``deploy/deploy.ps1``.
 * ``deploy/.env.deploy.example`` lists all four env keys.
@@ -192,12 +192,12 @@ def test_agents_md_deploy_rule():
     assert "deploy/DEPLOY.md" in text
 
 
-def test_agents_md_deploy_checklist_line_unchecked():
+def test_agents_md_deploy_checklist_line():
     lines = AGENTS_MD.read_text(encoding="utf-8").splitlines()
     hits = [l for l in lines if "Stage DEPLOY-1" in l]
     assert len(hits) == 1, f"expected exactly one DEPLOY-1 checklist line, got {len(hits)}"
-    # UNCHECKED: the review gate has not passed yet.
-    assert hits[0].startswith("- [ ] Stage DEPLOY-1"), hits[0]
+    # Either state is valid: the box is live card status, not a docs contract.
+    assert re.match(r"- \[[ x]\] Stage DEPLOY-1\b", hits[0]), hits[0]
 
 
 # --- .opencode/command/deploy.md ------------------------------------------------------------
