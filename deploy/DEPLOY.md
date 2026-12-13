@@ -290,3 +290,4 @@ yet — the first real deploy adds one.
 
 | Date | Version | Commit | Image digest | APK sha256 |
 | --- | --- | --- | --- | --- |
+| 2026-12-13 | 0.4.0 | 88ccd348ee170e3f18f3770a5244009ab89f8e60 | sha256:1849834ce4fa0bf7911eb50f1d6b28d4362c92347f142b2dba9c2118fc8e6c72 | 683c2a29801b3e7202fda8ebc999d0187b2e3d82c9f9477366d79ac7a08b95fe |
