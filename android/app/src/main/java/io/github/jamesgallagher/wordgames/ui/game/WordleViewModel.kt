@@ -61,6 +61,8 @@ data class WordleGameUiState(
     /** Stars the screen has already shown (see [WordleViewModel.onStarsShown]). */
     val starsShown: Int = stars,
     val hintUsed: Boolean = false,
+    /** The player gave up to see the answer (D47). */
+    val gaveUp: Boolean = false,
     /** Play time so far (D35); while [timerRunning] the screen counts on from it. */
     val elapsedMs: Long = 0,
     /** The clock is running: the game is on screen and not finished. */
@@ -318,6 +320,24 @@ class WordleViewModel(
         persist()
     }
 
+    /**
+     * The player confirmed giving up on the hint screen (D47). The game ends
+     * as a loss and nothing is sent to the leaderboard, so the leaderboard
+     * does not open by itself either.
+     *
+     * @return true when this call ended the game; the answer may then be shown.
+     */
+    fun onGiveUp(): Boolean {
+        val engine = game ?: return false
+        if (!engine.giveUp()) return false
+        updateTimer()
+        clearTransient()
+        lastSubmitRow = null
+        publish()
+        persist()
+        return true
+    }
+
     /** The star row finished animating down to [stars]. */
     fun onStarsShown(stars: Int) {
         starsShown = stars
@@ -434,6 +454,7 @@ class WordleViewModel(
             stars = snapshot.stars,
             starsShown = starsShown,
             hintUsed = snapshot.hintUsed,
+            gaveUp = snapshot.gaveUp,
             elapsedMs = elapsedNowMs(),
             timerRunning = runningSinceMs != null,
             message = message,

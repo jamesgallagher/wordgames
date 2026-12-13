@@ -366,11 +366,20 @@ class MainActivity : ComponentActivity() {
                                 )
                                 val wordleHintState by wordleHintViewModel.state
                                     .collectAsStateWithLifecycle()
+                                val wordleState by wordleViewModel.state
+                                    .collectAsStateWithLifecycle()
                                 WordleHintScreen(
                                     state = wordleHintState,
+                                    game = wordleState,
                                     onBack = { screen = boardFor(current.gameKey) },
                                     onEntryRevealTap = wordleHintViewModel::onEntryRevealTap,
                                     onSpoilerRevealTap = wordleHintViewModel::onSpoilerRevealTap,
+                                    onGiveUp = {
+                                        // The answer shows only once the give-up counts.
+                                        if (wordleViewModel.onGiveUp()) {
+                                            wordleHintViewModel.onSpoilerRevealTap()
+                                        }
+                                    },
                                     onRetry = wordleHintViewModel::load,
                                 )
                             }

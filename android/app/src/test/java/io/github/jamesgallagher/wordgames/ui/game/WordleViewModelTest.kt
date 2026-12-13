@@ -738,6 +738,54 @@ class WordleViewModelTest {
         }
 
     @Test
+    fun `giving up ends the game with no stars and is never sent, even after reopening`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            settled(vm)
+            typeWord(vm, "crimp")
+            vm.onSubmit()
+            vm.onTypeLetter('s')
+
+            assertTrue(vm.onGiveUp())
+            advanceUntilIdle()
+
+            val ended = vm.state.value as WordleUiState.Ended
+            assertEquals(GameOutcome.Lost, ended.outcome)
+            assertTrue(ended.game.gaveUp)
+            assertEquals(0, ended.game.stars)
+            assertEquals(1, ended.game.rows.size)
+            assertFalse(ended.game.timerRunning)
+            assertFalse("the leaderboard does not open by itself", ended.showLeaderboardSoon)
+            assertFalse("a finished game cannot be given up", vm.onGiveUp())
+
+            // Reopening keeps the give-up and still sends nothing.
+            val reopened = viewModel()
+            advanceUntilIdle()
+            val restored = reopened.state.value as WordleUiState.Ended
+            assertTrue(restored.game.gaveUp)
+            assertEquals(0, restored.game.stars)
+            // Opening the leaderboard asks the repository to send as well.
+            assertNull(repository.submitResultIfNeeded(melbourneToday, alex, "wordle"))
+            assertEquals(0, api.submissions.size)
+        }
+
+    @Test
+    fun `giving up after a win changes nothing`() = runTest(mainDispatcherRule.testDispatcher) {
+        val vm = viewModel()
+        advanceUntilIdle()
+        typeWord(vm, "zilch")
+        vm.onSubmit()
+
+        assertFalse(vm.onGiveUp())
+        advanceUntilIdle()
+
+        val ended = vm.state.value as WordleUiState.Ended
+        assertEquals(GameOutcome.Won, ended.outcome)
+        assertFalse(ended.game.gaveUp)
+    }
+
+    @Test
     fun `a result that could not be sent goes when the game is reopened`() =
         runTest(mainDispatcherRule.testDispatcher) {
             api.submitFailure = FakeWordGamesApi.offline()

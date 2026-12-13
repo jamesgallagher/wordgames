@@ -901,6 +901,8 @@ class WordGamesRepository(
         if (saved.outcome == SavedOutcome.Ongoing || saved.resultSubmitted) {
             return null
         }
+        // Giving up takes the player out of the day's competition (D47).
+        if (saved.gaveUp) return null
         val lost = saved.outcome == SavedOutcome.Lost
         val wrongGuesses = saved.guessesUsed - if (saved.solved) 1 else 0
         val request = LeaderboardSubmitRequest(

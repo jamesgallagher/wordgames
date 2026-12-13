@@ -24,16 +24,14 @@ sealed interface AppScreen {
     /**
      * The real Wordle board (W4). [gameName] is the registry name for the
      * TopAppBar title; coming back from a hint/leaderboard only the key is
-     * known, so it falls back to the key itself (the same convention
-     * [GameStub] follows).
+     * known, so it falls back to "Wordle".
      */
     data class Wordle(val gameName: String = "Wordle") : AppScreen
 
     /**
      * The real Trails board (T4). [gameName] is the registry name for the
      * TopAppBar title; coming back from a hint/leaderboard only the key is
-     * known, so it falls back to the key itself (the same convention
-     * [Wordle] follows). The menu still shows "Coming soon" until S3 flips
+     * known, so it falls back to "Trails". The menu still shows "Coming soon" until S3 flips
      * `available: True` — this screen is reachable through [boardFor] only.
      */
     data class Trails(val gameName: String = "Trails") : AppScreen
@@ -69,19 +67,19 @@ sealed interface AppScreen {
  * [AppScreen.GameStub].
  *
  * [gameName] is the registry name for the board title; when the caller only
- * knows the key (coming back from a hint/leaderboard), the key itself is the
- * fallback title. **W4 changed only the `wordle` branch here** — the single
+ * knows the key (coming back from a hint/leaderboard), the real boards use their
+ * own name and a stub shows the key. **W4 changed only the `wordle` branch here** — the single
  * place routing changed — so game-aware hint/leaderboard needed no
  * re-architecting; T4 likewise changed only the `trails` branch.
  */
-fun boardFor(gameKey: String, gameName: String = gameKey): AppScreen = when (gameKey) {
+fun boardFor(gameKey: String, gameName: String? = null): AppScreen = when (gameKey) {
     GAME_KEY_CONNECTIONS -> AppScreen.Connections
-    GAME_KEY_WORDLE -> AppScreen.Wordle(gameName)
+    GAME_KEY_WORDLE -> gameName?.let { AppScreen.Wordle(it) } ?: AppScreen.Wordle()
     // T4: Trails has its real board. The registry still lists it
     // available=false (menu: "Coming soon") until S3 flips the flag; the
     // board itself is gated like every other gameplay surface below.
-    GAME_KEY_TRAILS -> AppScreen.Trails(gameName)
-    else -> AppScreen.GameStub(gameKey, gameName)
+    GAME_KEY_TRAILS -> gameName?.let { AppScreen.Trails(it) } ?: AppScreen.Trails()
+    else -> AppScreen.GameStub(gameKey, gameName ?: gameKey)
 }
 
 /**

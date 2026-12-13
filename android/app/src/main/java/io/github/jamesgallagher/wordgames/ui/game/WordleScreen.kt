@@ -109,6 +109,10 @@ private val KEYBOARD_BOTTOM_LETTERS = "ZXCVBNM"
 const val NOT_IN_WORD_LIST = "Not in word list"
 const val ALREADY_GUESSED = "Already guessed"
 
+/** The end screen after giving up to see the answer (D47). */
+const val WORDLE_GAVE_UP_TITLE = "You gave up"
+const val WORDLE_GAVE_UP_DETAIL = "You're not on today's leaderboard."
+
 /** The message text for a [WordleMessage]. */
 fun wordleMessageText(message: WordleMessage): String = when (message) {
     WordleMessage.NotInWordList -> NOT_IN_WORD_LIST
@@ -832,10 +836,18 @@ private fun WordleEndedContent(
                     LossAnimation()
                     Spacer(Modifier.size(8.dp))
                     Text(
-                        text = niceTryLine(playerName),
+                        text = if (state.game.gaveUp) WORDLE_GAVE_UP_TITLE else niceTryLine(playerName),
                         style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
                     )
+                    if (state.game.gaveUp) {
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = WORDLE_GAVE_UP_DETAIL,
+                            style = MaterialTheme.typography.bodyLarge,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                     Spacer(Modifier.size(6.dp))
                     Text(
                         text = "\u201C${wordleLossQuoteFor(state.game.puzzleDate)}\u201D",
