@@ -511,8 +511,8 @@ def test_update_preserves_on_failure_restart_with_retry_count(
 
     # Case 1: on-failure with a retry count -> on-failure:5
     log = tmp_path / "stub.log"
-    of = json.loads(json.dumps(INSPECT_FIXTURE))
-    of[0]["HostConfig"]["RestartPolicy"] = {"Name": "on-failure", "MaximumRetryCount": 5}
+    of = json.loads(json.dumps([INSPECT_FIXTURE]))[0]
+    of["HostConfig"]["RestartPolicy"] = {"Name": "on-failure", "MaximumRetryCount": 5}
     fixture = tmp_path / "inspect-onfailure.json"
     fixture.write_text(json.dumps([of]), encoding="utf-8")
     result = _run(
@@ -528,8 +528,8 @@ def test_update_preserves_on_failure_restart_with_retry_count(
 
     # Case 2: on-failure with zero retries -> bare policy name (docker default)
     log2 = tmp_path / "stub2.log"
-    of0 = json.loads(json.dumps(INSPECT_FIXTURE))
-    of0[0]["HostConfig"]["RestartPolicy"] = {"Name": "on-failure", "MaximumRetryCount": 0}
+    of0 = json.loads(json.dumps([INSPECT_FIXTURE]))[0]
+    of0["HostConfig"]["RestartPolicy"] = {"Name": "on-failure", "MaximumRetryCount": 0}
     fixture2 = tmp_path / "inspect-onfailure0.json"
     fixture2.write_text(json.dumps([of0]), encoding="utf-8")
     result2 = _run(
