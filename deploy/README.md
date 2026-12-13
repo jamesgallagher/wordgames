@@ -104,6 +104,7 @@ by upload too — same result; it refuses a lower `versionCode`.
 | `SCRAPE_MAX_ATTEMPTS` | `5` |
 | `SCRAPE_RETRY_DELAYS` | default backoff sequence |
 | `SCRAPE_HOUR` | `3` — the scrape hour; the puzzle day and Family Leaderboard roll over then |
+| `TRUSTED_PROXIES` | `172.17.0.1` (Docker's bridge gateway) — the address the Cloudflare tunnel connects from; if the server log shows public traffic from another address, enter that, or all visitors share one rate limit |
 
 ### Outside Unraid
 

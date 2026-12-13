@@ -50,10 +50,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app import leaderboard, models, releases, scraper
+from app.client_ip import rate_limit_key
 
-# Light public limit: the app polls version on launch and fetches puzzle +
-# hint once a day — generous headroom, still abuse-resistant.
-PUBLIC_REQUESTS_PER_HOUR = 120
+# Light public limit, per visitor address. Phones on one Wi-Fi share an address
+# and one app launch makes about 8 requests, so this allows a household roughly
+# 75 launches an hour while still stopping a runaway client.
+PUBLIC_REQUESTS_PER_HOUR = 600
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -144,8 +146,7 @@ def _player_or_none(player: str | None) -> str | None:
 
 async def enforce_public_rate_limit(request: Request) -> None:
     """Dependency: light per-IP rate limit on every public endpoint."""
-    ip = request.client.host if request.client else "unknown"
-    if not request.app.state.public_limiter.hit(ip):
+    if not request.app.state.public_limiter.hit(rate_limit_key(request)):
         raise HTTPException(status_code=429, detail="too many requests")
 
 

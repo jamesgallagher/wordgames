@@ -39,7 +39,7 @@ DEPLOY_DATABASE_PATH = "/data/wordgames.db"
 EXPECTED_UID = 1000
 EXPECTED_GID = 1000
 
-# The 13 env vars the Unraid template must expose (card Stage A5, D15/D24).
+# The 15 env vars the Unraid template must expose (card Stage A5, D15/D24).
 ENV_VARS = (
     "DATABASE_URL",
     "SMTP_HOST",
@@ -55,6 +55,7 @@ ENV_VARS = (
     "SCRAPE_MAX_ATTEMPTS",
     "SCRAPE_RETRY_DELAYS",
     "SCRAPE_HOUR",
+    "TRUSTED_PROXIES",
 )
 
 IMAGE = "ghcr.io/jamesgallagher/wordgames-server"

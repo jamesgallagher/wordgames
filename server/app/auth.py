@@ -53,6 +53,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from app import models
+from app.client_ip import rate_limit_key
 from app.ratelimit import SlidingWindowLimiter
 
 logger = logging.getLogger(__name__)
@@ -244,8 +245,7 @@ def create_auth_router() -> APIRouter:
     @router.post("/v1/auth/otp/request", status_code=204)
     async def otp_request(body: OtpRequest, request: Request) -> Response:
         state = request.app.state
-        ip = request.client.host if request.client else "unknown"
-        if not state.otp_ip_limiter.hit(ip):
+        if not state.otp_ip_limiter.hit(rate_limit_key(request)):
             raise HTTPException(status_code=429, detail="too many OTP requests from this IP")
         email = normalize_email(body.email)
         if not state.otp_email_limiter.hit(email):
