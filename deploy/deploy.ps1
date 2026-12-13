@@ -1,0 +1,756 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+    Word Games deployment orchestrator (card DEPLOY-1b).
+
+.DESCRIPTION
+    Drives the Unraid box over SSH through deploy/unraid/remote-deploy.sh (the
+    forced-command script from card DEPLOY-1): preflight gates, version bump,
+    release build + signing checks, container update to the pinned server
+    commit, APK publish, scrape, verification, an end-to-end pass through
+    Cloudflare, the deploy-log row, and automatic rollback on any failure in
+    steps 5-8.
+
+    Runs from the repo root on the Windows build box (pwsh 7+):
+        pwsh -File deploy\deploy.ps1                 full deploy
+        pwsh -File deploy\deploy.ps1 -DryRun         run every check, change nothing
+        pwsh -File deploy\deploy.ps1 -SkipVersionBump  deploy the current gradle version
+        pwsh -File deploy\deploy.ps1 -Minor          bump the minor version segment
+
+    Privacy (repo rules, AGENTS.md): the SSH target, the public URL and every
+    deploy/.env.deploy value are NEVER printed or embedded in error text. ssh
+    stderr is deliberately discarded (it can carry the hostname); git/gh errors
+    are safe (the remote is the public github.com repo).
+
+.NOTES
+    Pure logic lives in deploy/deploy-lib.ps1 (dot-sourced below) so the server
+    test suite can exercise it on any platform; this file keeps the
+    orchestration, the external calls and ALL error handling.
+#>
+param(
+    [switch]$DryRun,
+    [switch]$SkipVersionBump,
+    [switch]$Minor
+)
+$ErrorActionPreference = 'Stop'
+
+. (Join-Path $PSScriptRoot 'deploy-lib.ps1')
+
+$root = Split-Path $PSScriptRoot
+
+# --- constants -------------------------------------------------------------------
+# The release signing identity every APK must carry (decision D17 / Stage B4).
+$SigningDn = 'CN=WordGames'
+$SigningFingerprint = '29:76:5B:DF:3B:73:F9:69:CD:B3:35:35:D4:8E:8B:A7:BE:C6:D9:BF:62:F3:46:D5:E8:E4:19:39:AA:1B:7F:EE'
+# The committed placeholder server URL (build.gradle.kts default). The string
+# itself is the SANCTIONED placeholder form, not a private value.
+$ServerUrlPlaceholder = 'wordgames.example.com'
+
+# Required deploy/.env.deploy keys. WORDGAMES_PUBLIC_URL is checked at env-load
+# time (fail-closed) even though the spec places its use at step 8: a missing or
+# placeholder URL discovered AFTER the container update would trigger a rollback
+# for a configuration error, so it must fail before anything changes.
+$RequiredEnvKeys = @('WORDGAMES_SSH_TARGET', 'WORDGAMES_SSH_KEY', 'WORDGAMES_CONTAINER', 'WORDGAMES_PUBLIC_URL')
+
+# --- step tracking + failure reporting ---------------------------------------------
+# $step is the step currently executing; every failure prints
+# "DEPLOY FAILED at step N: <reason>" where <reason> is one of the messages
+# thrown below — none of them can contain the target, the URL or env values.
+$step = 0
+$rollbackAvailable = $false
+$prevRevision = $null      # image revision label running before the update
+$prevDigest = $null
+$prevImage = $null
+$backupName = $null        # DB snapshot taken in step 4
+$prevRelease = $null       # @{code;name;file;sha;apkPath} of the release before publish
+$deployedCode = $null
+$deployedName = $null
+$apkPath = $null
+$apkSha = $null
+$serverSha = $null
+
+function Fail-Deploy {
+    param([int]$Step, [string]$Reason)
+    Write-Output "DEPLOY FAILED at step ${Step}: $Reason"
+    exit 1
+}
+
+# --- external-command helpers -------------------------------------------------------
+# git / gh: stdout+stderr captured; non-zero exit throws with the captured text.
+# Safe to surface: these commands never touch the SSH target or deploy secrets
+# (the git remote is the public github.com repo).
+function Invoke-Git {
+    param([Parameter(Mandatory)][string[]]$Arguments)
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'   # native stderr must not throw records
+    $out = & git @Arguments 2>&1
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $saved
+    if ($code -ne 0) {
+        $tail = ($out | Select-Object -Last 3) -join ' | '
+        throw "git $($Arguments -join ' ') failed (exit $code): $tail"
+    }
+    return $out
+}
+
+function Invoke-Gh {
+    param([Parameter(Mandatory)][string[]]$Arguments)
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $out = & gh @Arguments 2>&1
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $saved
+    if ($code -ne 0) {
+        $tail = ($out | Select-Object -Last 3) -join ' | '
+        throw "gh $($Arguments -join ' ') failed (exit $code): $tail"
+    }
+    return ($out | Out-String)
+}
+
+# ssh: ONE remote-deploy.sh verb per call, via System.Diagnostics.Process so the
+# APK can be piped as RAW BYTES on stdin (step 6). The pwsh pipeline mangles
+# binary; a process with a stdin stream does not.
+#
+# ssh's stderr is read but NEVER surfaced or thrown: connection error text can
+# contain the target hostname (privacy rules). Only the verb name and the exit
+# code reach any message.
+function Invoke-Ssh {
+    param(
+        [Parameter(Mandatory)][string]$Verb,
+        [string[]]$VerbArgs = @(),
+        [string]$StdinFile
+    )
+    $command = (@($Verb) + $VerbArgs) -join ' '
+    $argv = New-SshInvocation -Key $env:WORDGAMES_SSH_KEY -Target $env:WORDGAMES_SSH_TARGET -Command $command
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    # Resolve via PowerShell's command discovery (honours PATHEXT) so a stubbed
+    # ssh.bat in tests is found exactly as a real ssh.exe would be. FIRST match
+    # only: Get-Command can return BOTH the stub and the system ssh.exe, and
+    # .Source on two results would member-enumerate into an invalid filename.
+    $sshCommand = Get-Command ssh -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $psi.FileName = $sshCommand.Source
+    foreach ($a in $argv) { $psi.ArgumentList.Add($a) }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    if ($StdinFile) { $psi.RedirectStandardInput = $true }
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if ($StdinFile) {
+        $fs = [System.IO.File]::OpenRead($StdinFile)
+        try {
+            $fs.CopyTo($p.StandardInput.BaseStream)
+        } finally {
+            $fs.Dispose()
+            $p.StandardInput.Close()
+        }
+    }
+    # No stdin redirect for non-publish verbs: $p.StandardInput is null there,
+    # so there is deliberately nothing to close.
+    $stdout = $p.StandardOutput.ReadToEnd()
+    # Read (and discard) stderr AFTER stdout so a small stderr cannot deadlock
+    # the pipe; the content never leaves this function.
+    $null = $p.StandardError.ReadToEnd()
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) {
+        throw "ssh '$Verb' failed (exit $($p.ExitCode))"
+    }
+    return $stdout
+}
+
+# Native tool calls that must not throw on stderr under $ErrorActionPreference=Stop
+# (gradlew, apksigner, aapt): capture everything, check the exit code, and throw
+# a message WITHOUT the tool's stderr when that stderr could carry local paths
+# or values (apksigner/aapt output is cert metadata only — safe to surface).
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory)][string]$File,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [switch]$SurfaceOutput
+    )
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $out = & $File @Arguments 2>&1
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $saved
+    if ($code -ne 0) {
+        throw "$([System.IO.Path]::GetFileName($File)) failed (exit $code)"
+    }
+    if ($SurfaceOutput) { return ($out | Out-String) }
+    return $null
+}
+
+# --- CI helpers ----------------------------------------------------------------------
+# gh run list --json workflowName,status,conclusion for one commit.
+function Get-CiRuns {
+    param([Parameter(Mandatory)][string]$Sha)
+    $json = Invoke-Gh @('run', 'list', '--commit', $Sha, '--json', 'workflowName,status,conclusion')
+    return ($json | ConvertFrom-Json)
+}
+
+# Workflow names are matched loosely (lowercased, non-alphanumerics stripped) so
+# both the workflow `name:` ("Server image") and file-style names ("server-image")
+# compare equal.
+function Normalize-WorkflowName {
+    param([AllowNull()][string]$Name)
+    if (-not $Name) { return '' }
+    return ($Name -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
+}
+
+function Test-CiGreen {
+    param($Runs, [Parameter(Mandatory)][string[]]$RequiredNormalized)
+    foreach ($name in $RequiredNormalized) {
+        $hit = $Runs | Where-Object {
+            (Normalize-WorkflowName $_.workflowName) -eq $name -and
+            $_.status -eq 'completed' -and $_.conclusion -eq 'success'
+        }
+        if (-not $hit) { return $false }
+    }
+    return $true
+}
+
+# --- step 8 HTTP helper ----------------------------------------------------------------
+# Every public-URL request goes through here. Invoke-WebRequest exception text
+# CONTAINS the URI, so the exception is swallowed and replaced with a message
+# naming only the endpoint PATH (never the URL host).
+function Invoke-PublicGet {
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [Parameter(Mandatory)][string]$Label
+    )
+    try {
+        return Invoke-WebRequest -Uri $Url -SkipHttpErrorCheck -TimeoutSec 60
+    } catch {
+        throw "public end-to-end check failed for GET $Label"
+    }
+}
+
+# Test-AdminBlocked — GET /admin must be blocked by Cloudflare Access: a 30x
+# redirect to the login page or a 403. A 200 means the app's admin page is
+# publicly reachable, which must never pass. The URL is never printed: the
+# function only reports booleans/status codes.
+function Test-AdminBlocked {
+    param([Parameter(Mandatory)][string]$PublicUrl)
+    $blocked = $false
+    try {
+        # -MaximumRedirection 0 + -SkipHttpErrorCheck: inspect the status instead
+        # of following the redirect to the Cloudflare login page.
+        $resp = Invoke-WebRequest -Uri ($PublicUrl + '/admin') -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 60
+        $status = [int]$resp.StatusCode
+        $blocked = $status -in @(301, 302, 303, 307, 308, 403)
+    } catch {
+        # A redirection-limit exception means the server answered 30x — exactly
+        # "blocked by Cloudflare Access". Any other failure is a real error; its
+        # text may contain the URL, so it is replaced.
+        if ($_.Exception.Message -match 'redirection') {
+            $blocked = $true
+        } else {
+            throw 'public end-to-end check failed for GET /admin'
+        }
+    }
+    if (-not $blocked) {
+        throw 'GET /admin returned a success status — the admin page is NOT blocked by Cloudflare Access'
+    }
+    Write-Output '  GET /admin is blocked (redirect/403) — Cloudflare Access is in front'
+    return $true
+}
+
+# --- rollback (step 9) ------------------------------------------------------------------
+# Reached only when a step in 5..8 failed in a real (non-DryRun) run. Restores
+# the previous image + DB snapshot, republishes the previous release when one
+# existed (that is why step 4 captured it), verifies, and reports exactly what
+# was restored. Never throws out of this function: a failed deploy must still
+# end with a clear report.
+function Invoke-Rollback {
+    $report = @()
+    try {
+        if ($prevRevision -match '^[0-9a-f]{40}$' -and $backupName) {
+            $out = Invoke-Ssh -Verb 'rollback' -VerbArgs @($prevRevision, $backupName)
+            $report += "Rolled back the container to the previous image revision and restored the database from backup $backupName."
+            if ($out -notmatch 'restored=') {
+                $report += 'WARNING: the rollback reply did not confirm the restore.'
+            }
+        } else {
+            $report += 'Image rollback not possible: the previous revision label or backup name was not captured. The DB backup is still on the server.'
+        }
+
+        if ($prevRelease) {
+            if ($prevRelease.apkPath -and (Test-Path -LiteralPath $prevRelease.apkPath)) {
+                $null = Invoke-Ssh -Verb 'publish' `
+                    -VerbArgs @($prevRelease.file, $prevRelease.code, $prevRelease.name, $prevRelease.sha) `
+                    -StdinFile $prevRelease.apkPath
+                $report += "Republished the previous release: $($prevRelease.file) (manifest restored)."
+            } else {
+                $report += 'The previous release manifest was captured but its APK bytes are unavailable locally, so it was NOT republished.'
+            }
+        } else {
+            $report += 'No previous release existed (this was the first publish), so there was nothing to republish.'
+        }
+
+        $v = Invoke-Ssh -Verb 'verify' | ConvertFrom-Json
+        if ($v.ok -eq $true) {
+            $report += 'Post-rollback verify: ok.'
+        } else {
+            $report += 'WARNING: post-rollback verify is NOT ok — investigate before retrying.'
+        }
+    } catch {
+        $report += "Rollback failed: $($_.Exception.Message)"
+        $report += 'The server may be in a mixed state — run the remote-deploy.sh verbs manually to recover.'
+    }
+    Write-Output '--- rollback report ---'
+    foreach ($line in $report) { Write-Output $line }
+    Write-Output '-----------------------'
+}
+
+# ======================================================================================
+# Main flow
+# ======================================================================================
+try {
+    # --- Step 1: preflight (env loading is part of preflight: fail before anything
+    #     else, so a configuration error never triggers a rollback later) -----------
+    $step = 1
+    Write-Output 'Step 1: preflight'
+
+    $envFile = Join-Path $PSScriptRoot '.env.deploy'
+    if (-not (Test-Path -LiteralPath $envFile)) {
+        throw 'deploy/.env.deploy is missing — copy deploy/.env.deploy.example to deploy/.env.deploy and fill in the real values.'
+    }
+    $envParsed = Read-DeployEnvFile -Path $envFile
+    # Into the PROCESS environment only; values are never printed.
+    foreach ($k in $envParsed.Keys) {
+        Set-Item -Path "Env:$k" -Value $envParsed[$k]
+    }
+    $missing = Get-MissingEnvKeys -Env $envParsed -Required $RequiredEnvKeys
+    if ($missing.Count -gt 0) {
+        throw "deploy/.env.deploy is missing required keys: $($missing -join ', ')"
+    }
+    if (-not (Test-PublicUrl -Url $envParsed['WORDGAMES_PUBLIC_URL'])) {
+        throw 'WORDGAMES_PUBLIC_URL still carries the placeholder — set the real public URL in deploy/.env.deploy (the value is never printed).'
+    }
+
+    # Branch must be main.
+    $branch = (Invoke-Git @('rev-parse', '--abbrev-ref', 'HEAD') | Select-Object -Last 1).Trim()
+    if ($branch -ne 'main') {
+        throw "deploy must run on branch main (currently on '$branch')"
+    }
+    # Clean tree.
+    $dirty = Invoke-Git @('status', '--porcelain')
+    if ($dirty | Where-Object { $_ }) {
+        throw 'the working tree is not clean — commit or stash everything before deploying'
+    }
+    # HEAD == origin/main.
+    Invoke-Git @('fetch', 'origin', 'main') | Out-Null
+    $headSha = (Invoke-Git @('rev-parse', 'HEAD') | Select-Object -Last 1).Trim()
+    $originSha = (Invoke-Git @('rev-parse', 'origin/main') | Select-Object -Last 1).Trim()
+    if ($headSha -ne $originSha) {
+        throw 'HEAD is not origin/main — pull or push before deploying'
+    }
+    # CI green for HEAD: tests + privacy-check completed/success.
+    $headRuns = Get-CiRuns -Sha $headSha
+    if (-not (Test-CiGreen -Runs $headRuns -RequiredNormalized @('tests', 'privacycheck'))) {
+        throw "CI is not green for HEAD ($headSha): 'tests' and 'privacy-check' must be completed/success"
+    }
+    # Server image: succeeded for HEAD OR for the last commit that touched server/.
+    # A version-bump commit touches android/ only, so the server image is NOT
+    # rebuilt for it — $serverSha (the image tag to deploy) comes from the last
+    # server-touching commit and is kept for steps 5 and the log.
+    $serverSha = (Invoke-Git @('log', '-1', '--format=%H', '--', 'server') | Select-Object -Last 1).Trim()
+    if (-not $serverSha) {
+        throw 'no commit touching server/ found — cannot determine the image tag to deploy'
+    }
+    $serverImageOk = $false
+    if ($serverSha -ne $headSha) {
+        $serverRuns = Get-CiRuns -Sha $serverSha
+        if (Test-CiGreen -Runs $serverRuns -RequiredNormalized @('serverimage')) {
+            $serverImageOk = $true
+        }
+    } else {
+        if (Test-CiGreen -Runs $headRuns -RequiredNormalized @('serverimage')) {
+            $serverImageOk = $true
+        }
+    }
+    if (-not $serverImageOk) {
+        throw "no successful 'Server image' build for HEAD or for the last server commit ($serverSha)"
+    }
+    # .privacy-terms must exist — Test-Path ONLY, never read (it holds private terms).
+    if (-not (Test-Path -LiteralPath (Join-Path $root '.privacy-terms'))) {
+        throw '.privacy-terms is missing — the pre-push privacy hook cannot run without it'
+    }
+    # Restricted-key liveness: the forced command answers ping with 'ok'.
+    $ping = (Invoke-Ssh -Verb 'ping').Trim()
+    if ($ping -ne 'ok') {
+        throw "restricted-key ping did not return 'ok' (got: '$ping') — check the forced-command setup"
+    }
+    Write-Output "  preflight ok (HEAD $headSha, server image tag $serverSha)"
+
+    # --- Step 2: version -----------------------------------------------------------
+    $step = 2
+    Write-Output 'Step 2: version'
+    $gradleFile = Join-Path $root 'android\app\build.gradle.kts'
+    if (-not (Test-Path -LiteralPath $gradleFile)) {
+        throw 'android\app\build.gradle.kts is not present — cannot read or bump the version'
+    }
+    $gradle = Get-Content -LiteralPath $gradleFile -Raw
+    $currentCode = [regex]::Match($gradle, 'versionCode\s*=\s*(\d+)').Groups[1].Value
+    $currentName = [regex]::Match($gradle, 'versionName\s*=\s*"([^"]+)"').Groups[1].Value
+    if (-not $currentCode -or -not $currentName) {
+        throw 'cannot read versionCode/versionName from android\app\build.gradle.kts'
+    }
+
+    if ($SkipVersionBump) {
+        # Deploy the CURRENT gradle version; no bump commit, no tag, no CI wait.
+        $deployedCode = [int]$currentCode
+        $deployedName = $currentName
+        Write-Output "  version bump skipped — deploying current $deployedName (versionCode $deployedCode)"
+    } else {
+        # Served versionCode from the verify JSON (.version is null on a first
+        # deploy). verify exits non-zero unless the day's state is ok; that is a
+        # legitimate stop here — do not deploy over an unhealthy server.
+        $verifyJson = Invoke-Ssh -Verb 'verify' | ConvertFrom-Json
+        $servedCode = -1
+        if ($verifyJson.version) {
+            $servedCode = [int]$verifyJson.version.version_code
+        }
+        $next = Get-NextVersion -CurrentCode ([int]$currentCode) -CurrentName $currentName -ServedCode $servedCode -Minor:$Minor
+        $deployedCode = $next.code
+        $deployedName = $next.name
+
+        if ($DryRun) {
+            # DryRun changes NOTHING: no rewrite, no commit, no tag, no push, no
+            # CI wait — the computed version is reported at the end instead.
+            Write-Output "  would bump to $deployedName (versionCode $deployedCode) — no commit/tag/push in dry run"
+        } else {
+            $newGradle = $gradle -replace 'versionCode\s*=\s*(\d+)', "versionCode = $deployedCode"
+            $newGradle = $newGradle -replace 'versionName\s*=\s*"[^"]*"', "versionName = `"$deployedName`""
+            Set-Content -LiteralPath $gradleFile -Value $newGradle -NoNewline -Encoding utf8NoBOM
+            Invoke-Git @('add', 'android/app/build.gradle.kts') | Out-Null
+            Invoke-Git @('commit', '-m', "Release $deployedName (versionCode $deployedCode)") | Out-Null
+            Invoke-Git @('tag', "v$deployedName") | Out-Null
+            # The pre-push privacy hook runs on every push — no bypass flag is
+            # ever used (the repo privacy rules forbid it, AGENTS.md).
+            Invoke-Git @('push', 'origin', 'main') | Out-Null
+            Invoke-Git @('push', 'origin', "v$deployedName") | Out-Null
+            $headSha = (Invoke-Git @('rev-parse', 'HEAD') | Select-Object -Last 1).Trim()
+            # Wait for CI green on the bump commit: tests + privacy-check (the
+            # bump touches android/ only, so no server-image run is expected).
+            $deadline = (Get-Date).AddMinutes(30)
+            while ($true) {
+                $runs = Get-CiRuns -Sha $headSha
+                if (Test-CiGreen -Runs $runs -RequiredNormalized @('tests', 'privacycheck')) {
+                    break
+                }
+                if ((Get-Date) -gt $deadline) {
+                    throw "CI did not go green within 30 minutes for the release commit $headSha"
+                }
+                Start-Sleep -Seconds 30
+            }
+            Write-Output "  bumped to $deployedName (versionCode $deployedCode), commit $headSha, CI green"
+        }
+    }
+
+    # --- Step 3: build (DryRun: skipped entirely — no gradle in a dry run) ---------
+    $step = 3
+    if ($DryRun) {
+        Write-Output 'Step 3: build — skipped in dry run'
+    } else {
+        Write-Output 'Step 3: build'
+        Push-Location (Join-Path $root 'android')
+        try {
+            Invoke-Native -File '.\gradlew.bat' -Arguments @(':app:assembleRelease', '--quiet') | Out-Null
+        } finally {
+            Pop-Location
+        }
+        $built = Get-ChildItem (Join-Path $root 'android\app\build\outputs\apk\release') -Filter *.apk -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $built) {
+            throw 'no APK found in android\app\build\outputs\apk\release after the build'
+        }
+        $apkPath = $built.FullName
+        $apkSha = (Get-FileHash -LiteralPath $apkPath -Algorithm SHA256).Hash.ToLowerInvariant()
+
+        # (a) apksigner — resolved WITHOUT reading local.properties (which holds
+        # keystore passwords): ANDROID_HOME / ANDROID_SDK_ROOT first, then the
+        # standard SDK location under LOCALAPPDATA. Newest build-tools version.
+        $sdkRoot = $env:ANDROID_HOME
+        if (-not $sdkRoot) { $sdkRoot = $env:ANDROID_SDK_ROOT }
+        if (-not $sdkRoot) { $sdkRoot = Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
+        $buildTools = Join-Path $sdkRoot 'build-tools'
+        if (-not (Test-Path -LiteralPath $buildTools)) {
+            throw 'Android SDK build-tools not found — set ANDROID_HOME or ANDROID_SDK_ROOT, or install build-tools under %LOCALAPPDATA%\Android\Sdk'
+        }
+        $newestTools = Get-ChildItem -LiteralPath $buildTools -Directory |
+            Sort-Object { [version]($_.Name -replace '[^0-9\.]', '') } -Descending |
+            Select-Object -First 1
+        if (-not $newestTools) {
+            throw "no build-tools version directories under the SDK build-tools folder"
+        }
+        $apksigner = Join-Path $newestTools.FullName 'apksigner.bat'
+        if (-not (Test-Path -LiteralPath $apksigner)) {
+            throw "apksigner.bat not found under $($newestTools.Name) build-tools"
+        }
+        $certs = Invoke-Native -File $apksigner -Arguments @('verify', '--print-certs', $apkPath) -SurfaceOutput
+        $dnLine = $certs | Select-String -Pattern 'certificate DN:' | Select-Object -First 1
+        if (-not $dnLine -or $dnLine.Line -notmatch [regex]::Escape($SigningDn)) {
+            throw "APK signing DN is not $SigningDn — the release key changed (decision D17)"
+        }
+        $fpLine = $certs | Select-String -Pattern 'SHA-256 fingerprint:' | Select-Object -First 1
+        $actualFp = $null
+        if ($fpLine) {
+            $actualFp = ($fpLine.Line -split 'fingerprint:')[-1].Trim()
+        }
+        $fpResult = Compare-SigningFingerprint -Actual $actualFp -Expected $SigningFingerprint
+        if ($fpResult -ne 'match') {
+            throw "APK signing certificate fingerprint is '$fpResult' — the release signing key is not the pinned one (decision D17)"
+        }
+
+        # (b) aapt/aapt2 badging: the APK's versionCode+versionName must equal
+        # the pair step 2 computed (catches a stale/unsigned build variant).
+        $aapt = $null
+        foreach ($tool in @('aapt.exe', 'aapt2.exe')) {
+            $candidate = Join-Path $newestTools.FullName $tool
+            if (Test-Path -LiteralPath $candidate) { $aapt = $candidate; break }
+        }
+        if (-not $aapt) {
+            throw 'aapt/aapt2 not found in build-tools — cannot verify the APK version'
+        }
+        $badging = Invoke-Native -File $aapt -Arguments @('dump', 'badging', $apkPath) -SurfaceOutput
+        $verMatch = [regex]::Match($badging, "versionCode='(\d+)'\s+versionName='([^']+)'")
+        if (-not $verMatch.Success -or
+            [int]$verMatch.Groups[1].Value -ne $deployedCode -or
+            $verMatch.Groups[2].Value -ne $deployedName) {
+            throw 'APK badging versionCode/versionName do not match the expected release version'
+        }
+
+        # (c) BuildConfig server URL: BOOLEAN placeholder check on the GENERATED
+        # file. The value is never read into any message — only yes/no.
+        $buildConfig = Join-Path $root 'android\app\build\generated\source\buildConfig\release\io\github\jamesgallagher\wordgames\BuildConfig.java'
+        if (-not (Test-Path -LiteralPath $buildConfig)) {
+            throw 'generated BuildConfig.java not found — did the release build actually run?'
+        }
+        $bcContent = Get-Content -LiteralPath $buildConfig -Raw
+        if (Test-BuildConfigPlaceholder -Content $bcContent -Placeholder $ServerUrlPlaceholder) {
+            throw 'BuildConfig still carries the example.com placeholder — set the wordgames.serverBaseUrl gradle property'
+        }
+        Write-Output "  built $([System.IO.Path]::GetFileName($apkPath)) ($deployedName, versionCode $deployedCode), signing + version + BuildConfig checks ok"
+    }
+
+    # --- Step 4: capture state (DryRun: current-image + verify, NO backup) ----------
+    $step = 4
+    Write-Output 'Step 4: capture current state'
+    $current = Invoke-Ssh -Verb 'current-image'
+    # Split on \r?\n and trim: ssh output on Windows carries \r\n, and a stray \r
+    # would poison the revision/digest values compared later.
+    $currentLines = @($current -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $prevImage = ($currentLines | Where-Object { $_ -match '^image=' } | Select-Object -First 1) -replace '^image=', ''
+    $prevDigest = ($currentLines | Where-Object { $_ -match '^digest=' } | Select-Object -First 1) -replace '^digest=', ''
+    $prevRevision = ($currentLines | Where-Object { $_ -match '^revision=' } | Select-Object -First 1) -replace '^revision=', ''
+    Write-Output "  current image captured (digest $prevDigest, revision $prevRevision)"
+
+    # The CURRENT published release, for rollback safety. The forced command has
+    # no file-fetch verb, so the manifest content comes from the verify JSON
+    # (.version is exactly what /api/app/version serves from wordgames.json —
+    # same fields), and the APK bytes come over the PUBLIC url's /releases/<file>
+    # (the same path the in-app updater downloads from). Judgement call, flagged
+    # in the card report: fetching the APK "over ssh" is impossible under the
+    # forced-command contract (card DEPLOY-1a).
+    $verifyJson = Invoke-Ssh -Verb 'verify' | ConvertFrom-Json
+    if ($verifyJson.version) {
+        $prevDir = Join-Path ([IO.Path]::GetTempPath()) ("wordgames-deploy-rollback-" + (Get-Date -Format 'yyyyMMddHHmmss'))
+        New-Item -ItemType Directory -Force -Path $prevDir | Out-Null
+        $prevApkPath = Join-Path $prevDir $verifyJson.version.file
+        try {
+            $dl = Invoke-WebRequest -Uri ($env:WORDGAMES_PUBLIC_URL + '/releases/' + $verifyJson.version.file) -OutFile $prevApkPath -TimeoutSec 120 -SkipHttpErrorCheck
+            if ([int]$dl.StatusCode -ne 200) {
+                throw "could not download the currently published APK (HTTP $([int]$dl.StatusCode))"
+            }
+            $dlSha = (Get-FileHash -LiteralPath $prevApkPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($dlSha -ne $verifyJson.version.sha256) {
+                throw 'the currently published APK does not match its manifest sha256 — refusing to capture a corrupt rollback copy'
+            }
+        } catch {
+            # The URL must not reach the message: Invoke-WebRequest errors carry it.
+            if ($_.Exception.Message -match 'sha256|HTTP') { throw $_.Exception.Message }
+            throw 'could not download the currently published APK for rollback capture'
+        }
+        $prevRelease = @{
+            code   = [string]$verifyJson.version.version_code
+            name   = [string]$verifyJson.version.version_name
+            file   = [string]$verifyJson.version.file
+            sha    = [string]$verifyJson.version.sha256
+            apkPath = $prevApkPath
+        }
+        Write-Output "  previous release captured: $($prevRelease.file) (manifest sha $($prevRelease.sha.Substring(0, 12))...)"
+    } else {
+        Write-Output '  no previous release published (first deploy) — nothing to capture for rollback'
+    }
+
+    if ($DryRun) {
+        # backup WRITES on the server — skipped in dry run.
+        Write-Output '  backup skipped in dry run'
+    } else {
+        $backupOut = Invoke-Ssh -Verb 'backup'
+        $backupLine = $backupOut | Select-String -Pattern '^backup\s+(\S+)' | Select-Object -First 1
+        if (-not $backupLine) {
+            throw 'backup did not report a backup name'
+        }
+        $backupName = $backupLine.Matches[0].Groups[1].Value
+        Write-Output "  backup taken: $backupName"
+    }
+    # DryRun's verify check: the day's state must be ok before we would deploy.
+    if ($DryRun -and $verifyJson.ok -ne $true) {
+        throw 'dry-run verify check failed: the server reports not-ok (health/puzzle_day/checks)'
+    }
+
+    if ($DryRun) {
+        # --- Step 8 (read-only GETs only; steps 5-7 change the server) --------------
+        $step = 8
+        Write-Output 'Step 8: end-to-end checks through Cloudflare (read-only)'
+        $publicUrl = $env:WORDGAMES_PUBLIC_URL
+        $versionResp = Invoke-PublicGet -Url ($publicUrl + '/api/app/version') -Label '/api/app/version'
+        if ([int]$versionResp.StatusCode -ne 200) {
+            throw "GET /api/app/version returned HTTP $([int]$versionResp.StatusCode)"
+        }
+        $gamesResp = Invoke-PublicGet -Url ($publicUrl + '/api/games') -Label '/api/games'
+        if ([int]$gamesResp.StatusCode -ne 200) {
+            throw "GET /api/games returned HTTP $([int]$gamesResp.StatusCode)"
+        }
+        $adminBlocked = Test-AdminBlocked -PublicUrl $publicUrl
+        Write-Output "  dry run passed all checks — nothing was changed"
+        Write-Output "DRY RUN PASSED — would deploy $deployedName from $serverSha"
+        exit 0
+    }
+
+    # --- Step 5: update the container to the pinned server image ---------------------
+    $step = 5
+    Write-Output 'Step 5: update container'
+    $updateOut = Invoke-Ssh -Verb 'update' -VerbArgs @($serverSha)
+    $revLine = $updateOut | Select-String -Pattern '^revision=(\S+)' | Select-Object -First 1
+    if (-not $revLine -or $revLine.Matches[0].Groups[1].Value -ne $serverSha) {
+        throw 'update did not report the expected revision label'
+    }
+    # Health ok after the recreate (verify exits 0 only when everything matches).
+    $postUpdate = Invoke-Ssh -Verb 'verify' | ConvertFrom-Json
+    if ($postUpdate.ok -ne $true) {
+        throw 'container updated but verify reports not-ok'
+    }
+    Write-Output "  container now runs revision $serverSha and verify is ok"
+
+    # --- Step 6: publish the new APK (binary-safe, via stdin) -------------------------
+    $step = 6
+    Write-Output 'Step 6: publish APK'
+    $publishFile = "wordgames-$deployedCode.apk"
+    $publishOut = Invoke-Ssh -Verb 'publish' `
+        -VerbArgs @($publishFile, [string]$deployedCode, $deployedName, $apkSha) `
+        -StdinFile $apkPath
+    if ($publishOut -notmatch 'published') {
+        throw 'publish did not confirm the release'
+    }
+    Write-Output "  published $publishFile (versionCode $deployedCode)"
+
+    # --- Step 7: scrape everything, then verify ---------------------------------------
+    $step = 7
+    Write-Output 'Step 7: scrape + verify'
+    Invoke-Ssh -Verb 'scrape-all' | Write-Output
+    $v = Invoke-Ssh -Verb 'verify' | ConvertFrom-Json
+    if ($v.ok -ne $true) {
+        throw 'verify reports not-ok after the scrape'
+    }
+    if (-not $v.puzzle_day) {
+        throw 'verify: puzzle_day is null after the scrape'
+    }
+    foreach ($c in $v.checks) {
+        if ($c.match -ne $true) {
+            throw "verify: game '$($c.game)' does not match the puzzle day"
+        }
+    }
+    if (-not $v.version) {
+        throw 'verify: no published release after publish'
+    }
+    if ([int]$v.version.version_code -ne $deployedCode) {
+        throw "verify: served versionCode $($v.version.version_code) is not the deployed $deployedCode"
+    }
+    if ($v.version.sha256 -ne $apkSha) {
+        throw 'verify: served APK sha256 does not match the locally built APK'
+    }
+    Write-Output '  scrape done; verify ok on every game'
+
+    # --- Step 8: end-to-end through Cloudflare ----------------------------------------
+    $step = 8
+    Write-Output 'Step 8: end-to-end checks through Cloudflare'
+    $publicUrl = $env:WORDGAMES_PUBLIC_URL
+    $versionResp = Invoke-PublicGet -Url ($publicUrl + '/api/app/version') -Label '/api/app/version'
+    if ([int]$versionResp.StatusCode -ne 200) {
+        throw "GET /api/app/version returned HTTP $([int]$versionResp.StatusCode)"
+    }
+    $gamesResp = Invoke-PublicGet -Url ($publicUrl + '/api/games') -Label '/api/games'
+    if ([int]$gamesResp.StatusCode -ne 200) {
+        throw "GET /api/games returned HTTP $([int]$gamesResp.StatusCode)"
+    }
+    $e2eDir = Join-Path ([IO.Path]::GetTempPath()) ('wordgames-deploy-e2e-' + (Get-Date -Format 'yyyyMMddHHmmss'))
+    New-Item -ItemType Directory -Force -Path $e2eDir | Out-Null
+    $e2eApk = Join-Path $e2eDir $publishFile
+    try {
+        $dl = Invoke-WebRequest -Uri ($publicUrl + '/releases/' + $publishFile) -OutFile $e2eApk -TimeoutSec 300 -SkipHttpErrorCheck
+        if ([int]$dl.StatusCode -ne 200) {
+            throw "GET /releases/$publishFile returned HTTP $([int]$dl.StatusCode)"
+        }
+    } catch {
+        if ($_.Exception.Message -match 'HTTP') { throw $_.Exception.Message }
+        throw 'could not download the published APK through the public URL'
+    }
+    $e2eSha = (Get-FileHash -LiteralPath $e2eApk -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($e2eSha -ne $apkSha) {
+        throw 'the APK served through the public URL does not match the published APK (sha256)'
+    }
+    Test-AdminBlocked -PublicUrl $publicUrl
+    Write-Output '  end-to-end ok: version + games + APK download verified, /admin blocked by Cloudflare Access'
+
+    # --- Step 10: deploy log ------------------------------------------------------------
+    $step = 10
+    Write-Output 'Step 10: deploy log'
+    $deployMd = Join-Path $PSScriptRoot 'DEPLOY.md'
+    if (-not (Test-Path -LiteralPath $deployMd)) {
+        throw 'deploy/DEPLOY.md is missing — the docs card (DEPLOY-1c) creates it; this script does NOT create it. Run the docs card first.'
+    }
+    $mdLines = @(Get-Content -LiteralPath $deployMd)
+    $sectionIdx = -1
+    for ($i = 0; $i -lt $mdLines.Count; $i++) {
+        if ($mdLines[$i] -match '^##\s+Deploy log') { $sectionIdx = $i; break }
+    }
+    if ($sectionIdx -lt 0) {
+        throw 'deploy/DEPLOY.md has no "## Deploy log" section — the docs card (DEPLOY-1c) defines it'
+    }
+    # End of the section: the next '## ' heading, or end of file.
+    $sectionEnd = $mdLines.Count
+    for ($i = $sectionIdx + 1; $i -lt $mdLines.Count; $i++) {
+        if ($mdLines[$i] -match '^##\s') { $sectionEnd = $i; break }
+    }
+    # Insert at the end of the section's content (skip trailing blank lines).
+    $insertAt = $sectionEnd
+    while ($insertAt -gt ($sectionIdx + 1) -and [string]::IsNullOrWhiteSpace($mdLines[$insertAt - 1])) {
+        $insertAt--
+    }
+    # New image digest for the log row: re-read the running container (read-only).
+    $newCurrent = Invoke-Ssh -Verb 'current-image'
+    $newDigest = (@($newCurrent -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^digest=' }) | Select-Object -First 1) -replace '^digest=', ''
+    $logLine = Format-DeployLogLine -Date (Get-Date -Format 'yyyy-MM-dd') -Version $deployedName -Commit $headSha -Digest $newDigest -Sha256 $apkSha
+    $before = @(); if ($insertAt -gt 0) { $before = @($mdLines[0..($insertAt - 1)]) }
+    $after = @(); if ($insertAt -lt $mdLines.Count) { $after = @($mdLines[$insertAt..($mdLines.Count - 1)]) }
+    Set-Content -LiteralPath $deployMd -Value (@($before + @($logLine) + $after)) -Encoding utf8NoBOM
+    Invoke-Git @('add', 'deploy/DEPLOY.md') | Out-Null
+    Invoke-Git @('commit', '-m', "Deploy log: $deployedName (versionCode $deployedCode)") | Out-Null
+    # The pre-push privacy hook runs on every push — no bypass flag is ever
+    # used (the repo privacy rules forbid it, AGENTS.md).
+    Invoke-Git @('push', 'origin', 'main') | Out-Null
+    Write-Output "  deploy log updated for $deployedName"
+
+    Write-Output "Deployed $deployedName. Open the app on your phone; it should offer the update."
+} catch {
+    $reason = $_.Exception.Message
+    if ($step -ge 5 -and $step -le 8 -and -not $DryRun) {
+        # A real change was made (update/publish/scrape): roll it back, report.
+        Write-Output "DEPLOY FAILED at step ${step}: $reason"
+        Invoke-Rollback
+        exit 1
+    }
+    Fail-Deploy $step $reason
+}
