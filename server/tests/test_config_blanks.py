@@ -18,7 +18,12 @@ from pathlib import Path
 import pytest
 
 from app import config
-from app.config import DEFAULT_SCRAPE_RETRY_DELAYS, ConfigError, get_settings
+from app.config import (
+    DEFAULT_SCRAPE_RETRY_DELAYS,
+    DEFAULT_TRUSTED_PROXIES,
+    ConfigError,
+    get_settings,
+)
 
 VALID_JWT_SECRET = "unit-test-signing-secret-32-characters-min"
 
@@ -36,6 +41,7 @@ PUBLIC_DEFAULTS = {
     "SCHEDULER_ENABLED": False,
     "SCRAPE_RETRY_DELAYS": DEFAULT_SCRAPE_RETRY_DELAYS,
     "SCRAPE_HOUR": 3,
+    "TRUSTED_PROXIES": DEFAULT_TRUSTED_PROXIES,
 }
 EMPTY_DEFAULTS = frozenset(
     {"SMTP_HOST", "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "SMTP_FROM_NAME", "ADMIN_EMAIL"}
@@ -67,6 +73,7 @@ def base_env(monkeypatch):
         "SCRAPE_MAX_ATTEMPTS",
         "SCRAPE_RETRY_DELAYS",
         "SCRAPE_HOUR",
+        "TRUSTED_PROXIES",
         "DATA_DIR",
         "IMAGES_DIR",
         "RELEASES_DIR",
@@ -328,3 +335,23 @@ def test_scrape_hour_out_of_range_stops_startup(base_env, raw):
     with pytest.raises(ConfigError) as excinfo:
         get_settings()
     assert "SCRAPE_HOUR" in str(excinfo.value)
+
+
+# --- TRUSTED_PROXIES (D45): blank means the Docker bridge gateway ----------------
+
+
+@pytest.mark.parametrize("raw", ["", "   ", ",,"])
+def test_blank_trusted_proxies_uses_default(base_env, raw):
+    base_env.setenv("TRUSTED_PROXIES", raw)
+    assert get_settings().trusted_proxies == DEFAULT_TRUSTED_PROXIES
+
+
+def test_trusted_proxies_list_replaces_the_default(base_env):
+    base_env.setenv("TRUSTED_PROXIES", "192.0.2.1, 2001:DB8::1")
+    assert get_settings().trusted_proxies == {"192.0.2.1", "2001:db8::1"}
+
+
+def test_malformed_trusted_proxies_stops_startup(base_env):
+    base_env.setenv("TRUSTED_PROXIES", "192.0.2.1, cloudflared")
+    with pytest.raises(ConfigError, match="TRUSTED_PROXIES"):
+        get_settings()

@@ -28,6 +28,7 @@ config typo must never kill the scrape job. This keeps the retry policy
 non-empty, so the job can never silently degrade to a flat 60 s delay.
 """
 
+import ipaddress
 import logging
 import os
 from dataclasses import dataclass
@@ -36,6 +37,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 logger = logging.getLogger(__name__)
 
 DEFAULT_SCRAPE_RETRY_DELAYS: tuple[int, ...] = (60, 120, 300, 600)
+
+# D45: Docker's default bridge gateway, which is how a cloudflared container on
+# the same host appears when it connects to the published port.
+DEFAULT_TRUSTED_PROXIES: frozenset[str] = frozenset({"172.17.0.1"})
 
 
 class ConfigError(RuntimeError):
@@ -138,6 +143,9 @@ class Settings:
     # day and the Family Leaderboard roll over at this hour, not midnight.
     scrape_hour: int = 3
 
+    # D45: peers whose CF-Connecting-IP header is believed (app/client_ip.py).
+    trusted_proxies: frozenset[str] = DEFAULT_TRUSTED_PROXIES
+
 
 def _puzzle_timezone() -> str:
     """``PUZZLE_TIMEZONE`` → a valid IANA zone name, else :class:`ConfigError`.
@@ -170,6 +178,24 @@ def _scrape_hour() -> int:
     if not 0 <= hour <= 23:
         raise ConfigError(f"{name} must be an hour from 0 to 23, got {hour}")
     return hour
+
+
+def _trusted_proxies() -> frozenset[str]:
+    """``TRUSTED_PROXIES`` → comma-separated IP addresses; blank → default.
+
+    A malformed entry stops startup: ignoring it would silently put every
+    visitor back on one shared rate limit.
+    """
+    name = "TRUSTED_PROXIES"
+    parts = [part.strip() for part in _env(name, "").split(",") if part.strip()]
+    if not parts:
+        return DEFAULT_TRUSTED_PROXIES
+    try:
+        return frozenset(str(ipaddress.ip_address(part)) for part in parts)
+    except ValueError as exc:
+        raise ConfigError(
+            f"{name} must be comma-separated IP addresses: {exc}"
+        ) from None
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -241,4 +267,5 @@ def get_settings() -> Settings:
             "SCRAPE_RETRY_DELAYS", DEFAULT_SCRAPE_RETRY_DELAYS
         ),
         scrape_hour=_scrape_hour(),
+        trusted_proxies=_trusted_proxies(),
     )

@@ -30,9 +30,12 @@ class SlidingWindowLimiter:
         self._window_seconds = window_seconds
         self._clock = clock
         self._hits: dict[str, deque[float]] = {}
+        self._last_sweep = clock().timestamp()
 
     def hit(self, key: str) -> bool:
         now = self._clock().timestamp()
+        if now - self._last_sweep >= self._window_seconds:
+            self._sweep(now)
         hits = self._hits.setdefault(key, deque())
         while hits and now - hits[0] >= self._window_seconds:
             hits.popleft()
@@ -40,6 +43,15 @@ class SlidingWindowLimiter:
             return False
         hits.append(now)
         return True
+
+    def _sweep(self, now: float) -> None:
+        """Drop keys idle for a whole window, so old visitors don't pile up."""
+        self._hits = {
+            key: hits
+            for key, hits in self._hits.items()
+            if hits and now - hits[-1] < self._window_seconds
+        }
+        self._last_sweep = now
 
     def reset(self) -> None:
         """Forget all recorded hits (useful between tests)."""

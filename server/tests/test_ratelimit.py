@@ -80,3 +80,15 @@ def test_reset_clears_all_keys():
     assert limiter.hit("1.2.3.4") is False
     limiter.reset()
     assert limiter.hit("1.2.3.4") is True
+
+
+def test_idle_keys_are_forgotten_but_active_ones_keep_their_hits():
+    clock = _clock()
+    limiter = SlidingWindowLimiter(2, 60, clock)
+    limiter.hit("1.2.3.4")
+    clock.advance(30)
+    assert limiter.hit("5.6.7.8") and limiter.hit("5.6.7.8")
+    clock.advance(30)
+
+    assert limiter.hit("5.6.7.8") is False
+    assert set(limiter._hits) == {"5.6.7.8"}
