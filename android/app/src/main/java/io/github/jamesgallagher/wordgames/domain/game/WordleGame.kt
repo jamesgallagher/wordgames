@@ -33,8 +33,8 @@ sealed interface WordleSubmitResult {
     data object AlreadyGuessed : WordleSubmitResult
 
     /**
-     * A wrong guess: the row is consumed and one star cracks (D34 — the star
-     * count itself is derived, see [WordleGameState.stars]). [feedback] holds
+     * A wrong guess: the row is consumed, and from the second one on a star
+     * cracks (D50 — the count is derived, see [WordleGameState.stars]). [feedback] holds
      * the per-tile colours for the row just submitted, in order.
      */
     data class Wrong(val feedback: List<WordleTile>) : WordleSubmitResult
@@ -87,11 +87,8 @@ data class WordleGameState(
         get() = guessesUsed - if (solved) 1 else 0
 
     /**
-     * Stars remaining (D34): five to start, one cracks for the first hint tap
-     * and one for every wrong guess; a lost game breaks them all. A win keeps
-     * whatever is left, floored at one — even a sixth-guess win (five wrong
-     * guesses, or four wrong plus the hint) keeps a single star, so a solved
-     * game never scores zero.
+     * Stars remaining (D50): what solving on the next row would earn, or what
+     * the finished game earned. See [WordleGame.starsFor].
      */
     val stars: Int
         get() = WordleGame.starsFor(outcome == GameOutcome.Lost, wrongGuesses, hintUsed)
@@ -224,7 +221,7 @@ class WordleGame(
      *   is kept so the player can fix it.
      * - **Already guessed** → [WordleSubmitResult.AlreadyGuessed]: costs
      *   nothing (D34), no row consumed.
-     * - **Wrong** → the row is consumed, one star cracks (D34), and the
+     * - **Wrong** → the row is consumed, a star may crack (D50), and the
      *   [MAX_GUESSES]-th wrong guess loses the game (solution revealed — the
      *   engine marks [GameOutcome.Lost]; the screen reads [WordleGameState.puzzle]).
      * - **Correct** (equals the solution) → [WordleSubmitResult.Won].
@@ -299,19 +296,23 @@ class WordleGame(
         /** NYT parity: six guesses ends the game (card criterion 1). */
         const val MAX_GUESSES = 6
 
-        /** Stars at the start of a game; hint and wrong guesses crack them (D34). */
+        /** Stars at the start of a game; the hint and wrong guesses crack them (D50). */
         const val MAX_STARS = 5
 
         /**
-         * The star rule (D34), shared with the saved-game leaderboard result:
-         * a loss breaks all stars; otherwise one cracks per wrong guess and
-         * one for the first hint tap. A **solved** game always keeps at least
-         * one star — the win branch is floored at 1, so a late win (the sixth
-         * guess, or a hinted mid-game win) never scores zero. A zero-star win
-         * would be rejected by the leaderboard server (a solved game must
-         * carry 1–5 stars) and silently drop from the Family Leaderboard.
+         * The star rule (D50), shared with the saved-game leaderboard result:
+         * solving on row 1 or 2 earns 5 stars, then 4, 3, 2 and 1 for rows 3
+         * to 6 — the first wrong guess is free. The first hint tap costs one
+         * more. A **solved** game never earns less than 1 (the leaderboard
+         * server rejects a zero-star win); a loss breaks all stars.
          */
-        fun starsFor(lost: Boolean, wrongGuesses: Int, hintUsed: Boolean): Int =
-            if (lost) 0 else (MAX_STARS - wrongGuesses - (if (hintUsed) 1 else 0)).coerceAtLeast(1)
+        fun starsFor(lost: Boolean, wrongGuesses: Int, hintUsed: Boolean): Int {
+            if (lost) return 0
+            val cracked = (wrongGuesses - FREE_WRONG_GUESSES).coerceAtLeast(0) + if (hintUsed) 1 else 0
+            return (MAX_STARS - cracked).coerceAtLeast(1)
+        }
+
+        /** Wrong guesses that cost no star (D50). */
+        private const val FREE_WRONG_GUESSES = 1
     }
 }

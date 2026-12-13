@@ -342,7 +342,7 @@ private fun PlayingContent(
             .padding(horizontal = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Stars: the hint and every wrong guess crack one (D34; shared StarRow).
+        // Stars: the hint and every wrong guess after the first crack one (D50; shared StarRow).
         StarRow(
             stars = game.stars,
             startStars = game.starsShown,
@@ -811,7 +811,7 @@ private fun WordleEndedContent(
                     )
                     Spacer(Modifier.size(8.dp))
                     Text(
-                        text = starsLine(state.game.stars),
+                        text = wordleStarsLine(state.game.stars),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -874,6 +874,10 @@ private fun WordleEndedContent(
         if (won && revealDone.value) WinCelebrationOverlay(celebration)
     }
 }
+
+/** Like [starsLine], but five stars can include one wrong guess (D50). */
+fun wordleStarsLine(stars: Int): String =
+    if (stars == WordleGame.MAX_STARS) "You earned all 5 stars!" else starsLine(stars)
 
 /** The solution reveal: "The word was" + the word as five green mini-tiles. */
 @Composable

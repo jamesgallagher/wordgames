@@ -20,6 +20,10 @@ class EndScreenTextTest {
         assertEquals("You earned all 5 stars \u2014 no hint, no mistakes!", starsLine(5))
         assertEquals("You earned 3 stars.", starsLine(3))
         assertEquals("You earned 1 star.", starsLine(1))
+        // Wordle's five stars allow one wrong guess, so no "no mistakes".
+        assertEquals("You earned all 5 stars!", wordleStarsLine(5))
+        assertEquals("You earned 3 stars.", wordleStarsLine(3))
+        assertEquals("You earned 1 star.", wordleStarsLine(1))
     }
 
     @Test

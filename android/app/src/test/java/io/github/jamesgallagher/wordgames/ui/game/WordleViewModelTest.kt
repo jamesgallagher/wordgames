@@ -372,10 +372,10 @@ class WordleViewModelTest {
             val vm = viewModel()
             advanceUntilIdle()
             typeWord(vm, "CRIMP")
-            vm.onSubmit() // wrong → one row, one star cracked
+            vm.onSubmit() // wrong → one row; the first wrong guess is free (D50)
             var game = gameOf(vm.state.value)
             assertEquals(1, game.rows.size)
-            assertEquals(4, game.stars)
+            assertEquals(5, game.stars)
 
             // Type the same word again and submit.
             typeWord(vm, "CRIMP")
@@ -383,12 +383,12 @@ class WordleViewModelTest {
             game = gameOf(vm.state.value)
             assertEquals(WordleMessage.AlreadyGuessed, game.message)
             assertEquals(1, game.rows.size) // no new row
-            assertEquals(4, game.stars) // no star cost
+            assertEquals(5, game.stars) // no star cost
             assertEquals(0L, game.shakeToken) // no shake for already-guessed
         }
 
     @Test
-    fun `a wrong guess consumes a row, cracks a star, recomputes feedback and marks the row`() =
+    fun `a first wrong guess consumes a row, keeps all stars, recomputes feedback and marks the row`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val vm = viewModel()
             advanceUntilIdle()
@@ -408,7 +408,7 @@ class WordleViewModelTest {
             )
             assertEquals(1, game.guessesUsed)
             assertEquals(5, game.guessesLeft)
-            assertEquals(4, game.stars) // one wrong guess cracked a star
+            assertEquals(5, game.stars) // the first wrong guess is free (D50)
             assertEquals(0, game.lastSubmitRow) // the row is marked for the flip reveal
             // Keyboard best-feedback: C/I yellow, R/M/P gray.
             assertEquals(WordleTile.Present, game.letterStates['C'])
@@ -532,20 +532,22 @@ class WordleViewModelTest {
         }
 
     @Test
-    fun `a submitted wrong guess and its star survive recreation`() =
+    fun `submitted wrong guesses and the lost star survive recreation`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val vm1 = viewModel()
             advanceUntilIdle()
             typeWord(vm1, "CRIMP")
             vm1.onSubmit()
-            awaitSavedWordleGame(melbourneToday) { it.guessesUsed == 1 }
+            typeWord(vm1, "CHASE")
+            vm1.onSubmit() // the second wrong guess cracks a star (D50)
+            awaitSavedWordleGame(melbourneToday) { it.guessesUsed == 2 }
 
             val vm2 = viewModel()
             advanceUntilIdle()
             val restored = gameOf(settled(vm2))
-            assertEquals(1, restored.rows.size)
+            assertEquals(2, restored.rows.size)
             assertEquals("CRIMP", restored.rows[0].guess)
-            assertEquals(1, restored.guessesUsed)
+            assertEquals(2, restored.guessesUsed)
             assertEquals(4, restored.stars)
             assertNull(restored.message) // transient feedback is never persisted
             assertEquals(0L, restored.shakeToken)
@@ -633,7 +635,7 @@ class WordleViewModelTest {
         val restored = gameOf(settled(vm2))
         assertEquals(1, restored.rows.size)
         assertEquals("CRIMP", restored.rows[0].guess)
-        assertEquals(4, restored.stars)
+        assertEquals(5, restored.stars)
     }
 
     /**

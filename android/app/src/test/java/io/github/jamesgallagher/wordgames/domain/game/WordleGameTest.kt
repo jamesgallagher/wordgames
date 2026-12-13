@@ -172,7 +172,7 @@ class WordleGameTest {
         val game = game()
         game.useHint() // 5 - 1 hint = 4 stars
         listOf("CRIMP", "CHASE", "SLATE").forEach { submitWrong(game, it) }
-        assertEquals(1, game.state.stars) // 4 - 3 wrong guesses
+        assertEquals(2, game.state.stars) // 4 - 2 (the first wrong guess is free)
         assertEquals(GameOutcome.Ongoing, game.state.outcome)
 
         listOf("AUDIO", "ROUND").forEach { submitWrong(game, it) }
@@ -190,10 +190,7 @@ class WordleGameTest {
 
     @Test
     fun `winning on the sixth guess keeps one star`() {
-        // A win keeps whatever is left, floored at one (D34): five wrong
-        // guesses crack five stars, but a solved game never scores zero — the
-        // leaderboard server requires 1–5 stars for a solved game, so the win
-        // branch of the star rule is floored at 1.
+        // Five wrong guesses, the first one free (D50).
         val game = game()
         listOf("CRIMP", "CHASE", "SLATE", "AUDIO", "ROUND").forEach { submitWrong(game, it) }
         typeWord(game, "ZILCH")
@@ -233,13 +230,13 @@ class WordleGameTest {
     fun `an already-guessed repeat costs nothing`() {
         val game = game()
         submitWrong(game, "CRIMP")
-        assertEquals(4, game.state.stars)
+        assertEquals(5, game.state.stars)
 
         // Same word again: no row, no star (D34), guess kept.
         typeWord(game, "CRIMP")
         assertEquals(WordleSubmitResult.AlreadyGuessed, game.submit())
         assertEquals(1, game.state.guessesUsed)
-        assertEquals(4, game.state.stars)
+        assertEquals(5, game.state.stars)
         assertEquals(listOf("CRIMP"), game.state.guesses)
     }
 
@@ -299,31 +296,37 @@ class WordleGameTest {
     }
 
     @Test
-    fun `hint and wrong guesses each crack a star`() {
+    fun `the hint and every wrong guess after the first crack a star`() {
         val game = game()
         game.useHint()
         submitWrong(game, "CRIMP")
         submitWrong(game, "CHASE")
-        assertEquals(2, game.state.stars) // 5 - 1 hint - 2 wrong
+        assertEquals(3, game.state.stars) // 5 - 1 hint - 1 (the second wrong guess)
     }
 
     @Test
-    fun `a solved game keeps at least one star and a loss scores zero`() {
-        // A loss breaks all stars (D34).
+    fun `each solving row earns its stars, with and without the hint`() {
+        // Played through the engine, so the row-to-stars mapping is proven end to end (D50).
+        val wrong = listOf("CRIMP", "CHASE", "SLATE", "AUDIO", "ROUND")
+        fun starsWhenSolvedOnRow(row: Int, hint: Boolean): Int {
+            val game = game()
+            if (hint) game.useHint()
+            wrong.take(row - 1).forEach { submitWrong(game, it) }
+            typeWord(game, "ZILCH")
+            game.submit()
+            assertEquals(GameOutcome.Won, game.state.outcome)
+            assertEquals(row, game.state.guessesUsed)
+            return game.state.stars
+        }
+        assertEquals(listOf(5, 5, 4, 3, 2, 1), (1..6).map { starsWhenSolvedOnRow(it, hint = false) })
+        // The hint costs one, but a solve never earns less than one star.
+        assertEquals(listOf(4, 4, 3, 2, 1, 1), (1..6).map { starsWhenSolvedOnRow(it, hint = true) })
+    }
+
+    @Test
+    fun `a loss scores zero`() {
         assertEquals(0, WordleGame.starsFor(lost = true, wrongGuesses = 0, hintUsed = false))
         assertEquals(0, WordleGame.starsFor(lost = true, wrongGuesses = 6, hintUsed = true))
-        // A win keeps whatever is left, floored at one by the win branch of the
-        // star rule. A clean win on the first guess keeps all five.
-        assertEquals(5, WordleGame.starsFor(lost = false, wrongGuesses = 0, hintUsed = false))
-        assertEquals(3, WordleGame.starsFor(lost = false, wrongGuesses = 2, hintUsed = false))
-        assertEquals(2, WordleGame.starsFor(lost = false, wrongGuesses = 2, hintUsed = true))
-        // The defect cases: a late win, or a hinted mid-game win, used to floor
-        // to 0 — which the leaderboard server rejects for a solved game (it
-        // requires 1–5 stars), silently dropping the win from the board. They
-        // must each keep exactly 1 star.
-        assertEquals(1, WordleGame.starsFor(lost = false, wrongGuesses = 5, hintUsed = false)) // win on guess 6, no hint
-        assertEquals(1, WordleGame.starsFor(lost = false, wrongGuesses = 5, hintUsed = true))  // win on guess 6, hint
-        assertEquals(1, WordleGame.starsFor(lost = false, wrongGuesses = 4, hintUsed = true))  // win on guess 5, hint
     }
 
     // ------------------------------------------------------------------
@@ -341,7 +344,7 @@ class WordleGameTest {
         )
         game.restore(restored)
         assertEquals(restored, game.state)
-        // Stars come from the rule, not a stored field: 5 - 1 hint - 2 wrong.
-        assertEquals(2, game.state.stars)
+        // Stars come from the rule, not a stored field: 5 - 1 hint - 1 (the second wrong guess).
+        assertEquals(3, game.state.stars)
     }
 }
