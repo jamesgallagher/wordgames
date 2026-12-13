@@ -67,7 +67,7 @@ fun spoilerGate(game: WordleUiState, hintDate: String): SpoilerGate = when {
 /** The prompt on the unrevealed spoiler card. */
 fun spoilerPrompt(gate: SpoilerGate): String = when (gate) {
     SpoilerGate.GiveUpFirst -> giveUpPrompt("answer")
-    SpoilerGate.Free -> "Tap to reveal the word and definition"
+    SpoilerGate.Free -> "You've finished today's Wordle, so it's safe to look. Tap to see the word."
     SpoilerGate.Locked -> "Available once today's puzzle has loaded"
 }
 
