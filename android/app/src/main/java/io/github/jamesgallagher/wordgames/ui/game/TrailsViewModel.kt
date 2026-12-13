@@ -83,7 +83,10 @@ data class TrailsGameUiState(
     /** What the Free hint button just did; cleared by the next player action. */
     val hintNotice: String?,
     val outcome: GameOutcome,
-)
+) {
+    /** What the board draws as found: after a give-up that is every answer (D48). */
+    val boardAnswers: List<TrailsFoundWord> get() = foundAnswers + revealedAnswers
+}
 
 /** Screen phases — mirrors [WordleUiState] / [ConnectionsUiState]. */
 sealed interface TrailsUiState {
@@ -320,17 +323,21 @@ class TrailsViewModel(
         persist()
     }
 
-    /** Give up (T5's end flow): all stars break, the clock stops for good. */
+    /**
+     * The player confirmed giving up on the hint screen (D48): all stars
+     * break and the clock stops. Nothing is sent to the leaderboard, so it
+     * does not open by itself either.
+     */
     fun onGiveUp() {
         val engine = game ?: return
         if (!engine.giveUp()) return
-        finish()
+        updateTimer()
         clearNotice()
         publish()
-        persist(sendResult = true)
+        persist()
     }
 
-    /** Clock stops at the last answer / give-up (D35); the finish is fresh. */
+    /** Clock stops at the last answer (D35); the finish is fresh. */
     private fun finish() {
         updateTimer()
         finishedHere = true

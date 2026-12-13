@@ -297,7 +297,6 @@ class MainActivity : ComponentActivity() {
                             onDragTo = trailsViewModel::onDragTo,
                             onRelease = trailsViewModel::onRelease,
                             onUseEarnedHint = { trailsViewModel.onUseEarnedHint() },
-                            onGiveUp = trailsViewModel::onGiveUp,
                             onRetry = trailsViewModel::load,
                             playerName = playerName,
                             onStarsShown = trailsViewModel::onStarsShown,
@@ -352,10 +351,14 @@ class MainActivity : ComponentActivity() {
                                 )
                                 val trailsHintState by trailsHintViewModel.state
                                     .collectAsStateWithLifecycle()
+                                val trailsState by trailsViewModel.state
+                                    .collectAsStateWithLifecycle()
                                 TrailsHintScreen(
                                     state = trailsHintState,
+                                    game = trailsState,
                                     onBack = { screen = boardFor(current.gameKey) },
                                     onRowRevealTap = trailsHintViewModel::onRowRevealTap,
+                                    onGiveUp = trailsViewModel::onGiveUp,
                                     onRetry = trailsHintViewModel::load,
                                 )
                             }

@@ -11,7 +11,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Screen Time's kid app (ST Kid), when it manages this device, installs
-         updates for us (D48). Without this Android hides it from the app. -->
+         updates for us (D49). Without this Android hides it from the app. -->
     <queries>
         <package android:name="au.screentime.kid" />
     </queries>

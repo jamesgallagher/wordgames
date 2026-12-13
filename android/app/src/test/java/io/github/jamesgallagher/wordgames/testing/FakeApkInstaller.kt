@@ -12,7 +12,7 @@ class FakeApkInstaller(var canInstall: Boolean = true) : ApkInstaller {
     val installedFiles = mutableListOf<File>()
     var settingsOpened = 0
 
-    /** Whether Screen Time manages the device, and its answer to an install (D48). */
+    /** Whether Screen Time manages the device, and its answer to an install (D49). */
     var screenTime = false
     var screenTimeAnswer = true
     val screenTimeFiles = mutableListOf<File>()

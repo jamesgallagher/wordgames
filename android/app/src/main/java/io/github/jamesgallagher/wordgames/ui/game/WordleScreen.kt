@@ -61,6 +61,8 @@ import io.github.jamesgallagher.wordgames.R
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 import io.github.jamesgallagher.wordgames.domain.game.WordleGame
 import io.github.jamesgallagher.wordgames.domain.game.WordleTile
+import io.github.jamesgallagher.wordgames.ui.hint.GAVE_UP_DETAIL
+import io.github.jamesgallagher.wordgames.ui.hint.GAVE_UP_TITLE
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,10 +110,6 @@ private val KEYBOARD_BOTTOM_LETTERS = "ZXCVBNM"
 /** NYT-parity transient messages (functional strings, verbatim). */
 const val NOT_IN_WORD_LIST = "Not in word list"
 const val ALREADY_GUESSED = "Already guessed"
-
-/** The end screen after giving up to see the answer (D47). */
-const val WORDLE_GAVE_UP_TITLE = "You gave up"
-const val WORDLE_GAVE_UP_DETAIL = "You're not on today's leaderboard."
 
 /** The message text for a [WordleMessage]. */
 fun wordleMessageText(message: WordleMessage): String = when (message) {
@@ -836,14 +834,14 @@ private fun WordleEndedContent(
                     LossAnimation()
                     Spacer(Modifier.size(8.dp))
                     Text(
-                        text = if (state.game.gaveUp) WORDLE_GAVE_UP_TITLE else niceTryLine(playerName),
+                        text = if (state.game.gaveUp) GAVE_UP_TITLE else niceTryLine(playerName),
                         style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
                     )
                     if (state.game.gaveUp) {
                         Spacer(Modifier.size(6.dp))
                         Text(
-                            text = WORDLE_GAVE_UP_DETAIL,
+                            text = GAVE_UP_DETAIL,
                             style = MaterialTheme.typography.bodyLarge,
                             textAlign = TextAlign.Center,
                         )

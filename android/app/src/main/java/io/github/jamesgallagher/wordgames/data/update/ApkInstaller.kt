@@ -28,7 +28,7 @@ interface ApkInstaller {
 
     /**
      * True when Screen Time's kid app manages this device and can install the
-     * update for us (D48), so no system installer or permission is needed.
+     * update for us (D49), so no system installer or permission is needed.
      */
     fun screenTimeInstalls(): Boolean
 

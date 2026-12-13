@@ -12,7 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Updates through Screen Time's kid app (D48). On a device it manages, that app
+ * Updates through Screen Time's kid app (D49). On a device it manages, that app
  * is Device Owner and may install without asking; it accepts only Word Games,
  * signed with the release key, and only a newer version. Everywhere else
  * [available] is false and the system installer is used as before.

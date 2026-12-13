@@ -23,11 +23,10 @@ class TrailsEndFlowTextTest {
     }
 
     @Test
-    fun `the result title uses the player's name for both outcomes`() {
+    fun `the result title names the winner and says a loss was a give-up`() {
         assertEquals("Well done, Alex!", trailsResultTitle(GameOutcome.Won, "Alex"))
         assertEquals("Well done!", trailsResultTitle(GameOutcome.Won, ""))
-        assertEquals("Nice try, Sam", trailsResultTitle(GameOutcome.Lost, " Sam "))
-        assertEquals("Nice try", trailsResultTitle(GameOutcome.Lost, "  "))
+        assertEquals("You gave up", trailsResultTitle(GameOutcome.Lost, "Sam"))
     }
 
     @Test
@@ -38,8 +37,7 @@ class TrailsEndFlowTextTest {
     }
 
     @Test
-    fun `the give-up and leaderboard labels are the shared D34 and D35 strings`() {
-        assertEquals("Give up", TRAILS_GIVE_UP_LABEL)
+    fun `the leaderboard labels are the shared D34 and D35 strings`() {
         assertEquals(VIEW_LEADERBOARD, trailsViewLeaderboardLabel())
         assertEquals("View Family Leaderboard", trailsViewLeaderboardLabel())
         assertEquals("Come back tomorrow to try again.", COME_BACK_TOMORROW)

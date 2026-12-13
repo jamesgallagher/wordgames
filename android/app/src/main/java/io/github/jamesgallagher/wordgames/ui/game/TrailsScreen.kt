@@ -58,6 +58,7 @@ import io.github.jamesgallagher.wordgames.domain.game.Cell
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 import io.github.jamesgallagher.wordgames.domain.game.TrailsFeedback
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
+import io.github.jamesgallagher.wordgames.ui.hint.GAVE_UP_DETAIL
 import kotlinx.coroutines.delay
 
 /*
@@ -71,7 +72,7 @@ import kotlinx.coroutines.delay
  * a star (D34). Typography is editorial: serif for the clue and letters,
  * monospaced for the traced word; no new font assets needed.
  *
- * T5 adds the end flow on top of the board: a give-up button, the D34 loss
+ * T5 adds the end flow (giving up lives on the hint screen, D48): the D34 loss
  * quote, results, a "View Family Leaderboard" button, and the D35 3-second
  * auto-open after a fresh finish. A reopened finished game shows its settled
  * result with no auto-open. The lightbulb hint screen is a separate T5 screen.
@@ -94,7 +95,6 @@ fun TrailsScreen(
     onDragTo: (Cell) -> Unit,
     onRelease: () -> Unit,
     onUseEarnedHint: () -> Unit,
-    onGiveUp: () -> Unit,
     onRetry: () -> Unit,
     gameName: String = "Trails",
     playerName: String = "",
@@ -144,7 +144,6 @@ fun TrailsScreen(
                     onDragTo = onDragTo,
                     onRelease = onRelease,
                     onUseEarnedHint = onUseEarnedHint,
-                    onGiveUp = onGiveUp,
                     onStarsShown = onStarsShown,
                     onShowLeaderboard = onShowLeaderboard,
                 )
@@ -157,7 +156,6 @@ fun TrailsScreen(
                         onDragTo = onDragTo,
                         onRelease = onRelease,
                         onUseEarnedHint = onUseEarnedHint,
-                        onGiveUp = onGiveUp,
                         onStarsShown = onStarsShown,
                         onShowLeaderboard = onShowLeaderboard,
                         ended = state,
@@ -249,7 +247,6 @@ private fun BoardContent(
     onDragTo: (Cell) -> Unit,
     onRelease: () -> Unit,
     onUseEarnedHint: () -> Unit,
-    onGiveUp: () -> Unit,
     onStarsShown: (Int) -> Unit,
     onShowLeaderboard: () -> Unit,
     ended: TrailsUiState.Ended? = null,
@@ -288,32 +285,39 @@ private fun BoardContent(
         Spacer(Modifier.size(10.dp))
         CounterRow(game, palette)
 
-        Spacer(Modifier.size(6.dp))
-        TraceSlot(game, palette)
+        if (ended != null && game.gaveUp) {
+            // Straight back from the hint screen: the result must not hide
+            // below the tall completed board, and the play controls are done
+            // with (D48).
+            Spacer(Modifier.size(14.dp))
+            Text(
+                text = trailsResultTitle(ended.outcome, playerName),
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.size(4.dp))
+            Text(
+                text = GAVE_UP_DETAIL,
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            Spacer(Modifier.size(6.dp))
+            TraceSlot(game, palette)
 
-        // §7.2: everything the player needs sits ABOVE the board. The board
-        // is ~1.33× the screen width tall and a touch on it disables page
-        // scroll, so a control below it is unreachable on a short screen (B3).
-        Spacer(Modifier.size(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            FreeHintButton(game, palette, onUseEarnedHint, Modifier.weight(1f))
-            // Give up (T5): reveals the answers, counts as a loss (0 stars).
-            // Above the board with the other controls, so it stays reachable.
-            TextButton(onClick = onGiveUp, enabled = ended == null) {
-                Text(TRAILS_GIVE_UP_LABEL)
-            }
+            // §7.2: everything the player needs sits ABOVE the board. The board
+            // is ~1.33× the screen width tall and a touch on it disables page
+            // scroll, so a control below it is unreachable on a short screen (B3).
+            Spacer(Modifier.size(8.dp))
+            FreeHintButton(game, palette, onUseEarnedHint, Modifier.fillMaxWidth())
+            Text(
+                text = "Earned with bonus words — never costs a star",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+                textAlign = TextAlign.Center,
+            )
         }
-        Text(
-            text = "Earned with bonus words — never costs a star",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp),
-            textAlign = TextAlign.Center,
-        )
 
         Spacer(Modifier.size(10.dp))
         TrailsBoard(
@@ -559,7 +563,7 @@ private fun EndStrip(
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (!ended.showEndSequence) {
+        if (ended.outcome == GameOutcome.Won && !ended.showEndSequence) {
             // Reopened finished game: settled result, no celebration.
             Text(
                 text = "Finished board",
@@ -607,12 +611,6 @@ private fun EndStrip(
             Spacer(Modifier.size(12.dp))
             LossAnimation()
             Spacer(Modifier.size(8.dp))
-            Text(
-                text = trailsResultTitle(ended.outcome, playerName),
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.size(6.dp))
             // T4-N2 / D34: the daily quote, stable for the puzzle date.
             Text(
                 text = trailsLossQuoteLine(game.puzzleDate),

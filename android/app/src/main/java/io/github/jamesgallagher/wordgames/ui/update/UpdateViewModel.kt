@@ -44,7 +44,7 @@ enum class UpdatePhase {
     /** Downloaded + sha256-verified — offer the system installer. */
     READY_TO_INSTALL,
 
-    /** Screen Time is installing the verified file; Android then restarts the app (D48). */
+    /** Screen Time is installing the verified file; Android then restarts the app (D49). */
     INSTALLING,
 
     /** Verified, but the app lacks REQUEST_INSTALL_PACKAGES permission. */
@@ -79,7 +79,7 @@ data class UpdateUiState(
     val bytesRead: Long = 0,
     val totalBytes: Long = 0,
     val errorMessage: String? = null,
-    /** Screen Time installs on this device, so one tap on Update does it all (D48). */
+    /** Screen Time installs on this device, so one tap on Update does it all (D49). */
     val oneTap: Boolean = false,
     /** The footer's view of the installed version (D36). */
     val versionStatus: VersionStatus = VersionStatus.CHECKING,
