@@ -74,6 +74,8 @@ data class WordleGameState(
     val outcome: GameOutcome,
     /** The hint bulb was tapped during play (the first tap cracks one star, D34). */
     val hintUsed: Boolean,
+    /** The player gave up to see the answer (D47): a loss that is never sent to the leaderboard. */
+    val gaveUp: Boolean = false,
 ) {
 
     /**
@@ -264,6 +266,18 @@ class WordleGame(
     fun useHint(): Boolean {
         if (state.outcome != GameOutcome.Ongoing || state.hintUsed) return false
         state = state.copy(hintUsed = true)
+        return true
+    }
+
+    /**
+     * The player gave up to see the answer (D47): the game is lost, all stars
+     * break and no more guesses are accepted. Guesses already made are kept.
+     *
+     * @return false when the game was already over (nothing changes).
+     */
+    fun giveUp(): Boolean {
+        if (state.outcome != GameOutcome.Ongoing) return false
+        state = state.copy(outcome = GameOutcome.Lost, gaveUp = true, currentGuess = "")
         return true
     }
 

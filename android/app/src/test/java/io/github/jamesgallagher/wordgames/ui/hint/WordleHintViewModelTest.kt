@@ -15,6 +15,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
+import io.github.jamesgallagher.wordgames.ui.game.WordleGameUiState
+import io.github.jamesgallagher.wordgames.ui.game.WordleUiState
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -323,14 +326,40 @@ class WordleHintViewModelTest {
     }
 
     @Test
+    fun `the answer needs a give-up during play, is free after, and locked without today's game`() {
+        val game = WordleGameUiState(
+            puzzleDate = "2026-12-09",
+            puzzleNumber = 1,
+            rows = emptyList(),
+            currentGuess = "",
+            guessesUsed = 0,
+            guessesLeft = 6,
+        )
+        val playing = WordleUiState.Playing(game)
+        val ended = WordleUiState.Ended(game, GameOutcome.Lost)
+
+        assertEquals(SpoilerGate.GiveUpFirst, spoilerGate(playing, "2026-12-09"))
+        assertEquals(SpoilerGate.Free, spoilerGate(ended, "2026-12-09"))
+        // Yesterday's game, still open after the day rolled over.
+        assertEquals(SpoilerGate.Locked, spoilerGate(playing, "2026-12-10"))
+        assertEquals(SpoilerGate.Locked, spoilerGate(ended, "2026-12-10"))
+        assertEquals(SpoilerGate.Locked, spoilerGate(WordleUiState.Loading, "2026-12-09"))
+        assertEquals(SpoilerGate.Locked, spoilerGate(WordleUiState.Error("x"), "2026-12-09"))
+    }
+
+    @Test
     fun `spoiler descriptions cover the gate and the reveal`() {
         assertEquals(
             "Spoiler. Tap to reveal the word and definition",
-            spoilerDescription("ZILCH", "definition", revealed = false),
+            spoilerDescription("ZILCH", "definition", revealed = false, gate = SpoilerGate.Free),
+        )
+        assertEquals(
+            "Spoiler. Tap to give up and see the answer",
+            spoilerDescription("ZILCH", "definition", revealed = false, gate = SpoilerGate.GiveUpFirst),
         )
         assertEquals(
             "Spoiler. The word was ZILCH. definition",
-            spoilerDescription("ZILCH", "definition", revealed = true),
+            spoilerDescription("ZILCH", "definition", revealed = true, gate = SpoilerGate.Free),
         )
     }
 

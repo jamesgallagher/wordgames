@@ -58,6 +58,8 @@ data class SavedWordleGameState(
     val stars: Int = WordleGame.MAX_STARS,
     /** The hint bulb was tapped during play (D34). */
     val hintUsed: Boolean = false,
+    /** The player gave up to see the answer (D47); absent on older rows → false. */
+    val gaveUp: Boolean = false,
     /** Time spent playing so far in milliseconds (D35); stops for good at the final guess. */
     val elapsedMs: Long = 0,
     /** The finished game has reached the Family Leaderboard (D35). */
@@ -89,6 +91,7 @@ fun WordleGameState.toSaved(): SavedWordleGameState = SavedWordleGameState(
     },
     stars = stars,
     hintUsed = hintUsed,
+    gaveUp = gaveUp,
     solution = puzzle.solution.trim().uppercase(Locale.ROOT),
     nytId = puzzle.nytId,
     puzzleNumber = puzzle.puzzleNumber,
@@ -168,5 +171,6 @@ fun SavedWordleGameState.toEngineState(puzzle: WordlePuzzle): WordleGameState {
         solved = solved,
         outcome = outcome,
         hintUsed = hintUsed,
+        gaveUp = gaveUp,
     )
 }

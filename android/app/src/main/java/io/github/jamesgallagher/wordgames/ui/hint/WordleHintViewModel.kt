@@ -172,7 +172,10 @@ class WordleHintViewModel(
         _state.value = ready.copy(content = ready.content.copy(entries = entries))
     }
 
-    /** Tap the spoiler card: reveal the word + definition (one-way, transient). */
+    /**
+     * Reveal the word + definition (one-way, transient). The screen only calls
+     * this once today's game is over — solved, lost or given up (D47).
+     */
     fun onSpoilerRevealTap() {
         val ready = _state.value as? WordleHintUiState.Ready ?: return
         if (ready.content.spoiler.revealed) return
