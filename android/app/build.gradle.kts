@@ -102,8 +102,8 @@ android {
         applicationId = "io.github.jamesgallagher.wordgames"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.4.2"
+        versionCode = 7
+        versionName = "0.4.3"
         buildConfigField("String", "SERVER_BASE_URL", "\"$serverBaseUrl\"")
     }
 
