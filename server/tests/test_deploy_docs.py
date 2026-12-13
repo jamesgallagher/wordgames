@@ -1,20 +1,29 @@
-"""Static documentation tests for the deploy pipeline docs (card DEPLOY-1c).
+"""Static documentation tests for the deploy pipeline docs (card DEPLOY-1c,
+updated for decision D46 — deploy over the maintainer's existing SSH key).
 
 Guards the contract between the committed docs and the reviewed scripts:
 
 * ``deploy/DEPLOY.md`` exists, pins the release signing fingerprint, carries
   ONLY the sanctioned placeholders (192.0.2.x IPs, example.com domains, the
-  public ghcr.io/github.com repos), and its "## Deploy log" section is
-  EXACTLY compatible with what ``deploy/deploy.ps1`` step 10 appends: same
-  heading text (the script searches ``^##\\s+Deploy log``) and a table header
-  whose cell count matches the row template ``Format-DeployLogLine`` in
+  public ghcr.io/github.com repos), its "## Deploy log" section is EXACTLY
+  compatible with what ``deploy/deploy.ps1`` step 10 appends: same heading
+  text (the script searches ``^##\\s+Deploy log``) and a table header whose
+  cell count matches the row template ``Format-DeployLogLine`` in
   ``deploy/deploy-lib.ps1`` actually writes (asserted by parsing the lib
-  function's return template — not by a hardcoded copy).
+  function's return template — not by a hardcoded copy). D46: the one-time
+  setup no longer generates a restricted key or installs an authorized_keys
+  forced-command line; the direct-invocation form
+  (``SSH_ORIGINAL_COMMAND='<verb> <args>' <script>``) and the
+  ``[A-Za-z0-9._-]`` token rule are documented, and ``WORDGAMES_SSH_KEY``
+  is documented as OPTIONAL.
 * ``AGENTS.md`` carries the Deploy rule (``deploy/deploy.ps1``, ``-DryRun``
   guidance) and exactly one DEPLOY-1 stage-checklist line (ticked or not).
 * ``.opencode/command/deploy.md`` exists, has a ``description:`` frontmatter
   and points at ``deploy/deploy.ps1``.
-* ``deploy/.env.deploy.example`` lists all four env keys.
+* ``deploy/.env.deploy.example`` lists all four env keys; D46: no
+  restricted-key generation or forced-command wording remains, and
+  ``WORDGAMES_SSH_KEY`` is documented as OPTIONAL (blank/absent -> ssh
+  default key).
 
 No pwsh, no git, no network: pure file assertions, so the tests run anywhere.
 """
@@ -42,9 +51,12 @@ SIGNING_FINGERPRINT = (
 
 # The keys deploy/.env.deploy.example lists. WORDGAMES_CONTAINER is OPTIONAL
 # (review finding N3): the authoritative container name lives in
-# remote-deploy.conf ON UNRAID; deploy.ps1 only REQUIRES the other three (see
-# test_deploy_ps1.py's test_container_env_key_is_optional_not_required). The
-# example keeps the key so users' local .env.deploy files stay valid.
+# remote-deploy.conf ON UNRAID. WORDGAMES_SSH_KEY is OPTIONAL too (decision
+# D46): blank/absent -> ssh uses the maintainer's normal default key.
+# deploy.ps1 only REQUIRES WORDGAMES_SSH_TARGET + WORDGAMES_PUBLIC_URL (see
+# test_deploy_ps1.py's test_ssh_key_is_optional_target_and_url_required).
+# The example keeps all four keys so users' local .env.deploy files stay
+# valid.
 EXAMPLE_ENV_KEYS = (
     "WORDGAMES_SSH_TARGET",
     "WORDGAMES_SSH_KEY",
@@ -181,6 +193,40 @@ def test_deploy_md_never_bypasses_privacy_hook():
     assert "--no-verify" not in text
 
 
+def test_deploy_md_drops_restricted_key_setup():
+    """D46: the one-time setup no longer generates a restricted key, installs
+    an authorized_keys forced-command line, or proves a restriction — those
+    steps are GONE (deploy runs over the maintainer's existing SSH access)."""
+    text = DEPLOY_MD.read_text(encoding="utf-8")
+    assert "ssh-keygen" not in text, "restricted-key generation must be gone (D46)"
+    assert "no-port-forwarding" not in text, (
+        "the forced-command authorized_keys entry must be gone (D46)"
+    )
+    assert "wordgames_deploy" not in text, (
+        "the retired restricted-key path must not be documented (D46)"
+    )
+    assert "Prove the restriction" not in text
+
+
+def test_deploy_md_documents_direct_invocation_and_optional_key():
+    """D46: the new setup wording is present — install the SCRIPT (root-owned,
+    755, LF, sha256 match); WORDGAMES_SSH_KEY documented OPTIONAL (blank/
+    absent -> ssh default key); the invocation form
+    SSH_ORIGINAL_COMMAND='<verb> <args>' <script> and the [A-Za-z0-9._-]
+    token rule are documented."""
+    text = DEPLOY_MD.read_text(encoding="utf-8")
+    assert "SSH_ORIGINAL_COMMAND='<verb> <args>'" in text
+    assert "/mnt/user/appdata/wordgames/deploy/remote-deploy.sh" in text
+    assert "[A-Za-z0-9._-]" in text
+    # The script-install requirements (D46 setup step (a)).
+    assert "chmod 755" in text
+    assert "sha256" in text
+    # WORDGAMES_SSH_KEY is documented OPTIONAL on its own table row.
+    assert re.search(r"WORDGAMES_SSH_KEY[^\n]*OPTIONAL", text), (
+        "the env table must document WORDGAMES_SSH_KEY as OPTIONAL (D46)"
+    )
+
+
 # --- AGENTS.md --------------------------------------------------------------------------
 
 
@@ -218,7 +264,24 @@ def test_opencode_deploy_command():
 
 def test_env_example_lists_all_four_keys():
     """The example lists all four keys (WORDGAMES_CONTAINER stays for local
-    reference even though it is optional — N3)."""
+    reference even though it is optional — N3; WORDGAMES_SSH_KEY stays listed
+    even though it is optional — D46)."""
     text = ENV_EXAMPLE.read_text(encoding="utf-8")
     for key in EXAMPLE_ENV_KEYS:
         assert re.search(rf"^{key}=", text, re.MULTILINE), f"{key} missing from .env.deploy.example"
+
+
+def test_env_example_ssh_key_optional_no_restricted_key():
+    """D46: the example documents WORDGAMES_SSH_KEY as OPTIONAL (blank/absent
+    -> ssh uses the default key; when set it is used with -i + IdentitiesOnly)
+    and carries NO restricted-key generation or forced-command wording."""
+    text = ENV_EXAMPLE.read_text(encoding="utf-8")
+    assert "ssh-keygen" not in text
+    assert "no-port-forwarding" not in text
+    assert "forced-command" not in text.lower()
+    assert "wordgames_deploy" not in text
+    # The OPTIONAL wording sits with the SSH_KEY comment block.
+    key_idx = text.index("WORDGAMES_SSH_KEY=")
+    comment_block = text[max(0, key_idx - 600):key_idx]
+    assert "OPTIONAL" in comment_block
+    assert "default key" in comment_block

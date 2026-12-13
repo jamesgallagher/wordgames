@@ -5,11 +5,12 @@
 
 .DESCRIPTION
     Drives the Unraid box over SSH through deploy/unraid/remote-deploy.sh (the
-    forced-command script from card DEPLOY-1): preflight gates, version bump,
-    release build + signing checks, container update to the pinned server
-    commit, APK publish, scrape, verification, an end-to-end pass through
-    Cloudflare, the deploy-log row, and automatic rollback on any failure in
-    steps 5-8.
+    deploy script from card DEPLOY-1): invoked DIRECTLY over the maintainer's
+    EXISTING SSH access — no restricted key, no Unraid ssh-config change
+    (decision D46). Preflight gates, version bump, release build + signing
+    checks, container update to the pinned server commit, APK publish, scrape,
+    verification, an end-to-end pass through Cloudflare, the deploy-log row,
+    and automatic rollback on any failure in steps 5-8.
 
     Runs from the repo root on the Windows build box (pwsh 7+):
         pwsh -File deploy\deploy.ps1                 full deploy
@@ -45,16 +46,24 @@ $SigningFingerprint = '29:76:5B:DF:3B:73:F9:69:CD:B3:35:35:D4:8E:8B:A7:BE:C6:D9:
 # The committed placeholder server URL (build.gradle.kts default). The string
 # itself is the SANCTIONED placeholder form, not a private value.
 $ServerUrlPlaceholder = 'wordgames.example.com'
+# Where remote-deploy.sh lives on Unraid (one-time setup installs it there;
+# decision D46). deploy.ps1 invokes it DIRECTLY — the verb travels in
+# SSH_ORIGINAL_COMMAND, the script's dispatch is unchanged.
+$RemoteDeployScript = '/mnt/user/appdata/wordgames/deploy/remote-deploy.sh'
 
-# Required deploy/.env.deploy keys. WORDGAMES_PUBLIC_URL is checked at env-load
-# time (fail-closed) even though the spec places its use at step 8: a missing or
-# placeholder URL discovered AFTER the container update would trigger a rollback
-# for a configuration error, so it must fail before anything changes.
+# Required deploy/.env.deploy keys (decision D46): the SSH target and the
+# public URL. WORDGAMES_SSH_KEY is OPTIONAL — blank/absent means ssh uses the
+# maintainer's normal default key (BatchMode=yes still turns any prompt into a
+# hard failure); when set it is used with -i + IdentitiesOnly as before.
+# WORDGAMES_PUBLIC_URL is checked at env-load time (fail-closed) even though
+# the spec places its use at step 8: a missing or placeholder URL discovered
+# AFTER the container update would trigger a rollback for a configuration
+# error, so it must fail before anything changes.
 # WORDGAMES_CONTAINER is deliberately NOT required (review finding N3): the
 # authoritative container name lives in remote-deploy.conf ON UNRAID (default
 # "wordgames"); the build-box value is informational only and deploy.ps1 never
 # uses it — requiring it would fail deploys over dead config.
-$RequiredEnvKeys = @('WORDGAMES_SSH_TARGET', 'WORDGAMES_SSH_KEY', 'WORDGAMES_PUBLIC_URL')
+$RequiredEnvKeys = @('WORDGAMES_SSH_TARGET', 'WORDGAMES_PUBLIC_URL')
 
 # --- step tracking + failure reporting ---------------------------------------------
 # $step is the step currently executing; every failure prints
@@ -152,7 +161,23 @@ function Invoke-SshRaw {
         [string[]]$VerbArgs = @(),
         [string]$StdinFile
     )
-    $command = (@($Verb) + $VerbArgs) -join ' '
+    # D46 gate: every verb/argument token must match [A-Za-z0-9._-]+ BEFORE
+    # ssh is invoked — the remote command is wrapped in single quotes
+    # (SSH_ORIGINAL_COMMAND='<verb> <args>' <script>), and a token containing a
+    # quote or shell metacharacter could break out of that quoting. Real tokens
+    # (shas, wordgames-<code>.apk, version digits/names, backup names, verbs)
+    # all fit; anything else is refused here, at the ONE funnel every verb call
+    # passes through. The offending token is deploy metadata (sha/name/version)
+    # — never a target, URL or secret — so naming it in the message is safe.
+    $unsafe = Get-UnsafeVerbToken -Verb $Verb -VerbArgs $VerbArgs
+    if ($null -ne $unsafe) {
+        throw "deploy verb '$Verb' refused: token '$unsafe' is not [A-Za-z0-9._-] — refusing to invoke ssh"
+    }
+    # D46 invocation form: ONE argv element. The remote shell parses the
+    # SSH_ORIGINAL_COMMAND='...' prefix as an env assignment and runs the
+    # installed script; the script's $SSH_ORIGINAL_COMMAND dispatch is
+    # UNCHANGED (remote-deploy.sh is byte-identical to the DEPLOY-1 card).
+    $command = "SSH_ORIGINAL_COMMAND='" + ((@($Verb) + $VerbArgs) -join ' ') + "' " + $RemoteDeployScript
     $argv = New-SshInvocation -Key $env:WORDGAMES_SSH_KEY -Target $env:WORDGAMES_SSH_TARGET -Command $command
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     # Resolve via PowerShell's command discovery (honours PATHEXT) so a stubbed
@@ -201,7 +226,7 @@ function Invoke-Ssh {
 
 # Read-VerifyProbe — parse a verify-probe result (from Invoke-SshRaw) into JSON.
 #
-# Tolerant of EXIT CODES (review finding N2): the forced command ALWAYS prints
+# Tolerant of EXIT CODES (review finding N2): the remote script ALWAYS prints
 # the verify JSON before exiting 1 on a not-ok day, so "valid JSON + exit 1"
 # parses normally — a morning whose scrape failed is exactly when you deploy a
 # fix. NOT tolerant of EMPTY output (card DEPLOY-1 cycle 3, finding D): empty
@@ -463,10 +488,12 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $root '.privacy-terms'))) {
         throw '.privacy-terms is missing — the pre-push privacy hook cannot run without it'
     }
-    # Restricted-key liveness: the forced command answers ping with 'ok'.
+    # SSH liveness over the EXISTING key (D46): the installed script answers
+    # ping with 'ok'. No restricted key and no ssh-config change — plain ssh
+    # (default key, or WORDGAMES_SSH_KEY when set) running the script verb.
     $ping = (Invoke-Ssh -Verb 'ping').Trim()
     if ($ping -ne 'ok') {
-        throw "restricted-key ping did not return 'ok' (got: '$ping') — check the forced-command setup"
+        throw "ssh ping did not return 'ok' (got: '$ping') — check SSH access to the target (key, reachability, root login); see deploy/DEPLOY.md troubleshooting"
     }
     Write-Output "  preflight ok (HEAD $headSha, server image tag $serverSha)"
 
@@ -637,13 +664,13 @@ try {
     $prevRevision = ($currentLines | Where-Object { $_ -match '^revision=' } | Select-Object -First 1) -replace '^revision=', ''
     Write-Output "  current image captured (digest $prevDigest, revision $prevRevision)"
 
-    # The CURRENT published release, for rollback safety. The forced command has
+    # The CURRENT published release, for rollback safety. remote-deploy.sh has
     # no file-fetch verb, so the manifest content comes from the verify JSON
     # (.version is exactly what /api/app/version serves from wordgames.json —
     # same fields), and the APK bytes come over the PUBLIC url's /releases/<file>
     # (the same path the in-app updater downloads from). Judgement call, flagged
-    # in the card report: fetching the APK "over ssh" is impossible under the
-    # forced-command contract (card DEPLOY-1a).
+    # in the card report: fetching the APK "over ssh" is impossible — the script
+    # has no fetch verb (card DEPLOY-1a).
     #
     # Tolerant probe (same class as step 2, review finding N2): a not-ok day
     # still carries .version, and the capture must not abort a deploy that

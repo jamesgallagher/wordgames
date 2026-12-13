@@ -214,29 +214,63 @@ function Test-PublicUrl {
     return -not ($Url -like '*example.com*')
 }
 
-# New-SshInvocation — the ssh argv for one remote-deploy.sh verb call.
+# Get-UnsafeVerbToken — the FIRST verb/argument token that is NOT safe to place
+# inside the remote single-quoted SSH_ORIGINAL_COMMAND value, or $null when
+# every token is safe (decision D46).
 #
-#   ssh -o BatchMode=yes -o IdentitiesOnly=yes -i <key> <target> "<verb> <args>"
+# WHY this gate exists: deploy.ps1 invokes the installed script with
+#   ssh <target> "SSH_ORIGINAL_COMMAND='<verb> <args>' <script path>"
+# as ONE argv element. The remote shell word-splits the env var's value, so a
+# token containing a single quote, space, ';', '$', '&', '|', '/' or any other
+# shell metacharacter could break out of the remote quoting and inject a
+# command. Every token the deploy ever passes (commit shas, wordgames-<code>.apk,
+# versionCode digits, versionName like 0.4.0, backup names, the verbs
+# current-image/scrape-all) matches [A-Za-z0-9._-]+, so the gate only rejects
+# the impossible — and it fails closed BEFORE ssh is ever invoked. deploy.ps1
+# wires this into Invoke-SshRaw, the ONE funnel every verb call passes through.
+function Get-UnsafeVerbToken {
+    param(
+        [Parameter(Mandatory)][string]$Verb,
+        [string[]]$VerbArgs = @()
+    )
+    foreach ($token in (@($Verb) + @($VerbArgs))) {
+        # [string] coercion: a $null token must count as UNSAFE (empty string
+        # fails the 1+ char rule), never slip through as "no offending token".
+        $t = [string]$token
+        if ($t -notmatch '^[A-Za-z0-9._-]+$') {
+            return $t
+        }
+    }
+    return $null
+}
+
+# New-SshInvocation — the ssh argv for one remote-deploy.sh verb call (D46).
 #
-# WHY IdentitiesOnly: without it, ssh may silently try the agent's other keys
-# (e.g. the admin key) and the forced-command restriction would not be proven —
-# the deploy would run as a different identity than intended. BatchMode=yes
-# makes any password/host-key prompt a hard failure instead of a hang.
-# The remote command is passed as ONE argv element; remote-deploy.sh receives
-# it in $SSH_ORIGINAL_COMMAND and word-splits it there.
+#   with key set:    ssh -o BatchMode=yes -o IdentitiesOnly=yes -i <key> <target> <command>
+#   key blank/absent: ssh -o BatchMode=yes <target> <command>
+#
+# WORDGAMES_SSH_KEY is OPTIONAL (decision D46): blank/absent omits BOTH -i and
+# -o IdentitiesOnly=yes so ssh uses the maintainer's normal default key. When
+# set, the key is used as before and IdentitiesOnly stays load-bearing —
+# without it ssh may silently try the agent's other keys and the deploy would
+# run as a different identity than intended. BatchMode=yes is ALWAYS kept: any
+# password/host-key prompt must be a hard failure instead of a hang (the deploy
+# runs unattended). <command> is the ONE argv element the caller builds (see
+# Invoke-SshRaw in deploy.ps1: the SSH_ORIGINAL_COMMAND='<verb> <args>' <script>
+# form); remote-deploy.sh's dispatch reads it from $SSH_ORIGINAL_COMMAND and is
+# unchanged.
 function New-SshInvocation {
     param(
-        [Parameter(Mandatory)][string]$Key,
+        [AllowNull()][string]$Key,
         [Parameter(Mandatory)][string]$Target,
         [Parameter(Mandatory)][string]$Command
     )
-    return @(
-        '-o', 'BatchMode=yes',
-        '-o', 'IdentitiesOnly=yes',
-        '-i', $Key,
-        $Target,
-        $Command
-    )
+    $argv = @('-o', 'BatchMode=yes')
+    if (-not [string]::IsNullOrWhiteSpace($Key)) {
+        $argv += @('-o', 'IdentitiesOnly=yes', '-i', $Key)
+    }
+    $argv += @($Target, $Command)
+    return ,$argv
 }
 
 # Format-DeployLogLine — one row of the "## Deploy log" table in deploy/DEPLOY.md:

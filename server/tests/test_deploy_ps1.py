@@ -102,6 +102,11 @@ VERIFY_JSON = json.dumps(
 # Mutating remote-deploy.sh verbs: a dry run must NEVER invoke any of them.
 MUTATING_VERBS = ("update", "publish", "backup", "scrape-all", "rollback")
 
+# Where remote-deploy.sh lives on Unraid (deploy.ps1's $RemoteDeployScript,
+# decision D46): every ssh call must invoke the installed script DIRECTLY via
+# the ONE argv element SSH_ORIGINAL_COMMAND='<verb> <args>' <script path>.
+REMOTE_SCRIPT_PATH = "/mnt/user/appdata/wordgames/deploy/remote-deploy.sh"
+
 TEMP_GRADLE_KTS = (
     "android {\n"
     "    defaultConfig {\n"
@@ -155,14 +160,16 @@ exit /b 0
 """
 
 # The ssh stub: one remote-deploy.sh verb per call. The remote command arrives
-# as the LAST argv element (see New-SshInvocation), so VERB ends up being the
-# whole command string after the shift loop; its FIRST word is the verb.
+# as the LAST argv element (see New-SshInvocation), in the D46 form
+#   SSH_ORIGINAL_COMMAND='<verb> <args>' <script path>
+# so VERB ends up being that whole string; the stub extracts the verb from
+# inside the SSH_ORIGINAL_COMMAND='...' value.
 #
 # verify is counter-driven (finding D): DEPLOY_STUB_EMPTY_AT names the verify
 # call number that must return EMPTY output (with DEPLOY_STUB_VERIFY_EXIT as
 # its exit code) — an empty probe must hard-fail steps 2/4/5. Every other
 # verify call echoes DEPLOY_STUB_VERIFY_JSON and exits DEPLOY_STUB_VERIFY_EXIT
-# (1 = the real forced-command behaviour on a not-ok day: JSON first, exit 1
+# (1 = the real script behaviour on a not-ok day: JSON first, exit 1
 # after — the N2 tolerance the probe readers must carry).
 #
 # Mutating verbs answer only when DEPLOY_STUB_ALLOW_MUTATING=1 (real-run
@@ -177,10 +184,15 @@ set "VERB=%~1"
 shift
 goto :ss_loop
 :ss_done
-rem VERB is the whole remote command (last argv element); its first word is the
-rem verb. for /f DOUBLE-quoted string = a literal to parse (single quotes would
-rem make cmd EXECUTE the content as a command — verified empirically).
-for /f "tokens=1" %%v in ("%VERB%") do set "V1=%%v"
+rem VERB is the whole remote command (last argv element) in the D46 form
+rem   SSH_ORIGINAL_COMMAND='<verb> <args>' <scriptpath>
+rem Split at the first '=' (SSH_ORIGINAL_COMMAND), drop the single quotes,
+rem then take the FIRST word = the verb. cmd has no quote-stripping primitive,
+rem hence the for-f + substring steps.
+set "V1=%VERB%"
+for /f "tokens=1,* delims==" %%a in ("%V1%") do set "V1=%%b"
+set "V1=%V1:'=%"
+for /f "tokens=1" %%v in ("%V1%") do set "V1=%%v"
 if /i "%V1%"=="ping" (echo ok & exit /b 0)
 if /i "%V1%"=="current-image" (
     echo image=ghcr.io/jamesgallagher/wordgames-server:%DEPLOY_STUB_SHA%
@@ -495,7 +507,7 @@ def test_served_version_code_ok_json(tmp_path, pwsh):
 
 def test_served_version_code_not_ok_json(tmp_path, pwsh):
     """N2: verify exits 1 on a not-ok day BUT still prints the JSON (the
-    forced command assembles it before exiting) — the served code is read the
+    script assembles it before exiting) — the served code is read the
     same way; only the hard gates (step 7/8) care about ok."""
     expr = (
         "Get-ServedVersionCode -VerifyJson (ConvertFrom-Json "
@@ -764,23 +776,28 @@ def test_public_url_check(tmp_path, pwsh):
     assert _lib_out(pwsh, tmp_path, "Test-PublicUrl -Url $null") == "False"
 
 
-# --- pure functions: ssh argument construction ------------------------------------------
+# --- pure functions: ssh argument construction (D46) ----------------------------------------
 
 
-def test_ssh_invocation_flags_and_verb(tmp_path, pwsh):
-    """BatchMode + IdentitiesOnly + -i key, then target, then the verb command as
-    ONE argv element. IdentitiesOnly is load-bearing: without it the admin key
-    in the agent could silently stand in for the restricted deploy key."""
+def test_ssh_invocation_with_key(tmp_path, pwsh):
+    """D46: WORDGAMES_SSH_KEY set -> -i + IdentitiesOnly=yes as before, plus
+    BatchMode=yes; the remote command is then ONE argv element (the
+    SSH_ORIGINAL_COMMAND='...' form Invoke-SshRaw builds). IdentitiesOnly is
+    load-bearing when a key IS set: without it ssh may silently try the
+    agent's other keys and deploy as a different identity than intended."""
+    command = ("SSH_ORIGINAL_COMMAND='current-image' "
+               "/mnt/user/appdata/wordgames/deploy/remote-deploy.sh")
     r = _lib_json(
         pwsh, tmp_path,
-        "New-SshInvocation -Key '/keys/deploy_key' -Target 'root@192.0.2.10' -Command 'current-image'",
+        "New-SshInvocation -Key '/keys/deploy_key' -Target 'root@192.0.2.10' -Command "
+        + _ps_single_quote(command),
     )
     assert r == [
         "-o", "BatchMode=yes",
         "-o", "IdentitiesOnly=yes",
         "-i", "/keys/deploy_key",
         "root@192.0.2.10",
-        "current-image",
+        command,
     ]
     joined = " ".join(r)
     assert "-o BatchMode=yes" in joined
@@ -790,12 +807,90 @@ def test_ssh_invocation_flags_and_verb(tmp_path, pwsh):
     assert "PRIVATE KEY" not in joined
 
 
+def test_ssh_invocation_without_key_uses_default(tmp_path, pwsh):
+    """D46 load-bearing: blank/absent WORDGAMES_SSH_KEY omits BOTH -i and
+    -o IdentitiesOnly=yes — ssh uses the maintainer's normal default key —
+    while BatchMode=yes is KEPT (any password/host-key prompt must be a hard
+    failure, never a hang; the deploy runs unattended). Reverting the builder
+    to always add -i/IdentitiesOnly fails this test."""
+    command = ("SSH_ORIGINAL_COMMAND='ping' "
+               "/mnt/user/appdata/wordgames/deploy/remote-deploy.sh")
+    # blank, whitespace-only, $null, and the parameter omitted entirely.
+    for key_expr in ("''", "'   '", "$null", None):
+        if key_expr is None:
+            expr = ("New-SshInvocation -Target 'root@192.0.2.10' -Command "
+                    + _ps_single_quote(command))
+        else:
+            expr = ("New-SshInvocation -Key " + key_expr
+                    + " -Target 'root@192.0.2.10' -Command "
+                    + _ps_single_quote(command))
+        r = _lib_json(pwsh, tmp_path, expr)
+        assert r == ["-o", "BatchMode=yes", "root@192.0.2.10", command]
+        assert "-i" not in r
+        assert "IdentitiesOnly" not in " ".join(r)
+
+
 def test_ssh_invocation_with_verb_args(tmp_path, pwsh):
+    """The multi-token publish verb travels whole inside the ONE argv element
+    (the remote shell word-splits it inside remote-deploy.sh's dispatch)."""
+    command = ("SSH_ORIGINAL_COMMAND='publish wordgames-5.apk 5 0.4.1 abc' "
+               "/mnt/user/appdata/wordgames/deploy/remote-deploy.sh")
     r = _lib_json(
         pwsh, tmp_path,
-        "New-SshInvocation -Key 'k' -Target 'root@192.0.2.10' -Command 'publish wordgames-5.apk 5 0.4.1 abc'",
+        "New-SshInvocation -Key 'k' -Target 'root@192.0.2.10' -Command "
+        + _ps_single_quote(command),
     )
-    assert r[-1] == "publish wordgames-5.apk 5 0.4.1 abc"
+    assert r[-1] == command
+
+
+# --- pure functions: verb-token validation (D46) -----------------------------------------------
+
+
+def test_verb_token_gate_accepts_real_tokens(tmp_path, pwsh):
+    """Every token the deploy actually passes fits [A-Za-z0-9._-]+: the verbs,
+    commit shas, wordgames-<code>.apk, versionCode digits, versionName 0.4.0,
+    sha256 hex and backup names — the gate must return $null for all of them."""
+    assert _lib_json(pwsh, tmp_path, "Get-UnsafeVerbToken -Verb 'ping'") is None
+    assert _lib_json(pwsh, tmp_path, "Get-UnsafeVerbToken -Verb 'scrape-all'") is None
+    assert _lib_json(
+        pwsh, tmp_path,
+        "Get-UnsafeVerbToken -Verb 'publish' -VerbArgs @('wordgames-5.apk', '5', "
+        "'0.4.1', '" + TEST_APK_SHA + "')",
+    ) is None
+    assert _lib_json(
+        pwsh, tmp_path,
+        "Get-UnsafeVerbToken -Verb 'update' -VerbArgs @('" + TEST_SHA + "')",
+    ) is None
+    assert _lib_json(
+        pwsh, tmp_path,
+        "Get-UnsafeVerbToken -Verb 'rollback' -VerbArgs @('" + TEST_SHA
+        + "', 'wordgames-20261213-030000.db')",
+    ) is None
+
+
+def test_verb_token_gate_rejects_quote_breakers(tmp_path, pwsh):
+    """D46 load-bearing: a token containing a single quote, space, ';', '$',
+    '&', '|', '/' or any other shell metacharacter could break out of the
+    remote SSH_ORIGINAL_COMMAND single-quoted value — the gate must RETURN it
+    (never $null) so deploy.ps1 refuses BEFORE invoking ssh. Reverting the
+    gate to 'always safe' fails this test."""
+    bad_tokens = (
+        "ok'", "a b", "a;b", "a$b", "a&b", "a|b", "a/b", "a`b", "a\\b", 'a"b',
+        "", "a*b", "a>b", "a<b", "a(b", "a{b", "a!b", "a~b", "a#b", "a%b",
+        "a^b", "a,b", "a:b", "a=b", "a+b", "a?b", "a[b", "a\tb", "a\nb",
+    )
+    for bad in bad_tokens:
+        r = _lib_json(
+            pwsh, tmp_path,
+            "Get-UnsafeVerbToken -Verb 'ping' -VerbArgs @("
+            + _ps_single_quote(bad) + ")",
+        )
+        assert r is not None, f"token {bad!r} must be rejected"
+    # The VERB itself is validated too (a verb is just the first token).
+    assert _lib_json(
+        pwsh, tmp_path,
+        "Get-UnsafeVerbToken -Verb " + _ps_single_quote("ping; rm -rf /"),
+    ) is not None
 
 
 # --- pure functions: deploy-log line ------------------------------------------------------
@@ -859,20 +954,39 @@ def test_scripts_reference_env_contract():
         assert key in deploy_ps1, f"deploy.ps1 does not reference {key}"
 
 
-def test_container_env_key_is_optional_not_required():
-    """N3: WORDGAMES_CONTAINER is informational only — the authoritative
-    container name lives in remote-deploy.conf ON UNRAID. deploy.ps1 must NOT
-    list it as required (a missing/stale build-box value must never block a
-    deploy over dead config)."""
+def test_ssh_key_is_optional_target_and_url_required():
+    """D46: WORDGAMES_SSH_KEY is OPTIONAL — blank/absent means ssh uses the
+    maintainer's normal default key, so deploy.ps1 must NOT list it as
+    required. WORDGAMES_CONTAINER stays optional too (N3: the authoritative
+    container name lives in remote-deploy.conf ON UNRAID). The two real
+    required keys are still enforced."""
     deploy_ps1, _ = _read_scripts()
     m = re.search(r"\$RequiredEnvKeys\s*=\s*@\(([^)]*)\)", deploy_ps1)
     assert m, "deploy.ps1 has no $RequiredEnvKeys list"
-    assert "WORDGAMES_CONTAINER" not in m.group(1), (
-        "WORDGAMES_CONTAINER must stay OUT of the required-keys list (N3)"
-    )
-    # The three real required keys are still enforced.
-    for key in ("WORDGAMES_SSH_TARGET", "WORDGAMES_SSH_KEY", "WORDGAMES_PUBLIC_URL"):
+    for optional_key in ("WORDGAMES_SSH_KEY", "WORDGAMES_CONTAINER"):
+        assert optional_key not in m.group(1), (
+            f"{optional_key} must stay OUT of the required-keys list (D46/N3)"
+        )
+    for key in ("WORDGAMES_SSH_TARGET", "WORDGAMES_PUBLIC_URL"):
         assert key in m.group(1)
+
+
+def test_deploy_ps1_gates_verb_tokens_before_ssh():
+    """D46 wiring anchor: Invoke-SshRaw — the ONE funnel every verb invocation
+    passes through — must call Get-UnsafeVerbToken and refuse BEFORE building
+    the ssh argv, and must invoke the installed script directly in the
+    SSH_ORIGINAL_COMMAND='...' form. No call site can bypass the gate."""
+    deploy_ps1, lib_ps1 = _read_scripts()
+    assert "function Get-UnsafeVerbToken" in lib_ps1
+    assert "Get-UnsafeVerbToken" in deploy_ps1
+    # Inside Invoke-SshRaw the gate runs BEFORE New-SshInvocation builds argv.
+    seg = deploy_ps1.split("function Invoke-SshRaw", 1)[1].split("function Invoke-Ssh {", 1)[0]
+    assert "Get-UnsafeVerbToken" in seg
+    assert seg.index("Get-UnsafeVerbToken") < seg.index("New-SshInvocation")
+    # The D46 invocation form: the remote command is the env-var prefix + the
+    # installed script path (never a bare "<verb> <args>" forced command).
+    assert "SSH_ORIGINAL_COMMAND='" in deploy_ps1
+    assert "/mnt/user/appdata/wordgames/deploy/remote-deploy.sh" in deploy_ps1
 
 
 def test_step3_uses_the_apksigner_parser():
@@ -1017,6 +1131,7 @@ def _run_deploy(
     admin_status: int | str = 403,
     extra_env: dict[str, str] | None = None,
     fake_sdk: Path | None = None,
+    omit_ssh_key: bool = False,
 ):
     """Set up the temp-tree world and run deploy.ps1 against it.
 
@@ -1029,7 +1144,9 @@ def _run_deploy(
     no-captured-status failure). *extra_env* drives the stubs (verify exit
     code / empty-at call number / diff exit / older server sha /
     mutating-verb permission). *fake_sdk* (real runs) points ANDROID_HOME at
-    the compiled apksigner/aapt stubs.
+    the compiled apksigner/aapt stubs. *omit_ssh_key=True* leaves
+    WORDGAMES_SSH_KEY out of .env.deploy AND out of the inherited environment
+    (D46: the optional-key path — ssh would use its default key).
 
     TEMP/TMP point INSIDE tmp_path so the script's step-4 rollback temp dir
     (built from [IO.Path]::GetTempPath()) stays inside the test tree."""
@@ -1055,12 +1172,13 @@ def _run_deploy(
     try:
         key_path = tmp_path / "fake_deploy_key"
         key_path.write_text("not a real key — stub boundary only\n", encoding="utf-8")
+        key_line = "" if omit_ssh_key else f"WORDGAMES_SSH_KEY={key_path}\n"
         (deploy / ".env.deploy").write_text(
             "# test env — placeholder values only\n"
             f"WORDGAMES_SSH_TARGET={FAKE_SSH_TARGET}\n"
-            f"WORDGAMES_SSH_KEY={key_path}\n"
-            "WORDGAMES_CONTAINER=wordgames\n"  # optional key (N3): present is fine
-            f"WORDGAMES_PUBLIC_URL={public_url}\n",
+            + key_line
+            + "WORDGAMES_CONTAINER=wordgames\n"  # optional key (N3): present is fine
+            + f"WORDGAMES_PUBLIC_URL={public_url}\n",
             encoding="utf-8",
         )
 
@@ -1120,6 +1238,9 @@ def _run_deploy(
         env["DEPLOY_STUB_DIFF_EXIT"] = "0"
         env["DEPLOY_STUB_VERIFY_EXIT"] = "0"
         env["DEPLOY_STUB_ALLOW_MUTATING"] = "0"
+        # D46: the optional-key path must also be immune to an inherited
+        # WORDGAMES_SSH_KEY from the build box's own environment.
+        env.pop("WORDGAMES_SSH_KEY", None)
         if extra_env:
             env.update(extra_env)
         if not dry_run:
@@ -1225,8 +1346,15 @@ def test_dry_run_checks_everything_and_changes_nothing(tmp_path, pwsh):
     assert ssh_lines, "no ssh calls recorded"
     called_verbs = set()
     for line in ssh_lines:
-        # The remote command is the LAST argv element (see New-SshInvocation).
-        verb = line.split()[-1]
+        # D46: the remote command is the LAST argv element (see New-SshInvocation),
+        # in the form SSH_ORIGINAL_COMMAND='<verb> <args>' <script path> — the
+        # verb is inspected INSIDE the SSH_ORIGINAL_COMMAND value.
+        m = re.search(r"SSH_ORIGINAL_COMMAND='([^']*)'", line)
+        assert m, f"ssh call is not in the D46 invocation form: {line}"
+        assert REMOTE_SCRIPT_PATH in line, (
+            f"ssh call does not invoke the installed script directly: {line}"
+        )
+        verb = m.group(1).split()[0]
         called_verbs.add(verb)
         assert verb not in MUTATING_VERBS, f"dry run invoked mutating verb '{verb}'"
     # Every read-only check the card demands actually ran.
@@ -1237,6 +1365,37 @@ def test_dry_run_checks_everything_and_changes_nothing(tmp_path, pwsh):
     git_lines = [l for l in stub_log.read_text(encoding="utf-8").splitlines() if l.startswith("git ")]
     for line in git_lines:
         assert not any(v in line for v in ("commit", "tag", "push", "add")), line
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason=(
+        "deploy.ps1 is a Windows build-box orchestrator (D24/C2): it drives "
+        "gradlew.bat and the Windows ssh client; the stub shims are batch files"
+    ),
+)
+def test_dry_run_without_ssh_key_uses_default_key(tmp_path, pwsh):
+    """D46 end-to-end: WORDGAMES_SSH_KEY absent from deploy/.env.deploy (and
+    from the inherited environment) -> every ssh call omits BOTH -i and
+    -o IdentitiesOnly=yes (ssh uses the maintainer's normal default key) while
+    BatchMode=yes is KEPT — and the dry run still passes. Reverting
+    New-SshInvocation to always add -i/IdentitiesOnly fails this test."""
+    result, stub_log = _run_deploy(tmp_path, pwsh, VERIFY_JSON, omit_ssh_key=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "DRY RUN PASSED" in result.stdout
+
+    ssh_lines = [l for l in stub_log.read_text(encoding="utf-8").splitlines() if l.startswith("ssh ")]
+    assert ssh_lines, "no ssh calls recorded"
+    for line in ssh_lines:
+        tokens = line.split()
+        assert "-i" not in tokens, f"ssh call must not name a key: {line}"
+        assert "IdentitiesOnly" not in line, f"ssh call must not pin identities: {line}"
+        assert "-o" in tokens and "BatchMode=yes" in tokens, (
+            f"BatchMode=yes must be kept even without a key: {line}"
+        )
+        # The D46 invocation form still holds with the default key.
+        m = re.search(r"SSH_ORIGINAL_COMMAND='([^']*)'", line)
+        assert m and REMOTE_SCRIPT_PATH in line, f"unexpected ssh form: {line}"
 
 
 @pytest.mark.skipif(
@@ -1394,7 +1553,7 @@ def test_dry_run_valid_json_exit1_tolerated_then_empty_fails_step4(tmp_path, pws
     """Finding D + N2 in one run: verify call 1 (step 2) = VALID JSON + exit 1
     -> TOLERATED (parsed normally, the note is printed, the run continues);
     call 2 (step 4) = EMPTY -> HARD FAILURE at step 4. The ssh stub can now
-    exit 1, which is the real forced-command behaviour on a not-ok day."""
+    exit 1, which is the real script behaviour on a not-ok day."""
     result, _ = _run_deploy(
         tmp_path, pwsh, VERIFY_JSON,
         extra_env={"DEPLOY_STUB_EMPTY_AT": "2", "DEPLOY_STUB_VERIFY_EXIT": "1"},
@@ -1428,7 +1587,7 @@ def test_dry_run_valid_json_exit1_whole_run_tolerated(tmp_path, pwsh):
 def test_real_run_missing_puzzle_passes_step5_fails_step7(tmp_path, pwsh, fake_sdk):
     """Finding B load-bearing, through the REAL function the same way the
     cycle-2 reviewer runs it: a healthy server (health ok) whose day is
-    MISSING a puzzle (ok:false, verify exits 1 like the real forced command)
+    MISSING a puzzle (ok:false, verify exits 1 like the real script)
     — step 5 must PASS (the container update worked; step 7's scrape-all is
     what repairs the day) and step 7 must FAIL. The old gate ('verify must be
     ok') rolled back BEFORE the scrape could repair it. The rollback report

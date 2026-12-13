@@ -31,72 +31,80 @@ change, no publish, no backup).
 
 ## One-time setup (fresh machine)
 
-Do this once per build box / Unraid box. The build box used for the first
-deploy already has the key — the steps below document it for a fresh machine.
+Do this once per build box / Unraid box. The deploy runs over the
+maintainer's **existing SSH access** to Unraid (decision D46): the normal
+default key and `root@<box>`. There is **no restricted deploy key**, and the
+pipeline NEVER modifies Unraid's `authorized_keys` or sshd configuration —
+the script itself is the only thing to install there.
 
-### (a) Generate the restricted deploy key
+### (a) Install the deploy script on Unraid
 
-```sh
-ssh-keygen -t ed25519 -f ~/.ssh/wordgames_deploy -N ""
-```
-
-No passphrase (the deploy runs unattended); this key is **restricted** by the
-forced-command entry below — it can only run `remote-deploy.sh` verbs.
-
-### (b) Install the forced-command line on Unraid
-
-Append this EXACT line (one line, the public half of the deploy key) to
-`/root/.ssh/authorized_keys` on Unraid:
-
-```text
-command="/mnt/user/appdata/wordgames/deploy/remote-deploy.sh",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty <deploy-key-public>
-```
-
-`/root/.ssh` is a symlink to the persistent `/boot/config/ssh/root`, so the
-entry **survives reboots** (verified live 2026-12-13).
-
-### (c) Install the forced-command script
-
-Copy `deploy/unraid/remote-deploy.sh` to
-`/mnt/user/appdata/wordgames/deploy/remote-deploy.sh` and make it executable:
+Copy `deploy/unraid/remote-deploy.sh` to `/mnt/user/appdata/wordgames/deploy/`
+(create the folder first). On Unraid, as root:
 
 ```sh
+mkdir -p /mnt/user/appdata/wordgames/deploy
+# copy deploy/unraid/remote-deploy.sh into /mnt/user/appdata/wordgames/deploy/, then:
+chown root:root /mnt/user/appdata/wordgames/deploy /mnt/user/appdata/wordgames/deploy/remote-deploy.sh
 chmod 755 /mnt/user/appdata/wordgames/deploy/remote-deploy.sh
 ```
+
+Requirements: folder + script **root-owned**, script mode **755**, **LF** line
+endings (the repo `.gitattributes` forces `*.sh` to LF), and the installed
+file's sha256 must match the committed file (`sha256sum
+deploy/unraid/remote-deploy.sh` on the build box vs `sha256sum` on Unraid
+after copying).
 
 Optionally create `remote-deploy.conf` beside it to override the container
 name (`CONTAINER=<name>`); the default is `wordgames`. The script is targeted
 by container NAME, never ID (the ID changes on every recreate).
 
-### (d) Fill the local env file
+### (b) Fill the local env file
 
-Copy `deploy/.env.deploy.example` to `deploy/.env.deploy` and fill the three
-required values (git-ignored by the root `.gitignore`); `WORDGAMES_CONTAINER`
-is optional/informational:
+Copy `deploy/.env.deploy.example` to `deploy/.env.deploy` and fill the values
+(git-ignored by the root `.gitignore`):
 
 | Key | Value |
 |---|---|
-| `WORDGAMES_SSH_TARGET` | the Unraid box, e.g. `root@192.0.2.10` |
-| `WORDGAMES_SSH_KEY` | path to the restricted private key, e.g. `~/.ssh/wordgames_deploy` |
-| `WORDGAMES_CONTAINER` | container name, e.g. `wordgames` — OPTIONAL; the name Unraid actually uses lives in `remote-deploy.conf` on the server, `deploy.ps1` never reads it |
-| `WORDGAMES_PUBLIC_URL` | the public HTTPS URL, e.g. `https://app.example.com` |
+| `WORDGAMES_SSH_TARGET` | REQUIRED — the Unraid box, e.g. `root@192.0.2.10` |
+| `WORDGAMES_SSH_KEY` | OPTIONAL — path to a private key; **blank/absent → ssh uses the normal default key**. When set it is used with `-i` + `IdentitiesOnly` (see the example file's comments) |
+| `WORDGAMES_CONTAINER` | OPTIONAL; the name Unraid actually uses lives in `remote-deploy.conf` on the server, `deploy.ps1` never reads it |
+| `WORDGAMES_PUBLIC_URL` | REQUIRED — the public HTTPS URL, e.g. `https://app.example.com` |
 
 The values are **never committed and never printed** — `deploy.ps1` loads them
 into its process environment only, and its error text names key names / line
 numbers only, never values.
 
-### (e) Prove the restriction
+### (c) Prove the SSH path
 
-From the build box, with the restricted key:
+From the build box, over the existing SSH access (default key — no `-i`):
 
 ```sh
-ssh -i ~/.ssh/wordgames_deploy root@192.0.2.10 ping      # must print: ok
-ssh -i ~/.ssh/wordgames_deploy root@192.0.2.10 'ls /'    # must NOT list files
+ssh root@192.0.2.10 "SSH_ORIGINAL_COMMAND='ping' /mnt/user/appdata/wordgames/deploy/remote-deploy.sh"   # must print: ok
 ```
 
-The second command arrives as `SSH_ORIGINAL_COMMAND="ls /"`; the forced command
-rejects the unknown verb with a usage error (exit 2) and prints no file list —
-the key can only ever run the eight `remote-deploy.sh` verbs.
+If `WORDGAMES_SSH_KEY` is set, add `-i <path> -o IdentitiesOnly=yes` to the
+same command.
+
+## Remote invocation (decision D46)
+
+`deploy.ps1` drives Unraid by invoking the installed script **directly** over
+the existing SSH connection — no restricted key, and nothing to install in
+Unraid's ssh configuration beyond the script itself. Each remote verb is ONE
+ssh argv element:
+
+```text
+SSH_ORIGINAL_COMMAND='<verb> <args>' /mnt/user/appdata/wordgames/deploy/remote-deploy.sh
+```
+
+The remote shell parses the `SSH_ORIGINAL_COMMAND='...'` prefix as an env
+assignment and runs the script; the script's `$SSH_ORIGINAL_COMMAND` dispatch
+is unchanged. **Every verb and argument token must match `[A-Za-z0-9._-]+`** —
+`deploy.ps1` refuses anything else BEFORE invoking ssh, so nothing can break
+out of the remote single quotes. Real tokens all fit: commit shas,
+`wordgames-4.apk`, versionCode digits, versionName `0.4.0`, backup names,
+verbs `current-image`/`scrape-all`. `publish` still streams the APK as raw
+bytes through ssh stdin (the binary-safe stdin path is unchanged).
 
 ## What each deploy.ps1 step checks
 
@@ -104,8 +112,9 @@ The orchestrator runs ten steps in order; any failure prints
 `DEPLOY FAILED at step N: <reason>` (the reason never contains the target, the
 URL or any env value) and exits 1.
 
-1. **Preflight.** `deploy/.env.deploy` exists and carries the three required
-   keys (`WORDGAMES_SSH_TARGET`, `WORDGAMES_SSH_KEY`, `WORDGAMES_PUBLIC_URL`;
+1. **Preflight.** `deploy/.env.deploy` exists and carries the two required
+   keys (`WORDGAMES_SSH_TARGET`, `WORDGAMES_PUBLIC_URL`; `WORDGAMES_SSH_KEY`
+   is OPTIONAL — blank/absent means ssh uses the normal default key, D46;
    `WORDGAMES_CONTAINER` is OPTIONAL/informational — the container name Unraid
    actually uses lives in `remote-deploy.conf` on the server, and `deploy.ps1`
    never reads the build-box value); `WORDGAMES_PUBLIC_URL` is not still the
@@ -124,14 +133,14 @@ URL or any env value) and exits 1.
    `server/` and its image build is still running or failed: without the gate
    the deploy would silently pin the OLDER image. A failing git diff command
    also FAILS (a git error is never counted as "no difference"). `.privacy-terms`
-   exists (Test-Path only, never read). Restricted-key liveness: the `ping`
-   verb answers `ok`.
+   exists (Test-Path only, never read). SSH liveness over the existing key
+   (D46): the `ping` verb answers `ok`.
 2. **Version bump.** Reads `versionCode`/`versionName` from
    `android/app/build.gradle.kts`; asks the server (`verify` verb) which
    versionCode it currently serves (null on a first deploy; a NOT-OK day —
    e.g. a morning whose scrape failed — is TOLERATED here, because steps
    5/7 are what repair the day and the hard verify gate is step 7/8; the
-   ssh EXIT CODE never poisons the probe — the forced command prints the
+   ssh EXIT CODE never poisons the probe — the script prints the
    verify JSON even when it exits 1). EMPTY probe output (ssh non-zero with
    no stdout) is a HARD FAILURE at every probe site — steps 2 and 4 included:
    an empty answer is indistinguishable from "no server answered", so only
@@ -157,7 +166,7 @@ URL or any env value) and exits 1.
    release is captured via the `verify` JSON (`.version` carries exactly what
    `/api/app/version` serves from `wordgames.json`) **plus** a download of the
    PUBLIC `/releases/<file>` APK to a temp dir with a sha256 cross-check against
-   the manifest — the forced-command contract has no fetch verb, and the APK is
+   the manifest — remote-deploy.sh has no fetch verb, and the APK is
    a public file, so this is the only way to get rollback bytes (documented
    judgement call). The `verify` probe here obeys the same rule as step 2:
    EMPTY output is a hard failure, a not-ok day (valid JSON, `ok: false`) is
@@ -234,12 +243,13 @@ succeeded, and repairing the day is the scrape's job (step 7), not the
 rollback's. Only a rollback that actually failed to restore prints what to do
 next (run the verbs manually).
 
-**Manual** — the `remote-deploy.sh` verbs, over the restricted key:
+**Manual** — the `remote-deploy.sh` verbs over the existing SSH access (D46,
+same invocation form as the pipeline):
 
 ```sh
-ssh -i ~/.ssh/wordgames_deploy root@192.0.2.10 rollback <full-sha> <backup-name>
-ssh -i ~/.ssh/wordgames_deploy root@192.0.2.10 backup
-ssh -i ~/.ssh/wordgames_deploy root@192.0.2.10 current-image
+ssh root@192.0.2.10 "SSH_ORIGINAL_COMMAND='rollback <full-sha> <backup-name>' /mnt/user/appdata/wordgames/deploy/remote-deploy.sh"
+ssh root@192.0.2.10 "SSH_ORIGINAL_COMMAND='backup' /mnt/user/appdata/wordgames/deploy/remote-deploy.sh"
+ssh root@192.0.2.10 "SSH_ORIGINAL_COMMAND='current-image' /mnt/user/appdata/wordgames/deploy/remote-deploy.sh"
 ```
 
 `rollback` restores the DB snapshot and recreates the container at the given
@@ -252,7 +262,7 @@ pruned on each backup).
 
 | Symptom | Fix |
 |---|---|
-| ssh refused / permission denied | Check the `authorized_keys` forced-command line (exact format, one line) and the key file permissions; the restricted key must be the one named in `WORDGAMES_SSH_KEY`. |
+| ssh refused / permission denied | Check SSH access itself — host reachability, root login, and the key (the default key, or `WORDGAMES_SSH_KEY` when set). There is no special deploy key and no `authorized_keys` entry to fix (D46). |
 | publish sha mismatch | The upload was discarded and the old release is untouched — re-run the deploy. |
 | CI red | `gh run view <id> --log-failed` for the failing run. |
 | apksigner not found | Set `ANDROID_HOME`/`ANDROID_SDK_ROOT`, or install build-tools under `%LOCALAPPDATA%\Android\Sdk`. |
