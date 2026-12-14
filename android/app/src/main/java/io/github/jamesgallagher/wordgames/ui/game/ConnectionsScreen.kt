@@ -9,11 +9,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -230,7 +231,7 @@ private fun PlayingContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(8.dp),
     ) {
         // Stars: the hint and every wrong guess crack one (see StarRow).
         StarRow(
@@ -278,14 +279,18 @@ private fun PlayingContent(
 
         // 4×4 grid — tiles in display order (board_position order initially;
         // shuffle permutes the display only). Solved tiles have left the board.
+        // The width cap keeps the square tiles sensible on tablets and in landscape.
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = 480.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             game.tiles.chunked(4).forEach { rowTiles ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     rowTiles.forEach { tile ->
                         WordTile(
@@ -378,8 +383,9 @@ fun guessesLeftLabel(guessesLeft: Int): String =
     if (guessesLeft == 1) "1 guess left" else "$guessesLeft guesses left"
 
 /**
- * One word tile; selected tiles are visually distinct (border + tint). Long words
- * shrink to stay on one line; only multi-word clues use two lines ([fitTileText]).
+ * One square word tile; selected tiles are visually distinct (border + tint). Every
+ * word uses one standard size ([standardTileStyle]). Only a word too long for the
+ * tile shrinks, and only multi-word clues use two lines ([fitTileText]).
  */
 @Composable
 private fun WordTile(
@@ -388,12 +394,12 @@ private fun WordTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(6.dp)
     val baseStyle = MaterialTheme.typography.labelLarge
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(
         modifier = modifier
-            .height(64.dp)
+            .aspectRatio(1f)
             .background(
                 color = if (selected) {
                     MaterialTheme.colorScheme.primaryContainer
@@ -411,17 +417,17 @@ private fun WordTile(
                 },
                 shape = shape,
             )
-            .clickable(onClick = onClick)
-            .padding(4.dp),
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         val density = LocalDensity.current
         val fitted = remember(tile.content, baseStyle, constraints, measurer, density) {
+            val room = (constraints.maxWidth * (1 - 2 * TILE_PADDING_SHARE)).toInt()
             fitTileText(
                 content = tile.content,
-                base = baseStyle,
-                maxWidth = constraints.maxWidth,
-                maxHeight = constraints.maxHeight,
+                base = standardTileStyle(baseStyle, constraints.maxWidth, density),
+                maxWidth = room,
+                maxHeight = room,
                 measurer = measurer,
                 density = density,
             )

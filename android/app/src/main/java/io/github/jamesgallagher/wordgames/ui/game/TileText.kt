@@ -2,8 +2,30 @@ package io.github.jamesgallagher.wordgames.ui.game
 
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+
+/** Standard tile text size as a share of the tile's width, measured from the NYT board. */
+internal const val TILE_FONT_SHARE = 0.17f
+
+/** Clear space on each side of a tile's text, as a share of the tile's width. */
+internal const val TILE_PADDING_SHARE = 0.05f
+
+/**
+ * The one standard text style for every word on a board of [tileWidth] pixel tiles.
+ * It follows the tile, not the system text size: enlarging only the short words
+ * (long ones have no room to grow) made the board look uneven (D53).
+ */
+internal fun standardTileStyle(base: TextStyle, tileWidth: Int, density: Density): TextStyle =
+    base.copy(
+        fontSize = with(density) { (tileWidth * TILE_FONT_SHARE).toSp() },
+        fontWeight = FontWeight.Bold,
+        lineHeight = 1.2.em,
+        letterSpacing = 0.sp,
+    )
 
 /** Tile text ready to draw: [text] has its line break already placed. */
 internal data class FittedTileText(val text: String, val style: TextStyle)
@@ -24,7 +46,7 @@ internal fun tileTextLayouts(content: String): List<String> {
  * Fits [content] into [maxWidth] x [maxHeight] pixels. Text that fits keeps the
  * [base] size; otherwise the layout that needs the least shrinking wins, and the
  * font shrinks just enough to fit. The text is measured rather than its letters
- * counted, because letter widths differ and the player may use larger system text.
+ * counted, because letter widths differ.
  *
  * Draw the result with `softWrap = false`: the line break is already in the text.
  */

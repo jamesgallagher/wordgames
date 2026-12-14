@@ -23,29 +23,26 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TileTextTest {
 
-    private val base = Typography().labelLarge
-
     private inner class Tile(screenDp: Int, fontScale: Float = 1f) {
         val density = Density(2.625f, fontScale)
 
-        // Screen minus 12 dp margins and three 6 dp gaps, over 4 tiles, minus 4 dp padding.
-        val width = with(density) { ((screenDp - 24 - 18) / 4f - 8f).dpToPx() }
-        val height = with(density) { 56f.dpToPx() }
+        // Screen minus 8 dp margins and three 8 dp gaps, over 4 square tiles.
+        val tileWidth = ((screenDp - 16 - 24) / 4f * density.density).toInt()
+        val room = (tileWidth * (1 - 2 * TILE_PADDING_SHARE)).toInt()
+        val standard = standardTileStyle(Typography().labelLarge, tileWidth, density)
         val measurer = TextMeasurer(
             createFontFamilyResolver(ApplicationProvider.getApplicationContext<Application>()),
             density,
             LayoutDirection.Ltr,
         )
 
-        private fun Float.dpToPx() = (this * density.density).toInt()
-
-        fun fit(content: String) = fitTileText(content, base, width, height, measurer, density)
+        fun fit(content: String) = fitTileText(content, standard, room, room, measurer, density)
 
         fun draw(fitted: FittedTileText): TextLayoutResult = measurer.measure(
             fitted.text,
             fitted.style,
             softWrap = false,
-            constraints = Constraints(maxWidth = width, maxHeight = height),
+            constraints = Constraints(maxWidth = room, maxHeight = room),
         )
     }
 
@@ -54,8 +51,8 @@ class TileTextTest {
         val tile = Tile(screenDp = 360)
         val wrapped = tile.measurer.measure(
             "FRANKINCENSE",
-            base,
-            constraints = Constraints(maxWidth = tile.width),
+            tile.standard,
+            constraints = Constraints(maxWidth = tile.room),
         )
         assertTrue(wrapped.lineCount > 1)
     }
@@ -92,23 +89,39 @@ class TileTextTest {
 
     @Test
     fun `a two-word clue takes two lines at full size rather than shrinking`() {
-        val fitted = Tile(screenDp = 360).fit("PALO SANTO")
-        assertEquals("PALO\nSANTO", fitted.text)
-        assertEquals(base, fitted.style)
+        val tile = Tile(screenDp = 360)
+        assertEquals(FittedTileText("PALO\nSANTO", tile.standard), tile.fit("PALO SANTO"))
     }
 
     @Test
     fun `text that already fits is left alone`() {
-        val tile = Tile(screenDp = 360)
-        assertEquals(FittedTileText("PARER", base), tile.fit("PARER"))
-        assertEquals(FittedTileText("UP TO", base), tile.fit("UP TO"))
+        for (screen in listOf(320, 360, 412)) {
+            val tile = Tile(screen)
+            for (word in listOf("BAH", "PSHAW", "UP TO", "CANDIDE", "PLAINTIFF", "DIRECTORY")) {
+                assertEquals("at $screen dp", FittedTileText(word, tile.standard), tile.fit(word))
+            }
+        }
+    }
+
+    @Test
+    fun `the system text size does not change the board`() {
+        for (word in listOf("BAH", "DIRECTORY", "FRANKINCENSE", "PALO SANTO")) {
+            val normal = Tile(screenDp = 360, fontScale = 1f)
+            val large = Tile(screenDp = 360, fontScale = 1.5f)
+            assertEquals(normal.fit(word).text, large.fit(word).text)
+            assertEquals(
+                with(normal.density) { normal.fit(word).style.fontSize.toPx() },
+                with(large.density) { large.fit(word).style.fontSize.toPx() },
+                0.1f,
+            )
+        }
     }
 
     @Test
     fun `a long word shrinks no more than it needs to`() {
         val tile = Tile(screenDp = 360)
         val drawn = tile.draw(tile.fit("FRANKINCENSE"))
-        assertTrue(drawn.size.width > tile.width * 0.93f)
+        assertTrue(drawn.size.width > tile.room * 0.93f)
     }
 
     @Test
