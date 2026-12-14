@@ -40,9 +40,10 @@ private data class FloatingTile(
 )
 
 // Mostly around the edges and the lower part, where the buttons leave room.
+// Keep letters off the ends of the title: a Z there read as "WORD GAMESZ".
 private val FloatingTiles = listOf(
     FloatingTile("A", 0.06f, 0.07f, 44f, -18f, 2),
-    FloatingTile("Z", 0.95f, 0.22f, 50f, 16f, 3),
+    FloatingTile("Z", 0.56f, 0.033f, 36f, 16f, 4),
     FloatingTile("Q", 0.02f, 0.30f, 48f, 14f, 4),
     FloatingTile("K", 0.97f, 0.47f, 46f, -14f, 1),
     FloatingTile("E", 0.03f, 0.56f, 44f, -10f, 0),
