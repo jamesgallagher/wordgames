@@ -1,7 +1,9 @@
 package io.github.jamesgallagher.wordgames.ui.game
 
 import io.github.jamesgallagher.wordgames.domain.game.WordleTile
+import io.github.jamesgallagher.wordgames.domain.game.wordleFeedback
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -90,5 +92,39 @@ class WordleBestLetterStatesTest {
         assertEquals(C, states['L']) // green beats the yellow for the same letter
         assertEquals(A, states['A'])
         assertEquals(A, states['M'])
+    }
+
+    /**
+     * The NYT reference board (two guesses on VISTA): ADIEU → A/I yellow,
+     * D/E/U gray; BAITS → T green, A/I/S yellow, B gray. The keyboard in that
+     * board colours E/T/U/A/S/D/I/B exactly so — the behaviour our keyboard
+     * must match. Runs the real [wordleFeedback] for both rows, so the board
+     * tiles and the keys are derived from the same rules the game uses.
+     */
+    @Test
+    fun `the NYT reference board colours the keyboard exactly as NYT does`() {
+        val solution = "VISTA"
+        val rows = listOf("ADIEU", "BAITS").map { guess -> guess to wordleFeedback(guess, solution) }
+
+        // The board rows first: what the player sees in the grid.
+        assertEquals(listOf(P, A, P, A, A), rows[0].second)
+        assertEquals(listOf(A, P, P, C, P), rows[1].second)
+
+        // Then the keyboard: one colour per letter, best feedback wins.
+        val states = bestLetterStates(rows)
+        assertEquals(
+            mapOf(
+                'E' to A, 'T' to C, 'U' to A, 'A' to P,
+                'S' to P, 'D' to A, 'I' to P, 'B' to A,
+            ),
+            states,
+        )
+        // Untried letters carry no feedback — they stay neutral keys. Checked
+        // over the whole alphabet rather than a hand-typed key list, so a
+        // missing letter in the test can never hide a wrong key colour.
+        val tried = setOf('A', 'B', 'D', 'E', 'I', 'S', 'T', 'U')
+        ('A'..'Z').filter { it !in tried }.forEach { letter ->
+            assertNull("$letter was never guessed and must stay an untried key", states[letter])
+        }
     }
 }

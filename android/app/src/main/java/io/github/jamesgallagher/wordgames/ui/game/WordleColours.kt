@@ -17,25 +17,34 @@ import io.github.jamesgallagher.wordgames.domain.game.WordleTile
  * [GameColours] follows). The UI converts with the `Color(Long)` constructor
  * (the same one `ConnectionsScreen` uses for category swatches).
  *
- * **Palette rationale** (confirmed design checkpoint): NYT-verbatim green,
- * yellow and gray for the light theme; the dark theme keeps NYT's green and
- * yellow but uses a **navy-cast gray** for Absent (`#4A4F57`) instead of
- * NYT's `#3A3A3C`, so submitted tiles separate from the app's `#1A1C1E`
- * dark surface and echo the navy Material3 palette. The unpressed keyboard
- * key is a neutral per theme.
+ * **Palette rationale** (D51): **untried keys are light and ruled-out keys
+ * are dark in both themes**, because that is what makes a guessed-and-absent
+ * letter tellable from an untried one. The old dark palette gave both roles
+ * near-identical dark colours (`#4A4F57` vs `#4E5561` — 1.10:1, invisible);
+ * the dark theme now uses NYT's own greys: Absent `#3A3A3C` on a light
+ * untried key `#818384`. The light theme keeps NYT-verbatim values.
+ *
+ * The palette also owns the glyph colour drawn on an untried key
+ * ([Palette.keyNeutralGlyph]): the UI must not borrow
+ * `MaterialTheme.colorScheme.onSurface` there, which breaks once the untried
+ * key is light in dark theme.
  */
 object WordleColours {
 
-    /** The four feedback/neutral colours for one theme. */
+    /** The feedback colours and the keyboard-key colours for one theme (D51). */
     data class Palette(
         /** Correct — the letter is in the word at this position. */
         val correct: Long,
         /** Present — the letter is in the word elsewhere. */
         val present: Long,
-        /** Absent — the letter is not in the word. */
+        /** Absent — the letter is not in the word (ruled out: DARK in both themes). */
         val absent: Long,
-        /** An unpressed keyboard key (no feedback seen for that letter yet). */
+        /** An unpressed keyboard key (no feedback seen for that letter yet; LIGHT in both themes). */
         val keyNeutral: Long,
+        /** The glyph drawn on an untried key ([keyNeutral]) — owned here so the
+         *  UI never borrows `onSurface`, which is unreadable on a light key in
+         *  dark theme. */
+        val keyNeutralGlyph: Long,
     )
 
     /** Light theme: NYT-verbatim green/yellow/gray + the light neutral key. */
@@ -44,14 +53,16 @@ object WordleColours {
         present = 0xFFC9B458L,
         absent = 0xFF787C7EL,
         keyNeutral = 0xFFD3D6DAL,
+        keyNeutralGlyph = 0xFF1A1C1EL,
     )
 
-    /** Dark theme: NYT green/yellow, navy-cast Absent + neutral key. */
+    /** Dark theme: NYT green/yellow; NYT-style grey — dark Absent, light untried key (D51). */
     private val Dark = Palette(
         correct = 0xFF538D4EL,
         present = 0xFFB59F3BL,
-        absent = 0xFF4A4F57L,
-        keyNeutral = 0xFF4E5561L,
+        absent = 0xFF3A3A3CL,
+        keyNeutral = 0xFF818384L,
+        keyNeutralGlyph = 0xFF14161AL,
     )
 
     /** The palette for [isDark] — the same dark-theme signal [WordGamesTheme] uses. */
