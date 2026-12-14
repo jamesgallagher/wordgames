@@ -706,7 +706,9 @@ private fun KeyboardKey(
     } else {
         Color(palette.keyNeutral)
     }
-    val glyphColor = if (state != null) Color.White else MaterialTheme.colorScheme.onSurface
+    // D51: the untried-key glyph comes from the palette, not onSurface — the
+    // untried key is light in dark theme, where onSurface would be unreadable.
+    val glyphColor = if (state != null) Color.White else Color(palette.keyNeutralGlyph)
     Box(
         modifier = modifier
             .height(52.dp)
