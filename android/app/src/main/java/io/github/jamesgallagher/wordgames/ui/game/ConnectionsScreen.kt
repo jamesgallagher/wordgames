@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -299,23 +298,13 @@ private fun PlayingContent(
 
         Spacer(Modifier.size(12.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onShuffle) {
-                Text("Shuffle")
-            }
-            TextButton(onClick = onDeselectAll) {
-                Text("Deselect All")
-            }
-            Spacer(Modifier.weight(1f))
-            // Submit enabled only with exactly 4 selected (documented rule).
-            Button(onClick = onSubmit, enabled = game.selected.size == 4) {
-                Text("Submit")
-            }
-        }
+        // Submit enabled only with exactly 4 selected (documented rule).
+        ConnectionsControls(
+            canSubmit = game.selected.size == 4,
+            onShuffle = onShuffle,
+            onDeselectAll = onDeselectAll,
+            onSubmit = onSubmit,
+        )
     }
 }
 
