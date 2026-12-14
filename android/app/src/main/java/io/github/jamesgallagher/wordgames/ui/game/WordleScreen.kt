@@ -28,6 +28,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -61,6 +62,7 @@ import io.github.jamesgallagher.wordgames.R
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 import io.github.jamesgallagher.wordgames.domain.game.WordleGame
 import io.github.jamesgallagher.wordgames.domain.game.WordleTile
+import io.github.jamesgallagher.wordgames.ui.OneLineText
 import io.github.jamesgallagher.wordgames.ui.hint.GAVE_UP_DETAIL
 import io.github.jamesgallagher.wordgames.ui.hint.GAVE_UP_TITLE
 import kotlinx.coroutines.coroutineScope
@@ -620,7 +622,7 @@ private fun EmptyRow(tileSize: Dp) {
 
 /** The on-screen QWERTY keyboard; keys coloured by best feedback seen (NYT). */
 @Composable
-private fun WordleKeyboard(
+internal fun WordleKeyboard(
     letterStates: Map<Char, WordleTile>,
     canSubmit: Boolean,
     palette: WordleColours.Palette,
@@ -718,12 +720,13 @@ private fun KeyboardKey(
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
+        OneLineText(
             text = label,
             color = glyphColor,
-            fontWeight = if (isWide) FontWeight.Normal else FontWeight.Bold,
-            fontSize = if (isWide) 14.sp else 16.sp,
-            textAlign = TextAlign.Center,
+            style = LocalTextStyle.current.copy(
+                fontWeight = if (isWide) FontWeight.Normal else FontWeight.Bold,
+                fontSize = if (isWide) 14.sp else 16.sp,
+            ),
         )
     }
 }

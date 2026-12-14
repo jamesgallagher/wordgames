@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -496,7 +497,8 @@ private fun FreeHintButton(
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = modifier
-            .height(58.dp)
+            // Grows with large system text, so the meter is never squeezed out.
+            .heightIn(min = 58.dp)
             .clip(shape)
             .background(Color(palette.navy).copy(alpha = if (enabled) 1f else 0.72f))
             .border(2.dp, if (enabled) gold else Color(palette.tan).copy(alpha = 0.5f), shape)

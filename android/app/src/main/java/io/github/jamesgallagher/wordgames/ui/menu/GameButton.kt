@@ -47,6 +47,8 @@ import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.Game
 import io.github.jamesgallagher.wordgames.domain.game.GameColours
+import io.github.jamesgallagher.wordgames.ui.OneLineText
+import io.github.jamesgallagher.wordgames.ui.WholeWordsText
 
 private val ButtonShape = RoundedCornerShape(24.dp)
 private val EdgeDepth = 8.dp
@@ -100,17 +102,15 @@ fun GameButton(
             GameBadge(game)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(
+                OneLineText(
                     text = game.name,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Black,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
                     color = ink,
                 )
                 if (game.description.isNotBlank()) {
-                    Text(
+                    WholeWordsText(
                         text = game.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = ink,
                     )
                 }
