@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,8 +39,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.jamesgallagher.wordgames.R
@@ -385,7 +388,10 @@ private fun GuessesLeft(guessesLeft: Int) {
 fun guessesLeftLabel(guessesLeft: Int): String =
     if (guessesLeft == 1) "1 guess left" else "$guessesLeft guesses left"
 
-/** One word tile; selected tiles are visually distinct (border + tint). */
+/**
+ * One word tile; selected tiles are visually distinct (border + tint). Long words
+ * shrink to stay on one line; only multi-word clues use two lines ([fitTileText]).
+ */
 @Composable
 private fun WordTile(
     tile: BoardTile,
@@ -394,7 +400,9 @@ private fun WordTile(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(8.dp)
-    Box(
+    val baseStyle = MaterialTheme.typography.labelLarge
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(
         modifier = modifier
             .height(64.dp)
             .background(
@@ -414,15 +422,27 @@ private fun WordTile(
                 },
                 shape = shape,
             )
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .padding(4.dp),
         contentAlignment = Alignment.Center,
     ) {
+        val density = LocalDensity.current
+        val fitted = remember(tile.content, baseStyle, constraints, measurer, density) {
+            fitTileText(
+                content = tile.content,
+                base = baseStyle,
+                maxWidth = constraints.maxWidth,
+                maxHeight = constraints.maxHeight,
+                measurer = measurer,
+                density = density,
+            )
+        }
         Text(
-            text = tile.content,
-            style = MaterialTheme.typography.labelLarge,
+            text = fitted.text,
+            style = fitted.style,
             textAlign = TextAlign.Center,
+            softWrap = false,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 4.dp),
         )
     }
 }
