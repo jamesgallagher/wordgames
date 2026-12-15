@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.jamesgallagher.wordgames.R
@@ -63,15 +65,17 @@ import io.github.jamesgallagher.wordgames.ui.hint.GAVE_UP_DETAIL
 import kotlinx.coroutines.delay
 
 /*
- * Trails board screen (T4 board UI + T5 end flow).
+ * Trails board screen (T4 board UI + T5 end flow, one-screen layout D54).
  *
- * Layout, top to bottom: the shared star row + play clock (as in Connections
- * and Wordle), a navy clue card, the "N of M found" counter with a thin
- * progress rule, the traced word with its feedback toast, the Canvas board,
- * and the **Free hint** button with its three-segment meter — deliberately
- * named and coloured to stay distinct from the top-bar lightbulb, which costs
- * a star (D34). Typography is editorial: serif for the clue and letters,
- * monospaced for the traced word; no new font assets needed.
+ * Layout, top to bottom (D54): the clue and puzzle number ARE the top bar's
+ * title; one status line holds the stars, a thin progress rule, "N/M" and the
+ * play clock; one line shows the traced word or its feedback; then the Canvas
+ * board, which takes whatever height is left (never cut off, never scrolled
+ * while playing); and the **Free hint** bar with its three-segment meter
+ * under the board — deliberately named and coloured, and kept at the other
+ * end of the screen from the top-bar lightbulb, which costs a star (D34).
+ * Typography is editorial: serif for the clue and letters, monospaced for the
+ * traced word; no new font assets needed.
  *
  * T5 adds the end flow (giving up lives on the hint screen, D48): the D34 loss
  * quote, results, a "View Family Leaderboard" button, and the D35 3-second
@@ -79,8 +83,14 @@ import kotlinx.coroutines.delay
  * result with no auto-open. The lightbulb hint screen is a separate T5 screen.
  */
 
-/** Reserved height for the traced-word + toast slot (no jumping). */
-private val TRACE_SLOT_HEIGHT = 64.dp
+/** Reserved height for the traced-word / toast line (no jumping, D54). */
+private val TRACE_SLOT_HEIGHT = 44.dp
+
+/** The clue title shrinks from this size to fit one line (D54)... */
+private const val CLUE_TITLE_MAX_SP = 22f
+
+/** ...down to this, and only then ends in an ellipsis. */
+private const val CLUE_TITLE_MIN_SP = 15f
 
 /** The muted non-theme word flash duration (plan §1.3). */
 private const val FLASH_MS = 900
@@ -106,7 +116,14 @@ fun TrailsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(gameName) },
+                title = {
+                    val game = when (state) {
+                        is TrailsUiState.Playing -> state.game
+                        is TrailsUiState.Ended -> state.game
+                        else -> null
+                    }
+                    if (game == null) Text(gameName) else ClueTitle(game, rememberTrailsPalette())
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -254,42 +271,58 @@ private fun BoardContent(
     playerName: String = "",
 ) {
     val palette = rememberTrailsPalette()
-    // While a trace is in progress the page stops scrolling, so a drag on the
-    // board can never turn into a scroll of the chrome above it.
-    var gestureActive by remember { mutableStateOf(false) }
-    val scrollState = rememberScrollState()
+    if (ended == null) {
+        // D54: while playing, everything fits one screen and nothing scrolls.
+        // The board gets whatever height the other rows leave, so a short
+        // phone or large system text shrinks it rather than hiding rows.
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            StatusRow(game, palette, showStars = true, onStarsShown = onStarsShown)
+            TraceSlot(game, palette)
+            Box(
+                // fill = false: the board takes only the height it needs (up
+                // to what is left), so the Free hint sits right under it on a
+                // tall phone instead of at the bottom edge.
+                modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                TrailsBoard(
+                    game = game,
+                    palette = palette,
+                    onTap = onTap,
+                    onDragStart = onDragStart,
+                    onDragTo = onDragTo,
+                    onRelease = onRelease,
+                    onGestureActive = {},
+                )
+            }
+            Spacer(Modifier.size(8.dp))
+            FreeHintButton(game, palette, onUseEarnedHint, Modifier.fillMaxWidth())
+            Spacer(Modifier.size(4.dp))
+        }
+        return
+    }
 
+    // The ended screen scrolls: the result, answers and leaderboard button sit
+    // below the full-width board. A finished board takes no input, so a drag
+    // on it scrolls.
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(scrollState, enabled = !gestureActive)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Stars + play clock, placed as in Connections/Wordle (D34/D35).
-        // Only while playing: the ended screen's EndStrip owns the single
-        // star row there (N1 — never two rows on one screen).
-        if (ended == null) {
-            StarRow(
-                stars = game.stars,
-                startStars = game.starsShown,
-                onShown = onStarsShown,
-                totalStars = TrailsGame.MAX_STARS,
-                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
-            )
-        }
-        PlayClock(elapsedMs = game.elapsedMs, running = game.timerRunning)
+        // The EndStrip owns the single star row here (N1 — never two rows).
+        StatusRow(game, palette, showStars = false, onStarsShown = onStarsShown)
 
-        Spacer(Modifier.size(10.dp))
-        ClueCard(game, palette)
-
-        Spacer(Modifier.size(10.dp))
-        CounterRow(game, palette)
-
-        if (ended != null && game.gaveUp) {
+        if (game.gaveUp) {
             // Straight back from the hint screen: the result must not hide
-            // below the tall completed board, and the play controls are done
-            // with (D48).
+            // below the tall completed board (D48).
             Spacer(Modifier.size(14.dp))
             Text(
                 text = trailsResultTitle(ended.outcome, playerName),
@@ -302,25 +335,11 @@ private fun BoardContent(
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.size(10.dp))
         } else {
-            Spacer(Modifier.size(6.dp))
             TraceSlot(game, palette)
-
-            // §7.2: everything the player needs sits ABOVE the board. The board
-            // is ~1.33× the screen width tall and a touch on it disables page
-            // scroll, so a control below it is unreachable on a short screen (B3).
-            Spacer(Modifier.size(8.dp))
-            FreeHintButton(game, palette, onUseEarnedHint, Modifier.fillMaxWidth())
-            Text(
-                text = "Earned with bonus words — never costs a star",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-                textAlign = TextAlign.Center,
-            )
         }
 
-        Spacer(Modifier.size(10.dp))
         TrailsBoard(
             game = game,
             palette = palette,
@@ -328,56 +347,87 @@ private fun BoardContent(
             onDragStart = onDragStart,
             onDragTo = onDragTo,
             onRelease = onRelease,
-            onGestureActive = { gestureActive = it },
+            onGestureActive = {},
+            modifier = Modifier.fillMaxWidth(),
         )
 
-        if (ended != null) EndStrip(ended, game, playerName, onStarsShown, onShowLeaderboard)
+        EndStrip(ended, game, playerName, onStarsShown, onShowLeaderboard)
         Spacer(Modifier.size(12.dp))
     }
 }
 
-/** The clue card: navy field, tan overline, serif clue (plan §7.2). */
+/**
+ * The clue as the top bar's title (D54): serif clue, then the muted puzzle
+ * number. A long clue shrinks to fit one line before it is ever cut short.
+ */
 @Composable
-private fun ClueCard(game: TrailsGameUiState, palette: TrailsColours.Palette) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(palette.navy))
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+private fun ClueTitle(game: TrailsGameUiState, palette: TrailsColours.Palette) {
+    var fontSize by remember(game.clue) { mutableStateOf(CLUE_TITLE_MAX_SP) }
+    var settled by remember(game.clue) { mutableStateOf(false) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            contentDescription = "Today's clue: ${game.clue}, puzzle ${game.puzzleNumber}"
+        },
     ) {
-        Text(
-            text = "TODAY'S CLUE  \u00B7  #${game.puzzleNumber}",
-            style = MaterialTheme.typography.labelMedium,
-            color = Color(palette.tan),
-            letterSpacing = 2.sp,
-        )
-        Spacer(Modifier.size(6.dp))
         Text(
             text = game.clue,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Bold,
-            fontSize = 22.sp,
-            color = Color(palette.cream),
+            fontSize = fontSize.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout ->
+                if (layout.hasVisualOverflow && fontSize > CLUE_TITLE_MIN_SP) {
+                    fontSize = (fontSize - 1f).coerceAtLeast(CLUE_TITLE_MIN_SP)
+                } else {
+                    settled = true
+                }
+            },
+            // Hidden while it steps down, so a long clue never flickers.
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .drawWithContent { if (settled) drawContent() },
+        )
+        Spacer(Modifier.size(8.dp))
+        Text(
+            text = "#${game.puzzleNumber}",
+            style = MaterialTheme.typography.labelLarge,
+            color = Color(palette.tan),
+            maxLines = 1,
         )
     }
 }
 
-/** "N of M found" with a thin progress rule (M includes the crossing word). */
+/**
+ * The one status line (D54): stars, a thin progress rule, "N/M" (M includes
+ * the crossing word) and the play clock. [showStars] is false on the ended
+ * screen, whose EndStrip owns the star row.
+ */
 @Composable
-private fun CounterRow(game: TrailsGameUiState, palette: TrailsColours.Palette) {
+private fun StatusRow(
+    game: TrailsGameUiState,
+    palette: TrailsColours.Palette,
+    showStars: Boolean,
+    onStarsShown: (Int) -> Unit,
+) {
     val fraction = if (game.totalCount == 0) 0f else game.foundCount.toFloat() / game.totalCount
+    val counter = trailsCounterText(game.foundCount, game.totalCount)
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = trailsCounterText(game.foundCount, game.totalCount),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontFamily = FontFamily.Monospace,
-        )
+        if (showStars) {
+            StarRow(
+                stars = game.stars,
+                startStars = game.starsShown,
+                onShown = onStarsShown,
+                totalStars = TrailsGame.MAX_STARS,
+                starSize = 20.dp,
+            )
+        }
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -393,6 +443,18 @@ private fun CounterRow(game: TrailsGameUiState, palette: TrailsColours.Palette) 
                     .background(Color(palette.cream)),
             )
         }
+        Text(
+            text = trailsCounterShort(game.foundCount, game.totalCount),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.semantics { contentDescription = counter },
+        )
+        PlayClock(
+            elapsedMs = game.elapsedMs,
+            running = game.timerRunning,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
     }
 }
 
@@ -409,19 +471,19 @@ private fun TraceSlot(game: TrailsGameUiState, palette: TrailsColours.Palette) {
             .height(TRACE_SLOT_HEIGHT),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // D54: one line — the word being traced, else the latest message,
+        // else a short "how to play" prompt (the old "· · ·" read as noise).
+        if (game.pathWord.isNotEmpty()) {
             Text(
-                text = game.pathWord.ifEmpty { "\u00B7 \u00B7 \u00B7" },
+                text = game.pathWord,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 6.sp,
                 fontSize = 20.sp,
-                color = if (game.pathWord.isEmpty()) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    Color(palette.navy)
-                },
+                maxLines = 1,
+                color = Color(palette.navy),
             )
+        } else {
             val toastAlpha = remember { Animatable(1f) }
             LaunchedEffect(game.feedbackToken) {
                 if (game.feedback != null) {
@@ -436,19 +498,25 @@ private fun TraceSlot(game: TrailsGameUiState, palette: TrailsColours.Palette) {
                 game.hintNotice != null -> game.hintNotice
                 else -> null
             }
-            if (text != null) {
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (game.feedback == TrailsFeedback.NonTheme) {
-                        Color(palette.muted)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.graphicsLayer { alpha = toastAlpha.value },
-                )
-            }
+            Text(
+                text = text ?: TRAILS_TRACE_PLACEHOLDER,
+                style = if (text != null) {
+                    MaterialTheme.typography.bodyMedium
+                } else {
+                    MaterialTheme.typography.bodySmall
+                },
+                color = if (game.feedback == TrailsFeedback.NonTheme) {
+                    Color(palette.muted)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.graphicsLayer {
+                    alpha = if (text != null) toastAlpha.value else 0.8f
+                },
+            )
         }
         if (game.feedback == TrailsFeedback.NonTheme) {
             WordFlash(game.feedbackWord, game.feedbackToken, palette)
@@ -498,24 +566,29 @@ private fun FreeHintButton(
     Row(
         modifier = modifier
             // Grows with large system text, so the meter is never squeezed out.
-            .heightIn(min = 58.dp)
+            .heightIn(min = 44.dp)
             .clip(shape)
             .background(Color(palette.navy).copy(alpha = if (enabled) 1f else 0.72f))
             .border(2.dp, if (enabled) gold else Color(palette.tan).copy(alpha = 0.5f), shape)
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = description }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = FREE_HINT_LABEL,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = Color(palette.cream),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        // D54: one slim bar — label left, meter right. "Never costs a star"
+        // moved from a caption into the spoken label.
+        Text(
+            text = FREE_HINT_LABEL,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = Color(palette.cream),
+            modifier = Modifier.weight(1f),
+        )
+        Row(
+            modifier = Modifier.size(width = 96.dp, height = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
                 repeat(TrailsGame.WORDS_PER_HINT) { index ->
                     Box(
                         modifier = Modifier
@@ -528,7 +601,6 @@ private fun FreeHintButton(
                     )
                 }
             }
-        }
         if (badge != null) {
             Box(
                 modifier = Modifier

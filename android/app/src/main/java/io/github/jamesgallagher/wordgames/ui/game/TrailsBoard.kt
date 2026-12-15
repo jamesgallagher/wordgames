@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
@@ -77,8 +76,10 @@ fun TrailsBoard(
 ) {
     val density = LocalDensity.current
     BoxWithConstraints(
+        // No fillMaxWidth: aspectRatio takes the full width when the height
+        // allows it, and otherwise the full height (narrower board, centred by
+        // the parent), so the whole board always fits the space it is given.
         modifier = modifier
-            .fillMaxWidth()
             .aspectRatio(TRAILS_COLS.toFloat() / TRAILS_ROWS.toFloat()),
     ) {
         // aspectRatio fixes the height to width × rows/cols, so derive the

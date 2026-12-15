@@ -55,6 +55,17 @@ class TrailsScreenTextTest {
         assertEquals("7 of 7 found", trailsCounterText(7, 7))
     }
 
+    @Test
+    fun `the status row counter is the compact N slash M form`() {
+        assertEquals("0/7", trailsCounterShort(0, 7))
+        assertEquals("7/7", trailsCounterShort(7, 7))
+    }
+
+    @Test
+    fun `the empty trace line says what to do instead of showing dots`() {
+        assertEquals("Drag across letters to spell a word", TRAILS_TRACE_PLACEHOLDER)
+    }
+
     // --- hint meter ----------------------------------------------------------
 
     @Test
@@ -95,15 +106,15 @@ class TrailsScreenTextTest {
     @Test
     fun `the hint button reads its meter to TalkBack`() {
         assertEquals(
-            "Free hint, 1 out of 3 non-theme words found",
+            "Free hint, 1 out of 3 non-theme words found, earned with bonus words, never costs a star",
             trailsHintButtonDescription(1, 0, false),
         )
         assertEquals(
-            "Free hint, 0 out of 3 non-theme words found, 2 free hints ready",
+            "Free hint, 0 out of 3 non-theme words found, 2 free hints ready, earned with bonus words, never costs a star",
             trailsHintButtonDescription(0, 2, false),
         )
         assertEquals(
-            "Free hint, 0 out of 3 non-theme words found, Find the hinted word first",
+            "Free hint, 0 out of 3 non-theme words found, Find the hinted word first, earned with bonus words, never costs a star",
             trailsHintButtonDescription(0, 0, true),
         )
     }

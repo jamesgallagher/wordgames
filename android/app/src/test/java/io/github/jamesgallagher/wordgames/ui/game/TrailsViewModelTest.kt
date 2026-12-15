@@ -651,7 +651,7 @@ class TrailsViewModelTest {
             assertEquals("Now follow the letter order", game.hintNotice)
             assertEquals(5, game.stars)
             assertEquals(
-                "Free hint, 0 out of 3 non-theme words found, Find the hinted word first",
+                "Free hint, 0 out of 3 non-theme words found, Find the hinted word first, earned with bonus words, never costs a star",
                 trailsHintButtonDescription(game.meter, game.hintsAvailable, game.hintOrdered),
             )
         }
@@ -731,7 +731,7 @@ class TrailsViewModelTest {
             findBonus(vm, "ADDLE")
             val game = gameOf(vm.state.value)
             assertEquals(
-                "Free hint, 1 out of 3 non-theme words found",
+                "Free hint, 1 out of 3 non-theme words found, earned with bonus words, never costs a star",
                 trailsHintButtonDescription(game.meter, game.hintsAvailable, game.hintOrdered),
             )
         }

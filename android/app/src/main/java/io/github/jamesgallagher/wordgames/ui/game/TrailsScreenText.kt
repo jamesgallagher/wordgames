@@ -21,6 +21,21 @@ const val FIND_HINTED_WORD_FIRST = "Find the hinted word first"
 fun trailsCounterText(found: Int, total: Int): String = "$found of $total found"
 
 /**
+ * The compact "N/M" the one-line status row shows (D54); TalkBack reads the
+ * long [trailsCounterText] form instead.
+ */
+fun trailsCounterShort(found: Int, total: Int): String = "$found/$total"
+
+/**
+ * What the traced-word line says while nothing is traced and there is no
+ * message (D54). It replaces the old "· · ·", which read as decoration.
+ */
+const val TRAILS_TRACE_PLACEHOLDER = "Drag across letters to spell a word"
+
+/** Spoken with the Free hint button; the visible caption was dropped (D54). */
+const val FREE_HINT_NEVER_COSTS = "earned with bonus words, never costs a star"
+
+/**
  * The feedback toast for a submission (plan §1.3). Every [TrailsFeedback]
  * outcome has a line; [word] is the submitted word and [crossingDisplay] the
  * crossing word with spaces, used when that answer is found.
@@ -73,6 +88,7 @@ fun trailsHintButtonDescription(
     append("$FREE_HINT_LABEL, $meter out of $wordsPerHint non-theme words found")
     if (hintsAvailable > 0) append(", $hintsAvailable free hints ready")
     if (hintOrdered) append(", $FIND_HINTED_WORD_FIRST")
+    append(", $FREE_HINT_NEVER_COSTS")
 }
 
 /** The button is tappable when a hint is ready, or at level 2 (third tap, free). */
