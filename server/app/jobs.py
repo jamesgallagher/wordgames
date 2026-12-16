@@ -112,7 +112,9 @@ async def _scrape_game_with_retry(
     """Retry/backoff + ScrapeRun + one failure alert for ONE game.
 
     Returns the scrape result on success, ``None`` on final failure. Never
-    raises: a broken mail relay is logged, not propagated (D8). On FINAL
+    raises: a broken mail relay is logged, not propagated (D8). A
+    ``PermanentScrapeError`` (D55: the published payload is invalid) is final
+    at once — no further attempts, no backoff sleep. On FINAL
     failure, *fallback* (if the game has one — S2: trails) recovers the day
     and its sentence is folded into the SAME single alert.
     """
@@ -122,6 +124,7 @@ async def _scrape_game_with_retry(
     attempts = 0
     status = "failed"
     error_text: str | None = None
+    permanent = False
     result = None
 
     for attempt in range(1, max_attempts + 1):
@@ -138,6 +141,16 @@ async def _scrape_game_with_retry(
                 "daily %s scrape attempt %d/%d failed for %s: %s",
                 game, attempt, max_attempts, date.isoformat(), error_text,
             )
+            if isinstance(exc, scraper.PermanentScrapeError):
+                # D55: the published payload itself is invalid — another
+                # fetch returns the same data, so skip the remaining retries
+                # and go straight to the final-failure path (alert/fallback).
+                logger.warning(
+                    "daily %s scrape for %s: the published data is invalid, "
+                    "not retrying", game, date.isoformat(),
+                )
+                permanent = True
+                break
             if attempt < max_attempts:
                 effective_delays = delays or DEFAULT_SCRAPE_RETRY_DELAYS
                 delay = effective_delays[min(attempt - 1, len(effective_delays) - 1)]
@@ -174,6 +187,11 @@ async def _scrape_game_with_retry(
         f"The daily {game} scrape for {date.isoformat()} failed after "
         f"{attempts} attempt(s).\n\nLast error:\n{error_text}\n"
     )
+    if permanent:
+        text += (
+            "\nThe published puzzle data is invalid, so the scrape was not "
+            "retried (retrying returns the same data).\n"
+        )
     if fallback is not None:
         # S2 (D43 §6): recover the day (trails) and fold the outcome into
         # this ONE alert — (a) the scrape failed after N attempts, (b) the

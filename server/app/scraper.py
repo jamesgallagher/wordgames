@@ -62,6 +62,14 @@ class ScraperError(Exception):
     """Raised for any failure inside the scrape pipeline."""
 
 
+class PermanentScrapeError(ScraperError):
+    """The published payload itself is invalid, so fetching it again returns
+    the same bad data: the daily job stops retrying and goes straight to the
+    game's final-failure path (D55). Raise it only for checks on content NYT
+    has already published — never for HTTP errors, "not published yet", or a
+    date mismatch, which can clear on a later attempt."""
+
+
 class CompanionMismatch(ScraperError):
     """The fetched companion page does not mention the expected puzzle date."""
 

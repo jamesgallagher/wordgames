@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import models
 from app.scraper import (
+    PermanentScrapeError,
     ScraperError,
     _artwork_from_ld_json,
     _og_image,
@@ -198,25 +199,25 @@ async def fetch_sidekick_artwork(
 def _require(payload: dict, key: str) -> object:
     value = payload.get(key)
     if value is None:
-        raise ScraperError(f"strands payload is missing {key!r}")
+        raise PermanentScrapeError(f"strands payload is missing {key!r}")
     return value
 
 
 def _validate_board(starting_board: object) -> tuple[str, ...]:
     """8 rows of exactly 6 letters, A–Z (research §2.1 rule 1)."""
     if not isinstance(starting_board, list) or len(starting_board) != BOARD_ROWS:
-        raise ScraperError(
+        raise PermanentScrapeError(
             f"strands board must have {BOARD_ROWS} rows, "
             f"got {len(starting_board) if isinstance(starting_board, list) else starting_board!r}"
         )
     rows: list[str] = []
     for index, row in enumerate(starting_board):
         if not isinstance(row, str) or len(row) != BOARD_COLS:
-            raise ScraperError(
+            raise PermanentScrapeError(
                 f"strands board row {index} must be {BOARD_COLS} letters: {row!r}"
             )
         if not set(row) <= _LETTERS:
-            raise ScraperError(f"strands board row {index} is not A–Z: {row!r}")
+            raise PermanentScrapeError(f"strands board row {index} is not A–Z: {row!r}")
         rows.append(row)
     return tuple(rows)
 
@@ -228,10 +229,10 @@ def _validate_cell(cell: object, label: str) -> tuple[int, int]:
         or not isinstance(cell[0], int)
         or not isinstance(cell[1], int)
     ):
-        raise ScraperError(f"strands {label} cell is not a [row, col] pair: {cell!r}")
+        raise PermanentScrapeError(f"strands {label} cell is not a [row, col] pair: {cell!r}")
     row, col = cell
     if not (0 <= row < BOARD_ROWS and 0 <= col < BOARD_COLS):
-        raise ScraperError(
+        raise PermanentScrapeError(
             f"strands {label} cell [{row}, {col}] is off the board"
         )
     return row, col
@@ -245,7 +246,7 @@ def _validate_path(
     (research §2.1 rules 2–3 — a structurally valid path over the wrong
     letters is an unsolvable board and must be rejected)."""
     if not isinstance(coords, list) or len(coords) != len(word):
-        raise ScraperError(
+        raise PermanentScrapeError(
             f"strands {label} {word!r} has {len(coords) if isinstance(coords, list) else coords!r} "
             f"cells, expected {len(word)}"
         )
@@ -256,19 +257,19 @@ def _validate_path(
         if index > 0:
             prev_row, prev_col = cells[index - 1]
             if max(abs(row - prev_row), abs(col - prev_col)) != 1:
-                raise ScraperError(
+                raise PermanentScrapeError(
                     f"strands {label} {word!r} cells [{prev_row}, {prev_col}] and "
                     f"[{row}, {col}] are not 8-adjacent"
                 )
         if (row, col) in seen:
-            raise ScraperError(
+            raise PermanentScrapeError(
                 f"strands {label} {word!r} repeats cell [{row}, {col}]"
             )
         seen.add((row, col))
         cells.append((row, col))
     spelled = "".join(rows[row][col] for row, col in cells)
     if spelled != word.upper():
-        raise ScraperError(
+        raise PermanentScrapeError(
             f"strands {label} {word!r} cells spell {spelled!r}, not the word "
             f"(ordered letters must match)"
         )
@@ -281,7 +282,7 @@ def _validate_opposite_sides(cells: tuple[tuple[int, int], ...]) -> None:
     cols = {col for _, col in cells}
     if not ((0 in rows and BOARD_ROWS - 1 in rows)
             or (0 in cols and BOARD_COLS - 1 in cols)):
-        raise ScraperError(
+        raise PermanentScrapeError(
             "strands spangram does not touch two opposite sides "
             f"(rows {sorted(rows)}, cols {sorted(cols)})"
         )
@@ -292,30 +293,40 @@ def _validate_tiling(theme_cells: list[tuple[tuple[int, int], ...]],
     """Answers + spangram tile all 48 cells exactly once (§2.1 rule 5)."""
     all_cells = [cell for path in theme_cells for cell in path] + list(crossing_cells)
     if len(all_cells) < _BOARD_CELLS:
-        raise ScraperError(
+        raise PermanentScrapeError(
             f"strands answers leave {len(all_cells)} of {_BOARD_CELLS} cells "
             f"covered — the board is not tiled"
         )
     if len(set(all_cells)) != len(all_cells):
-        raise ScraperError("strands answer cells overlap — the board is not tiled")
+        raise PermanentScrapeError("strands answer cells overlap — the board is not tiled")
 
 
 def _validate_solutions(solutions: object, theme_words: list[str]) -> tuple[str, ...]:
-    """Non-empty, every entry ≥4 letters, every theme word present (§2.1 rule 6).
+    """Non-empty, every entry ≥4 letters (§2.1 rule 6); returns the valid words.
 
-    The spangram being ABSENT from ``solutions`` is an observation, NOT a
-    rejection rule (the engine checks answer cells before the word list).
+    A theme word missing from ``solutions`` is NOT a rejection (D55): NYT's
+    2026-12-16 board shipped ``PENNYSAVER`` as a theme word that its own
+    dictionary lacks. The answer paths are already proven against the board
+    letters and the tiling, so the board is sound; the missing theme words are
+    appended to the valid words (with a warning) so the dictionary always
+    holds every answer. The spangram stays absent, as NYT ships it — the
+    engine checks answer cells before the word list.
     """
     if not isinstance(solutions, list) or not solutions:
-        raise ScraperError("strands solutions list is empty or missing")
+        raise PermanentScrapeError("strands solutions list is empty or missing")
     for entry in solutions:
         if not isinstance(entry, str) or len(entry) < 4:
-            raise ScraperError(f"strands solutions entry is not 4+ letters: {entry!r}")
+            raise PermanentScrapeError(
+                f"strands solutions entry is not 4+ letters: {entry!r}"
+            )
     solution_set = set(solutions)
-    for word in theme_words:
-        if word not in solution_set:
-            raise ScraperError(f"strands theme word {word!r} is missing from solutions")
-    return tuple(solutions)
+    missing = [word for word in theme_words if word not in solution_set]
+    if missing:
+        logger.warning(
+            "strands theme word(s) %s missing from NYT solutions; added to the "
+            "valid words", ", ".join(missing),
+        )
+    return tuple(solutions) + tuple(missing)
 
 
 def parse_strands(payload: dict, puzzle_date: date) -> ParsedStrands:
@@ -340,20 +351,20 @@ def parse_strands(payload: dict, puzzle_date: date) -> ParsedStrands:
 
     raw_theme_words = _require(payload, "themeWords")
     if not isinstance(raw_theme_words, list) or not raw_theme_words:
-        raise ScraperError("strands themeWords is empty or missing")
+        raise PermanentScrapeError("strands themeWords is empty or missing")
     theme_words: list[str] = []
     for word in raw_theme_words:
         if not isinstance(word, str) or not word:
-            raise ScraperError(f"strands theme word is not a string: {word!r}")
+            raise PermanentScrapeError(f"strands theme word is not a string: {word!r}")
         theme_words.append(word)
 
     raw_theme_coords = _require(payload, "themeCoords")
     if not isinstance(raw_theme_coords, dict):
-        raise ScraperError("strands themeCoords is missing or not an object")
+        raise PermanentScrapeError("strands themeCoords is missing or not an object")
 
     spangram = _require(payload, "spangram")
     if not isinstance(spangram, str) or not spangram:
-        raise ScraperError(f"strands spangram is not a string: {spangram!r}")
+        raise PermanentScrapeError(f"strands spangram is not a string: {spangram!r}")
     crossing_cells = _validate_path(
         rows, _require(payload, "spangramCoords"), spangram, "spangram"
     )
@@ -366,7 +377,7 @@ def parse_strands(payload: dict, puzzle_date: date) -> ParsedStrands:
     for word in ordered_words:
         coords = raw_theme_coords.get(word)
         if coords is None:
-            raise ScraperError(f"strands themeCoords is missing {word!r}")
+            raise PermanentScrapeError(f"strands themeCoords is missing {word!r}")
         cells = _validate_path(rows, coords, word, "theme")
         themes.append(Theme(word=word, cells=cells))
         theme_cells.append(cells)
@@ -376,7 +387,7 @@ def parse_strands(payload: dict, puzzle_date: date) -> ParsedStrands:
 
     clue = _require(payload, "clue")
     if not isinstance(clue, str):
-        raise ScraperError(f"strands clue is not a string: {clue!r}")
+        raise PermanentScrapeError(f"strands clue is not a string: {clue!r}")
 
     return ParsedStrands(
         clue=clue,

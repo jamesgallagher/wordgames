@@ -83,6 +83,9 @@ rejection if it fails (a wrong board must never be served):
 6. `solutions` is non-empty, every entry is 4+ letters, and **every theme word is in
    `solutions`** while **the spangram is not** (verified, both days). The engine checks
    answer cells before the word list, so the spangram's absence is harmless.
+   **Not a rejection rule (D55):** on 2026-12-16 the theme word `PENNYSAVER` was missing
+   from NYT's `solutions`, and the strict check failed every attempt. A missing theme word
+   is now appended to `valid_words` with a warning; rules 2–5 already prove the board.
 7. `printDate` equals the requested date.
 
 ### 2.2 `solutions` is the app's whole dictionary

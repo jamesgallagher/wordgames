@@ -9,9 +9,13 @@ Fixtures (sanitised, committed):
   replaced with placeholders.
 - ``strands-sidekick-1014.html`` — real Strands Sidekick article No. 1014
   (published 2026-12-11), comments stripped, artwork JSON-LD + og:image kept.
+- ``strands-2026-12-16.json`` — real Strands svc response (id 1226) whose
+  theme word ``PENNYSAVER`` is missing from NYT's own ``solutions`` (D55);
+  credits replaced with placeholders.
 """
 
 import json
+import logging
 from dataclasses import fields as dataclass_fields
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -21,7 +25,7 @@ import pytest
 from sqlalchemy import func, select, text
 
 from app import db, http as http_module, models
-from app.scraper import ScraperError
+from app.scraper import PermanentScrapeError, ScraperError
 from app.strands import (
     Crossing,
     ParsedStrands,
@@ -387,12 +391,113 @@ def test_parse_rejects_tiling_overlap():
         parse_strands(_overlap_payload(), PUZZLE_DATE)
 
 
-def test_parse_rejects_theme_missing_from_solutions():
+def test_theme_missing_from_solutions_is_added_to_valid_words(caplog):
+    """D55: a theme word NYT's dictionary lacks is not a rejection — the
+    answer paths already prove it is on the board. It is appended to the
+    valid words (after NYT's own list) and logged."""
     def mutate(p):
         p["solutions"] = [w for w in p["solutions"] if w != "ARID"]
 
-    with pytest.raises(ScraperError, match="missing from solutions"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+    payload = _corrupt(mutate)
+    with caplog.at_level(logging.WARNING, logger="app.strands"):
+        parsed = parse_strands(payload, PUZZLE_DATE)
+
+    assert parsed.valid_words == tuple(payload["solutions"]) + ("ARID",)
+    assert "ARID" in caplog.text and "missing from NYT solutions" in caplog.text
+
+
+def _dec16_payload() -> dict:
+    return json.loads((FIXTURES / "strands-2026-12-16.json").read_text(encoding="utf-8"))
+
+
+DEC16 = date(2026, 12, 16)
+
+
+def test_recorded_2026_12_16_board_parses_despite_missing_theme_word():
+    """Regression (D55): the real 2026-12-16 board failed every scrape attempt
+    because ``PENNYSAVER`` is a theme word but not in NYT's ``solutions``."""
+    payload = _dec16_payload()
+    assert "PENNYSAVER" in payload["themeWords"]
+    assert "PENNYSAVER" not in payload["solutions"]  # the fixture's own shape
+
+    parsed = parse_strands(payload, DEC16)
+
+    assert parsed.crossing.word == "MAILCARRIER"
+    assert sorted(t.word for t in parsed.themes) == sorted(payload["themeWords"])
+    assert parsed.valid_words == tuple(payload["solutions"]) + ("PENNYSAVER",)
+    assert set(payload["themeWords"]) <= set(parsed.valid_words)
+    assert parsed.number == 1018
+
+
+async def test_scrape_strands_date_recorded_2026_12_16_persists_nyt_row(
+    session_factory, tmp_path
+):
+    """End to end: the 2026-12-16 board is stored as an NYT row (not left
+    for the generated fallback), with PENNYSAVER among its valid words."""
+    puzzle_json = json.dumps(_dec16_payload()).encode("utf-8")
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == strands_puzzle_url(DEC16):
+            return httpx.Response(200, content=puzzle_json)
+        return httpx.Response(404)  # Sidekick artwork is best-effort
+
+    async with session_factory() as session:
+        async with http_module.make_client(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            row = await scrape_strands_date(session, client, DEC16, tmp_path / "images")
+
+    assert row.source == "nyt"
+    assert row.number == 1018
+    board = json.loads(row.board_json)
+    assert "PENNYSAVER" in board["valid_words"]
+    assert "PENNYSAVER" in [t["word"] for t in board["themes"]]
+    for credit in FIXTURE_CREDITS:
+        assert credit not in row.board_json
+
+
+# Each mutation breaks one check on content NYT already published: the job
+# must not retry these (D55), so they raise the PERMANENT subclass.
+_PERMANENT_MUTATIONS = {
+    "missing key": lambda p: p.pop("startingBoard"),
+    "board size": lambda p: p.update(startingBoard=p["startingBoard"][:7]),
+    "tiling gap": lambda p: (p["themeWords"].remove("TALL"), p["themeCoords"].pop("TALL")),
+    "short solution": lambda p: p.update(solutions=["AAA"] + p["solutions"]),
+    "empty solutions": lambda p: p.update(solutions=[]),
+    "missing clue": lambda p: p.pop("clue"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_PERMANENT_MUTATIONS))
+def test_validation_failures_are_permanent(name):
+    with pytest.raises(PermanentScrapeError):
+        parse_strands(_corrupt(_PERMANENT_MUTATIONS[name]), PUZZLE_DATE)
+
+
+def test_print_date_mismatch_is_retryable_not_permanent():
+    """A stale or wrong-date response can clear on a later attempt."""
+    payload = _fixture_payload()
+    payload["printDate"] = "2026-12-11"
+    with pytest.raises(ScraperError) as info:
+        parse_strands(payload, PUZZLE_DATE)
+    assert not isinstance(info.value, PermanentScrapeError)
+
+
+@pytest.mark.parametrize("status,body", [
+    (404, {"status": "ERROR", "errors": ["Not Found"]}),  # not published yet
+    (200, {"status": "ERROR"}),
+    (500, {}),
+])
+async def test_fetch_failures_are_retryable_not_permanent(status, body):
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json=body)
+
+    async with http_module.make_client(
+        transport=httpx.MockTransport(handler)
+    ) as client:
+        with pytest.raises(ScraperError) as info:
+            await fetch_strands_json(client, PUZZLE_DATE)
+    assert not isinstance(info.value, PermanentScrapeError)
 
 
 def test_parse_rejects_short_solution_entry():

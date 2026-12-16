@@ -88,12 +88,15 @@ def _client(
     fail_connection_attempts: int = 0,
     fail_wordle_attempts: int = 0,
     fail_trails_attempts: int = 0,
+    strands_payload: bytes | None = None,
 ) -> tuple[httpx.AsyncClient, list[str]]:
     """Client whose per-game first fetches fail with 500 for the given
     number of requests, then serve the recorded fixtures. The Connections
     puzzle fetch, the Wordle svc fetch and the Strands svc fetch are the
     games' entry points."""
     routes = _recorded_routes()
+    if strands_payload is not None:
+        routes[strands.strands_puzzle_url(PUZZLE_DATE)] = strands_payload
     puzzle_url = scraper.puzzle_url(PUZZLE_DATE)
     wordle_entry_urls = {
         wordle.wordle_puzzle_url(PUZZLE_DATE),
@@ -531,6 +534,52 @@ async def test_trails_final_failure_generates_fallback_with_computed_number_and_
 
     # A fallback day never builds a Sidekick URL (no Sidekick article exists).
     assert not any("strands-sidekick" in url for url in requested)
+
+
+async def test_trails_invalid_published_data_is_not_retried_and_falls_back(
+    session_factory, make_settings, tmp_path
+):
+    """D55: a payload that fails validation is final at once — ONE attempt,
+    no backoff sleep — then the same fallback + ONE alert as any final
+    failure, which says why it was not retried. (A 500 still retries: see
+    the 5-attempt fallback test above.)"""
+    settings = make_settings(
+        images_dir=str(tmp_path / "images"),
+        admin_email="admin@example.com",
+        scrape_max_attempts=5,
+        scrape_retry_delays=(60, 120, 300, 600),
+    )
+    await _add_fallback_theme(session_factory)
+    payload = json.loads(_strands_payload())
+    payload["startingBoard"] = payload["startingBoard"][:7]  # 7 rows: invalid
+    client, requested = _client(strands_payload=json.dumps(payload).encode("utf-8"))
+    alerts = AlertRecorder()
+    recorded_delays: list[float] = []
+
+    async def fake_sleep(seconds):
+        recorded_delays.append(seconds)
+
+    results = await run_daily_scrape(
+        session_factory, client, alerts, settings, date=PUZZLE_DATE, sleep=fake_sleep
+    )
+
+    assert results["trails"] is None
+    run = await _run_for(session_factory, "trails")
+    assert run.status == "failed"
+    assert run.attempts == 1
+    assert "PermanentScrapeError" in run.error and "8 rows" in run.error
+    assert recorded_delays == []  # no backoff for any game
+    assert requested.count(strands.strands_puzzle_url(PUZZLE_DATE)) == 1
+
+    row = await _trails_row(session_factory)
+    assert row is not None and row.source == "generated"
+
+    assert len(alerts.alerts) == 1
+    _, subject, text = alerts.alerts[0]
+    assert "trails" in subject
+    assert "failed after 1 attempt" in text
+    assert "not retried" in text
+    assert "generated fallback served for 2026-12-09" in text
 
 
 async def test_trails_final_failure_fresh_db_imports_seeds_and_generates(
