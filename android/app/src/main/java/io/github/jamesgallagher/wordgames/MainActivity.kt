@@ -48,6 +48,7 @@ import io.github.jamesgallagher.wordgames.ui.hint.HintViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.menu.GameMenuScreen
 import io.github.jamesgallagher.wordgames.ui.menu.GameMenuViewModel
 import io.github.jamesgallagher.wordgames.ui.menu.GameMenuViewModelFactory
+import io.github.jamesgallagher.wordgames.ui.menu.rememberHomeSeason
 import io.github.jamesgallagher.wordgames.ui.name.NameScreen
 import io.github.jamesgallagher.wordgames.ui.stub.GameStubScreen
 import io.github.jamesgallagher.wordgames.ui.theme.WordGamesTheme
@@ -209,6 +210,7 @@ class MainActivity : ComponentActivity() {
                             screen = boardFor(game.key, game.name)
                         },
                         onRefresh = menuViewModel::refresh,
+                        season = rememberHomeSeason(container.clock),
                         footer = {
                             VersionFooter(
                                 installedVersionName = BuildConfig.VERSION_NAME,

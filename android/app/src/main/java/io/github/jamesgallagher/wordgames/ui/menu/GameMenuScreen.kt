@@ -32,7 +32,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -77,12 +80,19 @@ fun GameMenuScreen(
     onRefresh: () -> Unit,
     /** Shown under the list: the version footer (D36). */
     footer: @Composable () -> Unit = {},
+    /** The Christmas look while it is in season (D56). */
+    season: HomeSeason = HomeSeason.STANDARD,
 ) {
-    HomeSystemBars()
+    val christmas = season == HomeSeason.CHRISTMAS_EVE
+    HomeSystemBars(christmas)
     MaterialTheme(colorScheme = HomeScheme) {
         Surface(color = Color.Transparent, contentColor = OnBackground) {
             Box(Modifier.fillMaxSize()) {
-                HomeBackground(Modifier.matchParentSize())
+                if (christmas) {
+                    ChristmasBackground(Modifier.matchParentSize())
+                } else {
+                    HomeBackground(Modifier.matchParentSize())
+                }
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -96,7 +106,11 @@ fun GameMenuScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     ) {
                         item(key = "#title") {
-                            HomeTitle(refreshing = state.refreshing, onRefresh = onRefresh)
+                            HomeTitle(
+                                refreshing = state.refreshing,
+                                onRefresh = onRefresh,
+                                christmas = christmas,
+                            )
                         }
                         if (state.fromCache) {
                             item(key = "#offline") { OfflineIndicator() }
@@ -118,10 +132,15 @@ fun GameMenuScreen(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .background(Ink.copy(alpha = 0.6f)),
+                            .background(
+                                if (christmas) Color(ChristmasColours.FOOTER) else Ink.copy(alpha = 0.6f),
+                            ),
                     ) {
                         footer()
                     }
+                }
+                if (christmas) {
+                    ChristmasSnowFront(Modifier.matchParentSize())
                 }
             }
         }
@@ -131,13 +150,18 @@ fun GameMenuScreen(
 /** Blends the system bars into the backdrop while the menu is on screen. */
 @Suppress("DEPRECATION") // Still the way to colour the bars at targetSdk 34.
 @Composable
-private fun HomeSystemBars() {
+private fun HomeSystemBars(christmas: Boolean) {
     val window = (LocalContext.current as? Activity)?.window ?: return
-    DisposableEffect(window) {
+    DisposableEffect(window, christmas) {
         val statusBar = window.statusBarColor
         val navigationBar = window.navigationBarColor
-        window.statusBarColor = HomeColours.background.first().toInt()
-        window.navigationBarColor = HomeColours.INK.toInt()
+        if (christmas) {
+            window.statusBarColor = ChristmasColours.background.first().toInt()
+            window.navigationBarColor = ChristmasColours.background.first().toInt()
+        } else {
+            window.statusBarColor = HomeColours.background.first().toInt()
+            window.navigationBarColor = HomeColours.INK.toInt()
+        }
         onDispose {
             window.statusBarColor = statusBar
             window.navigationBarColor = navigationBar
@@ -147,14 +171,18 @@ private fun HomeSystemBars() {
 
 /** "WORD GAMES" in tumbling letter tiles, with the refresh button. */
 @Composable
-private fun HomeTitle(refreshing: Boolean, onRefresh: () -> Unit) {
+private fun HomeTitle(refreshing: Boolean, onRefresh: () -> Unit, christmas: Boolean) {
+    val look = if (christmas) ChristmasTitle else StandardTitle
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         IconButton(
             onClick = onRefresh,
             enabled = !refreshing,
             modifier = Modifier
                 .align(Alignment.End)
-                .background(Ink.copy(alpha = 0.45f), CircleShape),
+                .background(
+                    if (christmas) Color(ChristmasColours.PILL) else Ink.copy(alpha = 0.45f),
+                    CircleShape,
+                ),
         ) {
             Icon(
                 imageVector = Icons.Default.Refresh,
@@ -174,8 +202,8 @@ private fun HomeTitle(refreshing: Boolean, onRefresh: () -> Unit) {
                 // Wide (landscape, tablet): one line, so the games stay in view.
                 val tile = maxWidth / 11
                 Row(horizontalArrangement = Arrangement.spacedBy(tile / 2)) {
-                    TitleWord("WORD", tile, firstColour = 0, iconScore = "4", iconTilt = -8f)
-                    TitleWord("GAMES", tile, firstColour = 3, iconScore = "2", iconTilt = 7f)
+                    TitleWord("WORD", tile, look.word, look, iconScore = "4", iconTilt = -8f, hat = christmas)
+                    TitleWord("GAMES", tile, look.games, look, iconScore = "2", iconTilt = 7f)
                 }
             } else {
                 val tile = min(maxWidth / 6, 64.dp)
@@ -183,31 +211,59 @@ private fun HomeTitle(refreshing: Boolean, onRefresh: () -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    TitleWord("WORD", tile, firstColour = 0, iconScore = "4", iconTilt = -8f)
-                    TitleWord("GAMES", tile, firstColour = 3, iconScore = "2", iconTilt = 7f)
+                    TitleWord("WORD", tile, look.word, look, iconScore = "4", iconTilt = -8f, hat = christmas)
+                    TitleWord("GAMES", tile, look.games, look, iconScore = "2", iconTilt = 7f)
                 }
             }
         }
         Text(
-            text = "Pick a game and play!",
+            text = if (christmas) "Santa\u2019s on his way! Pick a game" else "Pick a game and play!",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
+            color = if (christmas) Color(ChristmasColours.PILL_TEXT) else OnBackground,
             modifier = Modifier
                 .padding(top = 16.dp)
-                .background(Ink.copy(alpha = 0.45f), CircleShape)
+                .background(if (christmas) Color(ChristmasColours.PILL) else Ink.copy(alpha = 0.45f), CircleShape)
                 .padding(horizontal = 18.dp, vertical = 6.dp),
         )
     }
 }
 
+/** How the title's tiles look: faces for the letters after W and G, their edge, and an optional glow. */
+private class TitleLook(val word: List<Color>, val games: List<Color>, val edge: Color, val glow: Color?)
+
+private val StandardTitle = TitleLook(
+    word = (1..3).map { Color(HomeColours.tiles[it % HomeColours.tiles.size]) },
+    games = (1..4).map { Color(HomeColours.tiles[(3 + it) % HomeColours.tiles.size]) },
+    edge = Ink,
+    glow = null,
+)
+
+/** Warm lamplit tiles glowing in the moonlight (D56). */
+private val ChristmasTitle = TitleLook(
+    word = ChristmasColours.tiles.take(3).map { Color(it) },
+    games = ChristmasColours.tiles.drop(3).map { Color(it) },
+    edge = Color(ChristmasColours.TILE_EDGE),
+    glow = Color(ChristmasColours.TILE_GLOW),
+)
+
 /**
  * One word of the title. The first letter is the app icon's tile (D23): cream
  * on a tan edge with a navy letter, its little score, and the icon's
- * [iconTilt]. The rest are bright tiles, tilting alternately from there.
+ * [iconTilt]; at Christmas the W wears a Santa [hat]. The rest use [faces],
+ * tilting alternately from there.
  */
 @Composable
-private fun TitleWord(word: String, tile: Dp, firstColour: Int, iconScore: String, iconTilt: Float) {
+private fun TitleWord(
+    word: String,
+    tile: Dp,
+    faces: List<Color>,
+    look: TitleLook,
+    iconScore: String,
+    iconTilt: Float,
+    hat: Boolean = false,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         word.forEachIndexed { index, letter ->
             if (index == 0) {
@@ -219,16 +275,19 @@ private fun TitleWord(word: String, tile: Dp, firstColour: Int, iconScore: Strin
                     ink = Color(HomeColours.ICON_LETTER),
                     tilt = iconTilt,
                     score = iconScore,
+                    glow = look.glow,
+                    hat = hat,
                 )
             } else {
                 val leansLeft = (index % 2 == 0) == (iconTilt < 0)
                 TitleTile(
                     letter = letter,
                     tile = tile,
-                    face = Color(HomeColours.tiles[(firstColour + index) % HomeColours.tiles.size]),
-                    edge = Ink,
+                    face = faces[index - 1],
+                    edge = look.edge,
                     ink = Ink,
                     tilt = if (leansLeft) -6f else 5f,
+                    glow = look.glow,
                 )
             }
         }
@@ -244,6 +303,8 @@ private fun TitleTile(
     ink: Color,
     tilt: Float,
     score: String? = null,
+    glow: Color? = null,
+    hat: Boolean = false,
 ) {
     // dp, not sp: the letters must not outgrow their tiles.
     val density = LocalDensity.current
@@ -254,10 +315,30 @@ private fun TitleTile(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
+            .then(
+                if (glow == null) {
+                    Modifier
+                } else {
+                    Modifier.drawBehind {
+                        val radius = size.maxDimension * 0.9f
+                        drawCircle(Brush.radialGradient(listOf(glow, Color.Transparent), center, radius), radius)
+                    }
+                },
+            )
             .rotate(tilt)
             .background(edge, shape)
             .padding(bottom = tile * 0.094f)
             .size(tile)
+            .then(
+                if (hat) {
+                    Modifier.drawWithContent {
+                        drawContent()
+                        drawSantaHat(size.width)
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .background(face, shape),
     ) {
         Text(
