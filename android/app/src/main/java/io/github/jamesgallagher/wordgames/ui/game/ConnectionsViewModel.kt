@@ -59,7 +59,7 @@ data class GameUiState(
     /** boardPositions of the selected tiles, in tap order. */
     val selected: List<Int>,
     val mistakes: Int,
-    /** Solved banners, **newest first** — the documented stacking order. */
+    /** Solved banners in **solve order**, first solved on top (D65). */
     val solvedBanners: List<SolvedBanner>,
     /** Transient feedback flash; null when there is nothing to show. */
     val feedback: GameFeedback?,
@@ -367,9 +367,9 @@ class ConnectionsViewModel(
             BoardTile(position = position, content = wordAt[position].orEmpty())
         }
 
-        // Banner stacking order (documented): newest solved first — the source puts
-        // the most recent reveal on top of the stack above the grid.
-        val banners = snapshot.solved.asReversed().map { category ->
+        // Solve order, first solved on top (D65): the end screen lists them the
+        // same way, so the banners never change places when the game ends.
+        val banners = snapshot.solved.map { category ->
             SolvedBanner(
                 colourIndex = category.colourIndex,
                 title = category.title,
@@ -412,11 +412,14 @@ class ConnectionsViewModel(
         }
     }
 
-    /** End-of-game reveal: all four categories in difficulty order (D5). */
+    /**
+     * End-of-game reveal: the categories the player found, in solve order, so
+     * finished games can be compared (D65); then, after a loss, the ones they
+     * missed in difficulty order (D5).
+     */
     private fun reveal(snapshot: ConnectionsGameState): List<RevealedCategory> {
         val solvedIndices = snapshot.solved.map { it.colourIndex }.toSet()
-        return snapshot.puzzle.categories
-            .sortedBy { it.colourIndex }
+        return (snapshot.solved + snapshot.unsolvedCategories.sortedBy { it.colourIndex })
             .map { category ->
                 RevealedCategory(
                     colourIndex = category.colourIndex,

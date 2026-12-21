@@ -75,9 +75,8 @@ import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
  * play clock (D35) counts up, and only while the game is on screen.
  *
  * Documented UI choices:
- * - **Banner stacking**: solved banners render newest-first (top of the stack
- *   directly above the grid), mirroring the source where the most recent reveal sits
- *   on top.
+ * - **Banner stacking**: solved banners render in solve order, first solved on
+ *   top, and stay in that order on the end screen (D65).
  * - **Mistake counter**: four dots, filled left-to-right as mistakes are used
  *   (source-style), plus a compact "n / 4" label for clarity.
  * - **Feedback**: "One away…" and "Already tried that!" pop up as a pill
@@ -333,7 +332,7 @@ private fun PlayingContent(
                 .padding(bottom = 8.dp),
         )
 
-        // Solved banners stack above the grid, newest first (documented).
+        // Solved banners stack above the grid in solve order (D65).
         game.solvedBanners.forEach { banner ->
             CategoryBanner(banner)
             Spacer(Modifier.size(6.dp))
@@ -540,7 +539,7 @@ private fun WordTile(
  * End of game. A win plays a random celebration and says "Well done, <name>!"
  * with the stars earned; a loss cracks the remaining stars, plays the
  * "whomp whomp", a quote and "Come back tomorrow to try again". Both then
- * reveal all four categories in difficulty order (D5).
+ * reveal all four categories, the solved ones in solve order (D65).
  */
 @Composable
 private fun EndedContent(

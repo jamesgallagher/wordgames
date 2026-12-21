@@ -301,12 +301,12 @@ class ConnectionsViewModelTest {
             assertEquals(GameFeedback.Miss, game.feedback)
             assertEquals(2, game.mistakes)
 
-            // Solve SCUBA GEAR → banners stack newest-first (documented order).
+            // Solve SCUBA GEAR → banners keep solve order, first on top (D65).
             vm.onDeselectAll()
             listOf(3, 6, 9, 14).forEach(vm::onTileTap)
             vm.onSubmit()
             game = gameOf(vm.state.value)
-            assertEquals(listOf("SCUBA GEAR", "GLIMPSE"), game.solvedBanners.map { it.title })
+            assertEquals(listOf("GLIMPSE", "SCUBA GEAR"), game.solvedBanners.map { it.title })
             assertEquals(8, game.tiles.size)
             assertNull(game.feedback) // a correct submission clears the flash
         }
@@ -543,17 +543,17 @@ class ConnectionsViewModelTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `solving all four wins and reveals every category in difficulty order`() =
+    fun `solving all four wins and reveals the categories in solve order`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val vm = viewModel()
             advanceUntilIdle()
 
-            // Purple → blue → green → yellow: order must not matter.
+            // Yellow → purple → blue → green: neither difficulty order nor its reverse.
             val groups = listOf(
+                listOf(0, 10, 12, 15), // GLIMPSE
                 listOf(1, 5, 7, 11), // SILLY ___
                 listOf(2, 4, 8, 13), // ZODIAC SYMBOLS
                 listOf(3, 6, 9, 14), // SCUBA GEAR
-                listOf(0, 10, 12, 15), // GLIMPSE
             )
             groups.forEach { positions ->
                 positions.forEach(vm::onTileTap)
@@ -565,7 +565,7 @@ class ConnectionsViewModelTest {
             assertEquals(GameOutcome.Won, state.outcome)
             assertEquals(4, state.reveal.size)
             assertTrue(state.reveal.all { it.solved })
-            assertEquals(listOf(0, 1, 2, 3), state.reveal.map { it.colourIndex })
+            assertEquals(listOf(0, 3, 2, 1), state.reveal.map { it.colourIndex })
             assertEquals(0, state.game.mistakes)
             assertTrue(state.game.tiles.isEmpty()) // board cleared
         }
@@ -651,6 +651,30 @@ class ConnectionsViewModelTest {
             assertEquals(listOf(0, 1, 2, 3), unsolved.map { it.colourIndex })
         }
 
+    @Test
+    fun `a lost game lists the solved categories in solve order, then the missed ones by difficulty`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            listOf(
+                listOf(1, 5, 7, 11), // SILLY ___ (purple)
+                listOf(0, 10, 12, 15), // GLIMPSE (yellow)
+            ).forEach { positions ->
+                positions.forEach(vm::onTileTap)
+                vm.onSubmit()
+            }
+            submitFourDifferentWrongGuesses(vm) // green and blue tiles only
+
+            val state = vm.state.value
+            check(state is ConnectionsUiState.Ended) { "expected Ended, got $state" }
+            assertEquals(GameOutcome.Lost, state.outcome)
+            assertEquals(
+                listOf(3 to true, 0 to true, 1 to false, 2 to false),
+                state.reveal.map { it.colourIndex to it.solved },
+            )
+        }
+
     // ------------------------------------------------------------------
     // D30 persistence: in-progress state survives process death
     // ------------------------------------------------------------------
@@ -714,17 +738,17 @@ class ConnectionsViewModelTest {
         }
 
     @Test
-    fun `a won game is restored as won after recreation`() =
+    fun `a won game is restored as won, in solve order, after recreation`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val vm1 = viewModel()
             advanceUntilIdle()
 
-            // Solve all four categories → Won.
+            // Solve all four categories (yellow, purple, blue, green) → Won.
             val groups = listOf(
+                listOf(0, 10, 12, 15), // GLIMPSE
                 listOf(1, 5, 7, 11), // SILLY ___
                 listOf(2, 4, 8, 13), // ZODIAC SYMBOLS
                 listOf(3, 6, 9, 14), // SCUBA GEAR
-                listOf(0, 10, 12, 15), // GLIMPSE
             )
             groups.forEach { positions ->
                 positions.forEach(vm1::onTileTap)
@@ -741,6 +765,7 @@ class ConnectionsViewModelTest {
             assertEquals(GameOutcome.Won, state.outcome)
             assertEquals(4, state.reveal.size)
             assertTrue(state.reveal.all { it.solved })
+            assertEquals(listOf(0, 3, 2, 1), state.reveal.map { it.colourIndex })
             assertEquals(0, state.game.mistakes)
             assertTrue(state.game.tiles.isEmpty())
         }

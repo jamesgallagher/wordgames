@@ -51,7 +51,7 @@ data class ConnectionsGameState(
     val selected: List<Int>,
     /** Mistakes used so far (0–[ConnectionsGame.MAX_MISTAKES]). */
     val mistakes: Int,
-    /** Solved categories in solve order; the UI stacks banners newest-first. */
+    /** Solved categories in solve order, which is also the order the UI shows them (D65). */
     val solved: List<Category>,
     val outcome: GameOutcome,
     /**
