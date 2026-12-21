@@ -53,6 +53,7 @@ import io.github.jamesgallagher.wordgames.ui.menu.rememberHomeSeason
 import io.github.jamesgallagher.wordgames.ui.name.NameScreen
 import io.github.jamesgallagher.wordgames.ui.stub.GameStubScreen
 import io.github.jamesgallagher.wordgames.ui.theme.WordGamesTheme
+import io.github.jamesgallagher.wordgames.ui.update.UpdateBanner
 import io.github.jamesgallagher.wordgames.ui.update.UpdateDialog
 import io.github.jamesgallagher.wordgames.ui.update.VersionFooter
 import io.github.jamesgallagher.wordgames.ui.update.UpdateViewModel
@@ -106,11 +107,12 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
                 val updateState by updateViewModel.state.collectAsStateWithLifecycle()
-                // D36: check on open and whenever the app comes back to the
-                // front, at most every 30 minutes (RECHECK_INTERVAL_MS).
+                // D36/D59: check on open, whenever the app comes back to the
+                // front (at most every RECHECK_INTERVAL_MS), and every
+                // POLL_INTERVAL_MS while it stays in front.
                 LifecycleResumeEffect(Unit) {
-                    updateViewModel.checkIfStale()
-                    onPauseOrDispose { }
+                    updateViewModel.setForeground(true)
+                    onPauseOrDispose { updateViewModel.setForeground(false) }
                 }
                 // Rule-6 gate (bug class: blocking/modal offer composed over
                 // active gameplay): report whether a gameplay surface is on
@@ -122,11 +124,15 @@ class MainActivity : ComponentActivity() {
                 val connectionsGameplay = screen.isGameplay(GAME_KEY_CONNECTIONS)
                 val wordleGameplay = screen.isGameplay(GAME_KEY_WORDLE)
                 val trailsGameplay = screen.isGameplay(GAME_KEY_TRAILS)
+                val anyGameplay = connectionsGameplay || wordleGameplay || trailsGameplay
                 LaunchedEffect(screen) {
-                    updateViewModel.setGameplayActive(
-                        connectionsGameplay || wordleGameplay || trailsGameplay,
-                    )
+                    updateViewModel.setGameplayActive(anyGameplay)
+                    // D59: every return to the home screen re-checks when stale.
+                    if (screen == AppScreen.Menu) updateViewModel.checkIfStale()
                 }
+                // D59: an update found mid-game says so in a short banner;
+                // the offer (or the automatic install) waits for the menu.
+                UpdateBanner(state = updateState, gameplay = anyGameplay)
                 UpdateDialog(
                     state = updateState,
                     onDownload = updateViewModel::startDownload,

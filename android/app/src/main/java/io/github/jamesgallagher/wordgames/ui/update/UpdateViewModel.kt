@@ -1,5 +1,6 @@
 package io.github.jamesgallagher.wordgames.ui.update
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -11,6 +12,8 @@ import io.github.jamesgallagher.wordgames.data.update.UpdateDownloader
 import io.github.jamesgallagher.wordgames.domain.update.UpdateCheck
 import io.github.jamesgallagher.wordgames.domain.update.UpdateChecker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,6 +88,11 @@ data class UpdateUiState(
     val versionStatus: VersionStatus = VersionStatus.CHECKING,
     /** The newer release from the last check; kept when the dialog is dismissed. */
     val latest: UpdateCheck.UpdateAvailable? = null,
+    /**
+     * Screen Time installs here, so the update downloads and installs by itself
+     * as soon as the player is off a game screen (D59) — no questions asked.
+     */
+    val autoInstall: Boolean = false,
 )
 
 /**
@@ -112,12 +120,26 @@ class UpdateViewModel(
     private val downloader: UpdateDownloader,
     private val installer: ApkInstaller,
     private val installedVersionCode: Int,
-    /** Monotonic milliseconds, for spacing out re-checks. */
-    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    /**
+     * Milliseconds for spacing out re-checks. Must keep counting while the
+     * phone sleeps (elapsedRealtime): the old System.nanoTime stood still in
+     * deep sleep, so a phone left overnight never re-checked (D59).
+     */
+    private val nowMs: () -> Long = { SystemClock.elapsedRealtime() },
 ) : ViewModel() {
 
     private var lastCheckAtMs: Long? = null
     private var checking = false
+
+    /** Checks every [POLL_INTERVAL_MS] while the app is in front (D59). */
+    private var pollJob: Job? = null
+
+    /**
+     * A release Screen Time refused to install: it is not tried automatically
+     * again (the system installer is offered instead), so a refusal can never
+     * turn into a download loop.
+     */
+    private var screenTimeRefusedFile: String? = null
 
     /** The release whose dialog the player closed: re-checks do not pop it up again. */
     private var dismissedFile: String? = null
@@ -147,13 +169,34 @@ class UpdateViewModel(
                 else -> state
             }
         }
+        // Back off a game screen with an update waiting: on a Screen Time
+        // phone it now installs by itself (D59).
+        if (!active) startAutoInstallIfDue()
     }
 
     /**
-     * Called each time the app comes to the front (D36): checks on open, and
-     * again when it was last checked [RECHECK_INTERVAL_MS] or more ago — so a
-     * phone that keeps the app open in the background still hears about a new
-     * release, without polling while nobody is looking.
+     * The app came to the front (true) or left it (false). In front it checks
+     * when the last check is stale, then every [POLL_INTERVAL_MS] for as long
+     * as it stays there, so an app left open still finds a new release (D59).
+     * Nothing runs while the app is in the background.
+     */
+    fun setForeground(foreground: Boolean) {
+        pollJob?.cancel()
+        pollJob = null
+        if (!foreground) return
+        checkIfStale()
+        pollJob = viewModelScope.launch {
+            while (true) {
+                delay(POLL_INTERVAL_MS)
+                checkIfStale()
+            }
+        }
+    }
+
+    /**
+     * Checks unless the last check was under [RECHECK_INTERVAL_MS] ago. Runs
+     * when the app comes to the front, on every return to the home screen and
+     * on the poll while the app is open (D36, D59).
      */
     fun checkIfStale() {
         val last = lastCheckAtMs
@@ -204,12 +247,14 @@ class UpdateViewModel(
             } finally {
                 checking = false
             }
+            val auto = installer.screenTimeInstalls()
             _state.update { state ->
                 // A download, install or error dialog in progress is never interrupted.
                 val idle = state.phase in OFFERABLE_PHASES || state.phase == UpdatePhase.CHECKING
                 when (check) {
                     is UpdateCheck.UpdateAvailable -> {
-                        val popUp = idle && check.file != dismissedFile
+                        // Automatic installs ignore "Not now": the kids never see that choice.
+                        val popUp = idle && (autoFor(check, auto) || check.file != dismissedFile)
                         state.copy(
                             // Defer while gameplay is active (rule-6 gate): the
                             // offer is retained, not lost, and surfaces when the
@@ -220,7 +265,8 @@ class UpdateViewModel(
                                 else -> UpdatePhase.AVAILABLE
                             },
                             available = if (popUp) check else state.available,
-                            oneTap = installer.screenTimeInstalls(),
+                            oneTap = auto,
+                            autoInstall = autoFor(check, auto),
                             versionStatus = VersionStatus.UPDATE_AVAILABLE,
                             latest = check,
                         )
@@ -234,22 +280,40 @@ class UpdateViewModel(
                     )
                 }
             }
+            startAutoInstallIfDue()
         }
+    }
+
+    private fun autoFor(release: UpdateCheck.UpdateAvailable, screenTime: Boolean): Boolean =
+        screenTime && release.file != screenTimeRefusedFile
+
+    /**
+     * On a Screen Time phone, an offer that is showing (so the player is not
+     * on a game screen) starts downloading and installing straight away, with
+     * no "Update available?" question (D59). Screen Time then installs and
+     * reopens the app on the new version.
+     */
+    private fun startAutoInstallIfDue() {
+        val state = _state.value
+        if (state.phase == UpdatePhase.AVAILABLE && state.autoInstall) startDownload()
     }
 
     /** User confirmed the "download?" dialog (or retried a failed download). */
     fun startDownload() {
         val release = _state.value.available ?: return
         if (_state.value.phase == UpdatePhase.DOWNLOADING) return
+        val auto = _state.value.autoInstall
+        // Straight to DOWNLOADING (before the coroutine), so an automatic
+        // install never flashes the "Update available?" question.
+        _state.update {
+            it.copy(
+                phase = UpdatePhase.DOWNLOADING,
+                bytesRead = 0,
+                totalBytes = release.sizeBytes,
+                errorMessage = null,
+            )
+        }
         viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    phase = UpdatePhase.DOWNLOADING,
-                    bytesRead = 0,
-                    totalBytes = release.sizeBytes,
-                    errorMessage = null,
-                )
-            }
             when (val result = downloader.download(
                 fileName = release.file,
                 expectedSha256 = release.sha256,
@@ -265,6 +329,9 @@ class UpdateViewModel(
                             _state.update { it.copy(phase = UpdatePhase.SILENT) }
                             return@launch
                         }
+                        // Refused: never retried automatically; the system installer is next.
+                        screenTimeRefusedFile = release.file
+                        _state.update { it.copy(autoInstall = false) }
                     }
                     // No Screen Time here, or it said no: the system installer.
                     _state.update {
@@ -281,13 +348,19 @@ class UpdateViewModel(
                 }
 
                 is UpdateDownloader.Result.Failure -> {
-                    // The downloader already deleted any partial file.
+                    // The downloader already deleted any partial file. An
+                    // automatic install fails quietly and tries again on the
+                    // next check; one the player started shows the error.
                     _state.update {
-                        it.copy(
-                            phase = UpdatePhase.ERROR,
-                            errorMessage = result.message,
-                            downloadedFile = null,
-                        )
+                        if (auto) {
+                            it.copy(phase = UpdatePhase.SILENT, available = null, downloadedFile = null)
+                        } else {
+                            it.copy(
+                                phase = UpdatePhase.ERROR,
+                                errorMessage = result.message,
+                                downloadedFile = null,
+                            )
+                        }
                     }
                 }
             }
@@ -345,8 +418,11 @@ internal fun statusAfter(check: UpdateCheck, previous: VersionStatus): VersionSt
     else -> VersionStatus.UNKNOWN
 }
 
-/** Re-check at most this often when the app comes back to the front (D36). */
-const val RECHECK_INTERVAL_MS: Long = 30 * 60 * 1000L
+/** Re-check at most this often when the app comes back to the front or the menu (D36, D59). */
+const val RECHECK_INTERVAL_MS: Long = 5 * 60 * 1000L
+
+/** While the app stays in front, check this often (D59). */
+const val POLL_INTERVAL_MS: Long = 15 * 60 * 1000L
 
 /** Phases where nothing is in progress, so an update offer may open. */
 private val OFFERABLE_PHASES = setOf(UpdatePhase.SILENT, UpdatePhase.AVAILABLE, UpdatePhase.AVAILABLE_DEFERRED)

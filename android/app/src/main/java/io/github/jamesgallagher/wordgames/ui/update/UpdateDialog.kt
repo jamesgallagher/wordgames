@@ -61,9 +61,12 @@ fun UpdateDialog(
                 // Downloading: no dismissal mid-flight (the download cannot be
                 // cancelled yet — documented behaviour, Stage B4 card).
                 onDismissRequest = {},
-                title = { Text("Downloading update") },
+                title = { Text(if (state.autoInstall) AUTO_UPDATE_TITLE else "Downloading update") },
                 text = {
                     Column {
+                        if (state.autoInstall) {
+                            Text(AUTO_UPDATE_DETAIL, style = MaterialTheme.typography.bodyMedium)
+                        }
                         LinearProgressIndicator(
                             progress = { fraction },
                             modifier = Modifier.fillMaxWidth(),
@@ -82,8 +85,15 @@ fun UpdateDialog(
             AlertDialog(
                 // No dismissal: Android replaces the app any moment now.
                 onDismissRequest = {},
-                title = { Text("Installing update") },
-                text = { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) },
+                title = { Text(if (state.autoInstall) AUTO_UPDATE_TITLE else "Installing update") },
+                text = {
+                    Column {
+                        if (state.autoInstall) {
+                            Text(AUTO_UPDATE_DETAIL, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                },
                 confirmButton = { /* progress only */ },
             )
         }
@@ -142,3 +152,9 @@ fun UpdateDialog(
         UpdatePhase.CHECKING, UpdatePhase.SILENT, UpdatePhase.AVAILABLE_DEFERRED -> Unit
     }
 }
+
+/** Dialog title while Screen Time updates the app by itself (D59). */
+const val AUTO_UPDATE_TITLE = "Updating Word Games"
+
+/** What the automatic update tells the player while it runs (D59). */
+const val AUTO_UPDATE_DETAIL = "Getting the new version. The app restarts by itself in a moment."

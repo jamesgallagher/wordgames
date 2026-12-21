@@ -195,16 +195,17 @@ class UpdateViewModelTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `with Screen Time one tap downloads and installs, without the system installer or its permission`() =
+    fun `with Screen Time it installs without the system installer or its permission`() =
         runTest(mainDispatcherRule.testDispatcher) {
             api.versionResponse = newerReleaseManifest()
             installer.screenTime = true
             installer.canInstall = false
             val vm = viewModel()
             vm.checkForUpdate()
-            assertTrue(vm.awaitSettled().oneTap)
-            vm.startDownload()
-            assertEquals(UpdatePhase.SILENT, vm.awaitSettled().phase)
+            // D59: no tap needed — the check itself downloads and installs.
+            val state = vm.awaitSettled()
+            assertTrue(state.oneTap)
+            assertEquals(UpdatePhase.SILENT, state.phase)
             assertEquals(1, installer.screenTimeFiles.size)
             assertArrayEquals(payload, installer.screenTimeFiles.single().readBytes())
             assertTrue(installer.installedFiles.isEmpty())
@@ -218,8 +219,6 @@ class UpdateViewModelTest {
             installer.screenTimeAnswer = false
             val vm = viewModel()
             vm.checkForUpdate()
-            vm.awaitSettled()
-            vm.startDownload()
             assertEquals(UpdatePhase.READY_TO_INSTALL, vm.awaitSettled().phase)
             vm.install()
             assertEquals(1, installer.installedFiles.size)
@@ -244,9 +243,8 @@ class UpdateViewModelTest {
             installer.screenTime = true
             val vm = viewModel()
             vm.checkForUpdate()
-            vm.awaitSettled()
-            vm.startDownload()
-            assertEquals(UpdatePhase.ERROR, vm.awaitSettled().phase)
+            // D59: the automatic download fails quietly (no error dialog for the kids).
+            assertEquals(UpdatePhase.SILENT, vm.awaitSettled().phase)
             assertTrue(installer.screenTimeFiles.isEmpty())
         }
 
@@ -401,7 +399,7 @@ class UpdateViewModelTest {
         }
 
     @Test
-    fun `re-checks wait 30 minutes between tries`() = runTest(mainDispatcherRule.testDispatcher) {
+    fun `re-checks wait the re-check interval between tries`() = runTest(mainDispatcherRule.testDispatcher) {
         api.versionResponse = newerReleaseManifest(versionCode = 1)
         val vm = viewModel()
         vm.checkIfStale() // on open
@@ -446,6 +444,121 @@ class UpdateViewModelTest {
             assertEquals(UpdatePhase.SILENT, vm.state.value.phase)
             assertEquals(VersionStatus.UPDATE_AVAILABLE, vm.state.value.versionStatus)
         }
+
+    // ------------------------------------------------------------------
+    // D59: checks while the app stays open, and automatic Screen Time updates.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `re-checks come within minutes, not half an hour`() {
+        assertTrue(RECHECK_INTERVAL_MS <= 5 * 60 * 1000L)
+        assertTrue(POLL_INTERVAL_MS <= 15 * 60 * 1000L)
+    }
+
+    @Test
+    fun `an app left open polls for new releases and stops when it leaves the front`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            api.versionResponse = newerReleaseManifest(versionCode = 1)
+            val vm = viewModel()
+            val scheduler = mainDispatcherRule.testDispatcher.scheduler
+            vm.setForeground(true)
+            scheduler.runCurrent()
+            assertEquals(1, api.versionCalls)
+
+            // A release is published while the app stays on screen.
+            api.versionResponse = newerReleaseManifest(versionCode = 2)
+            nowMs += POLL_INTERVAL_MS
+            scheduler.advanceTimeBy(POLL_INTERVAL_MS)
+            scheduler.runCurrent()
+            assertEquals(2, api.versionCalls)
+            assertEquals(VersionStatus.UPDATE_AVAILABLE, vm.state.value.versionStatus)
+
+            // In the background nothing polls.
+            vm.setForeground(false)
+            nowMs += 3 * POLL_INTERVAL_MS
+            scheduler.advanceTimeBy(3 * POLL_INTERVAL_MS)
+            scheduler.runCurrent()
+            assertEquals(2, api.versionCalls)
+        }
+
+    @Test
+    fun `with Screen Time a new release installs by itself, no question asked`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            api.versionResponse = newerReleaseManifest()
+            installer.screenTime = true
+            val vm = viewModel()
+            vm.checkForUpdate()
+            val state = vm.awaitSettled()
+            assertEquals(UpdatePhase.SILENT, state.phase)
+            assertEquals(1, installer.screenTimeFiles.size)
+            assertArrayEquals(payload, installer.screenTimeFiles.single().readBytes())
+        }
+
+    @Test
+    fun `with Screen Time an update found mid-game waits for the menu, then installs`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            api.versionResponse = newerReleaseManifest()
+            installer.screenTime = true
+            val vm = viewModel()
+            vm.setGameplayActive(true)
+            vm.checkForUpdate()
+            mainDispatcherRule.advanceUntilIdle()
+            assertEquals(UpdatePhase.AVAILABLE_DEFERRED, vm.state.value.phase)
+            assertTrue(vm.state.value.autoInstall)
+            assertTrue(installer.screenTimeFiles.isEmpty())
+
+            vm.setGameplayActive(false)
+            vm.awaitSettled()
+            assertEquals(1, installer.screenTimeFiles.size)
+        }
+
+    @Test
+    fun `an automatic download that fails stays quiet and is tried again on the next check`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            api.versionResponse = newerReleaseManifest().copy(sha256 = "f".repeat(64))
+            installer.screenTime = true
+            val vm = viewModel()
+            vm.checkForUpdate()
+            assertEquals(UpdatePhase.SILENT, vm.awaitSettled().phase)
+            assertNull(vm.state.value.errorMessage)
+
+            api.versionResponse = newerReleaseManifest()
+            nowMs += RECHECK_INTERVAL_MS
+            vm.checkIfStale()
+            vm.awaitSettled()
+            assertEquals(1, installer.screenTimeFiles.size)
+        }
+
+    @Test
+    fun `a release Screen Time refused is not tried automatically again`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            api.versionResponse = newerReleaseManifest()
+            installer.screenTime = true
+            installer.screenTimeAnswer = false
+            val vm = viewModel()
+            vm.checkForUpdate()
+            assertEquals(UpdatePhase.READY_TO_INSTALL, vm.awaitSettled().phase)
+            vm.dismiss()
+
+            nowMs += RECHECK_INTERVAL_MS
+            vm.checkIfStale()
+            val state = vm.awaitSettled()
+            assertEquals(UpdatePhase.SILENT, state.phase)
+            assertEquals(false, state.autoInstall)
+            assertEquals(1, installer.screenTimeFiles.size)
+        }
+
+    @Test
+    fun `in-game banner text`() {
+        assertEquals(
+            "Update ready! It installs when you go back to the home screen.",
+            updateBannerText("0.4.9", autoInstall = true),
+        )
+        assertEquals(
+            "Version 0.4.9 is ready. Update from the home screen.",
+            updateBannerText("0.4.9", autoInstall = false),
+        )
+    }
 
     @Test
     fun `offline says it could not check, and check again recovers`() =

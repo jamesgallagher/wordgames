@@ -101,6 +101,8 @@ class UpdateGameplayDeferralTest {
                         ),
                         installer = installer,
                         installedVersionCode = 1,
+                        // Plain JVM test: no Android clock (D59 uses elapsedRealtime).
+                        nowMs = { 0L },
                     ) as T
             },
         )[key, UpdateViewModel::class.java]
