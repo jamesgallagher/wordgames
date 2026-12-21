@@ -24,6 +24,18 @@ class SudokuTextTest {
     }
 
     @Test
+    fun `hint menu items show how many are left and the star cost`() {
+        assertEquals("Hint (4 left, −1★)", sudokuMenuLabel(SudokuMenuAction.Hint, 4))
+        assertEquals("Reveal Cell (1 left, −1★)", sudokuMenuLabel(SudokuMenuAction.RevealCell, 1))
+        assertEquals("Hint (none left)", sudokuMenuLabel(SudokuMenuAction.Hint, 0))
+        // The free items keep their plain labels.
+        assertEquals("Check Cell", sudokuMenuLabel(SudokuMenuAction.CheckCell, 0))
+        assertEquals("Check Puzzle", sudokuMenuLabel(SudokuMenuAction.CheckPuzzle, 2))
+        assertEquals("Reveal Puzzle", sudokuMenuLabel(SudokuMenuAction.RevealPuzzle, 4))
+        assertEquals("You've used all 4 hints.", SUDOKU_HINTS_USED_UP)
+    }
+
+    @Test
     fun `difficulty labels are titled but never invented`() {
         assertEquals("Easy", sudokuDifficultyLabel("easy"))
         assertEquals("Medium", sudokuDifficultyLabel("medium"))

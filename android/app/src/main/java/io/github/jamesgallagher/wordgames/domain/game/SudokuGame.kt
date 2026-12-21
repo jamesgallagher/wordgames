@@ -16,12 +16,14 @@ package io.github.jamesgallagher.wordgames.domain.game
  * - 9×9 board (81 cells). Givens are fixed; the player fills blanks 1–9.
  * - Board controls: enter digit, erase, undo, **reset puzzle** (clears entered
  *   digits only — free, never costs a star, NOT part of the hints menu).
- * - Hints/reveals menu (opening costs 1★ once): hint (reveal the next blank in
- *   the source's `hints` order), check cell, check puzzle, reveal cell, reveal puzzle
- *   (give up). After the menu is opened once, hint/check/reveal-cell are free.
- * - Stars (plan §0): a solved game earns
- *   `max(1, time_band(elapsed) − 1 if hints_menu_opened)`; unsolved / gave-up
- *   ⇒ 0★. Time bands: ≤300s→5, ≤420s→4, ≤600s→3, ≤840s→2, else→1.
+ * - Hints/reveals menu (opening it is free, D64): hint (reveal the next blank
+ *   in the source's `hints` order), check cell, check puzzle, reveal cell,
+ *   reveal puzzle (give up). Each hint and each reveal cell costs 1★, and a
+ *   game allows at most [SudokuGame.MAX_HINTS] (4) of them in total; check
+ *   cell and check puzzle are free; reveal puzzle is a give-up (0★).
+ * - Stars (D64): a solved game earns
+ *   `max(1, time_band(elapsed) − hints_used)`; unsolved / gave-up ⇒ 0★.
+ *   Time bands: ≤10 min→5, ≤13 min→4, ≤15 min→3, ≤17 min→2, else→1.
  * - Wrong entered digits are NOT a separate per-digit star cost (plan §9 item
  *   1, flagged assumption): they slow the solve time, which the time bands
  *   already capture.
@@ -69,7 +71,7 @@ data class SudokuGameState(
     val revealed: Set<Int> = emptySet(),
     /** Undo history of player edits (reveals are assistance and are not undoable). */
     val undo: List<SudokuUndoStep> = emptyList(),
-    /** The hints/reveals menu was opened during play: costs one star (plan §0). */
+    /** The hints/reveals menu was opened during play (free since D64; gates the menu actions). */
     val hintsMenuOpened: Boolean = false,
     /** The player gave up (reveal puzzle): 0★, never sent to the leaderboard (plan §0). */
     val gaveUp: Boolean = false,
@@ -100,7 +102,19 @@ data class SudokuGameState(
      * finished game. See [SudokuGame.starsFor] — the single source of truth.
      */
     val stars: Int
-        get() = SudokuGame.starsFor(outcome == GameOutcome.Won, clockElapsedMs, hintsMenuOpened)
+        get() = SudokuGame.starsFor(outcome == GameOutcome.Won, clockElapsedMs, hintsUsed)
+
+    /**
+     * Hints taken so far (D64): every [SudokuGame.hint] and
+     * [SudokuGame.revealCell] reveals exactly one new cell, so the count is
+     * derived from [revealed] — never stored, so it can never drift (D39).
+     */
+    val hintsUsed: Int
+        get() = revealed.size
+
+    /** Hints still allowed (D64 cap): Hint and Reveal Cell are refused at 0. */
+    val hintsLeft: Int
+        get() = (SudokuGame.MAX_HINTS - hintsUsed).coerceAtLeast(0)
 }
 
 /**
@@ -109,9 +123,9 @@ data class SudokuGameState(
  * [WordleGame] / [StrandsGame].
  *
  * The hints/reveals menu actions ([hint], [checkCell], [checkPuzzle],
- * [revealCell]) are refused until [openHintsMenu] has been called: the menu
- * open is the one-time star cost (plan §0), so assistance can never be taken
- * without paying for it. [revealPuzzle] (give up) is the exception — a
+ * [revealCell]) are refused until [openHintsMenu] has been called (the menu
+ * must be on screen); opening it is free (D64) — each hint and reveal-cell
+ * costs the star instead. [revealPuzzle] (give up) is the exception — a
  * terminal action, free and always available, exactly like the sibling games.
  */
 class SudokuGame(
@@ -204,12 +218,10 @@ class SudokuGame(
     // --- hints/reveals menu (plan §0, §3) -----------------------------------
 
     /**
-     * The player opened the hints/reveals menu. The first open during play
-     * costs one star ([SudokuGameState.stars] charges it via
-     * [SudokuGame.starsFor]); later opens, and any open after the game ends,
-     * are free — exactly like [WordleGame.useHint] / [StrandsGame.openBulb].
+     * The player opened the hints/reveals menu. Free (D64): it only unlocks
+     * the menu actions; each [hint] and [revealCell] is what costs a star.
      *
-     * @return true when this call spent the star.
+     * @return true the first time it is opened during play.
      */
     fun openHintsMenu(): Boolean {
         if (!ongoing || state.hintsMenuOpened) return false
@@ -221,13 +233,14 @@ class SudokuGame(
      * Hint: reveal the next blank in the source's `hints` order — the first hint cell
      * that is not revealed and does not already hold its solution digit (a
      * wrong or empty entry is overwritten with the solution; an already-correct
-     * entry is skipped). Free once the menu is open.
+     * entry is skipped). Costs one star (D64).
      *
      * @return the revealed cell, or null when the menu is not open, the game is
-     *         over, or every blank is already correct.
+     *         over, no hints are left ([SudokuGameState.hintsLeft]), or every
+     *         blank is already correct.
      */
     fun hint(): Int? {
-        if (!ongoing || !state.hintsMenuOpened) return null
+        if (!ongoing || !state.hintsMenuOpened || state.hintsLeft == 0) return null
         val target = puzzle.hints.firstOrNull { cell ->
             puzzle.givens[cell] == 0 && cell !in state.revealed &&
                 state.entered[cell] != puzzle.solution[cell]
@@ -269,14 +282,14 @@ class SudokuGame(
 
     /**
      * Reveal cell: reveal a chosen blank — its solution digit is written and
-     * the cell locks. Free once the menu is open.
+     * the cell locks. Costs one star, like a hint (D64).
      *
-     * @return false when rejected — the game is over, the menu is not open, the
-     *         cell is out of range, a given, already revealed, or already holds
+     * @return false when rejected — the game is over, the menu is not open, no
+     *         hints are left ([SudokuGameState.hintsLeft]), the cell is out of range, a given, already revealed, or already holds
      *         its solution digit (nothing to reveal).
      */
     fun revealCell(cell: Int): Boolean {
-        if (!ongoing || !state.hintsMenuOpened) return false
+        if (!ongoing || !state.hintsMenuOpened || state.hintsLeft == 0) return false
         if (cell !in 0 until SudokuGame.BOARD_SIZE || puzzle.givens[cell] != 0) return false
         if (cell in state.revealed || state.entered[cell] == puzzle.solution[cell]) return false
         reveal(cell)
@@ -376,25 +389,36 @@ class SudokuGame(
         const val MAX_STARS = 5
 
         /**
-         * The star rule (plan §0), the single source of truth (D39 pattern):
-         * a **solved** game earns the time band for its elapsed time —
-         * ≤300s→5, ≤420s→4, ≤600s→3, ≤840s→2, else→1 — minus one star for
-         * opening the hints menu, floored at 1 (a solve never scores zero; the
-         * leaderboard server requires 1–5★ for a solved game, D35). Unsolved
-         * and gave-up games score 0 and are never submitted. Wrong entered
-         * digits are not charged separately (plan §9 item 1): they slow the
-         * solve time, which the bands already capture.
+         * Hints (Hint + Reveal Cell together) allowed per game (D64). Without
+         * the cap a solve floored at 1★ could reveal most of the board for free
+         * and still reach the leaderboard; after the fourth, the player solves
+         * it or gives up.
          */
-        fun starsFor(solved: Boolean, elapsedMs: Long, hintsMenuOpened: Boolean): Int {
+        const val MAX_HINTS = 4
+
+        /**
+         * The star rule (D64), the single source of truth (D39 pattern):
+         * a **solved** game earns the time band for its elapsed time —
+         * ≤10 min→5, ≤13 min→4, ≤15 min→3, ≤17 min→2, else→1 — minus one star
+         * per hint used ([hintsUsed]: each hint and each reveal cell), floored
+         * at 1 (a solve never scores zero; the leaderboard server requires
+         * 1–5★ for a solved game, D35). Opening the menu and checking are free.
+         * Unsolved and gave-up games score 0 and are never submitted. Wrong
+         * entered digits are not charged separately (plan §9 item 1): they
+         * slow the solve time, which the bands already capture.
+         */
+        fun starsFor(solved: Boolean, elapsedMs: Long, hintsUsed: Int): Int {
             if (!solved) return 0
             val band = when {
-                elapsedMs <= 300_000 -> 5
-                elapsedMs <= 420_000 -> 4
-                elapsedMs <= 600_000 -> 3
-                elapsedMs <= 840_000 -> 2
+                elapsedMs <= 10 * MINUTE_MS -> 5
+                elapsedMs <= 13 * MINUTE_MS -> 4
+                elapsedMs <= 15 * MINUTE_MS -> 3
+                elapsedMs <= 17 * MINUTE_MS -> 2
                 else -> 1
             }
-            return (band - if (hintsMenuOpened) 1 else 0).coerceAtLeast(1)
+            return (band - hintsUsed.coerceAtLeast(0)).coerceAtLeast(1)
         }
+
+        private const val MINUTE_MS = 60_000L
     }
 }

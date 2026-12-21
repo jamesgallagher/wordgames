@@ -246,7 +246,7 @@ class LeaderboardViewModelTest {
             assertTrue(repository.loadTodaySudokuPuzzles() is SudokuPuzzlesLoad.Found)
             val day = TestFixtures.sudoku().toDomain()
             saveWon("easy", day.puzzles.getValue("easy"), 299_000)
-            saveWon("medium", day.puzzles.getValue("medium"), 480_000)
+            saveWon("medium", day.puzzles.getValue("medium"), 840_000)
 
             val vm = viewModel(GAME_KEY_SUDOKU)
             vm.load()
@@ -264,10 +264,10 @@ class LeaderboardViewModelTest {
             }
             val easy = api.submissions.first { it.second.difficulty == "easy" }.second
             val medium = api.submissions.first { it.second.difficulty == "medium" }.second
-            assertEquals(5, easy.stars) // ≤5 min, no menu
+            assertEquals(5, easy.stars) // ≤10 min, no hints
             assertEquals(299, easy.seconds)
-            assertEquals(3, medium.stars) // 8 min → band 3
-            assertEquals(480, medium.seconds)
+            assertEquals(3, medium.stars) // 14 min → band 3
+            assertEquals(840, medium.seconds)
         }
 
     /** Solve a Sudoku puzzle with the real engine and save the finished row. */

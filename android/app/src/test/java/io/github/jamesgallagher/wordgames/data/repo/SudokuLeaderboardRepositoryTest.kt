@@ -85,12 +85,13 @@ class SudokuLeaderboardRepositoryTest {
     private fun wonState(
         puzzle: SudokuPuzzle,
         elapsedMs: Long,
-        hintsMenuOpened: Boolean = false,
+        hints: Int = 0,
     ): SudokuGameState {
         var now = 0L
         val engine = SudokuGame(puzzle) { now }
         engine.startClock()
-        if (hintsMenuOpened) engine.openHintsMenu() // during play: the one-time star
+        if (hints > 0) engine.openHintsMenu() // free (D64)
+        repeat(hints) { engine.hint() } // −1★ each
         now += elapsedMs
         puzzle.givens.forEachIndexed { cell, digit ->
             if (digit == 0) {
@@ -148,7 +149,7 @@ class SudokuLeaderboardRepositoryTest {
             assertEquals("easy", request.difficulty)
             assertEquals("player-alex-0001", request.playerId)
             assertEquals("Alex", request.name)
-            assertEquals(5, request.stars) // SudokuGame.starsFor(true, 299s, no menu)
+            assertEquals(5, request.stars) // SudokuGame.starsFor(true, 299s, no hints)
             assertTrue(request.solved)
             assertEquals(299, request.seconds)
 
@@ -158,11 +159,11 @@ class SudokuLeaderboardRepositoryTest {
         }
 
     @Test
-    fun `the hints menu star is charged in the submitted result`() = runBlocking {
+    fun `each hint star is charged in the submitted result`() = runBlocking {
         warmPuzzleCache()
-        save("easy", wonState(easy, 420_000, hintsMenuOpened = true))
+        save("easy", wonState(easy, 780_000, hints = 1))
         submit()
-        // Band 4 (≤7 min) − the one menu star = 3 (the engine's final count).
+        // Band 4 (≤13 min) − one hint = 3 (the engine's final count).
         assertEquals(3, api.submissions.single().second.stars)
         assertTrue(api.submissions.single().second.solved)
     }
@@ -170,7 +171,7 @@ class SudokuLeaderboardRepositoryTest {
     @Test
     fun `a very slow solve submits one star, never zero`() = runBlocking {
         warmPuzzleCache()
-        save("easy", wonState(easy, 920_000)) // ≥15 min → band 1
+        save("easy", wonState(easy, 1_200_000)) // over 17 min → band 1
         submit()
         assertEquals(1, api.submissions.single().second.stars)
         assertTrue(api.submissions.single().second.solved)
@@ -219,7 +220,7 @@ class SudokuLeaderboardRepositoryTest {
             warmPuzzleCache()
             val hard = day.puzzles.getValue("hard")
             save("easy", wonState(easy, 299_000))
-            save("medium", wonState(medium, 480_000))
+            save("medium", wonState(medium, 840_000))
             save("hard", ongoingState(hard)) // unfinished: nothing for hard
 
             // The leaderboard board's load does not know which difficulties
@@ -230,8 +231,8 @@ class SudokuLeaderboardRepositoryTest {
             val mediumRequest = api.submissions.first { it.second.difficulty == "medium" }.second
             assertEquals(5, easyRequest.stars)
             assertEquals(299, easyRequest.seconds)
-            assertEquals(3, mediumRequest.stars) // 8 min → band 3 (≤10 min)
-            assertEquals(480, mediumRequest.seconds)
+            assertEquals(3, mediumRequest.stars) // 14 min → band 3 (≤15 min)
+            assertEquals(840, mediumRequest.seconds)
             assertEquals(GAME_KEY_SUDOKU, easyRequest.game)
             assertEquals(GAME_KEY_SUDOKU, mediumRequest.game)
             assertTrue(repository.loadSudokuGame(today, "easy")!!.resultSubmitted)

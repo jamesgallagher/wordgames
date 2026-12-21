@@ -17,7 +17,8 @@ import kotlinx.serialization.Serializable
  *
  * **What is persisted**: the player-entered digits (by cell), the selected
  * cell, the revealed cells, the undo history, [hintsMenuOpened] (the hints/
- * reveals menu was opened during play — the one-time star cost, plan §0),
+ * reveals menu was opened during play; free since D64 — the hints used are
+ * derived from the revealed cells),
  * [gaveUp] (reveal puzzle: 0★, never submitted), the **play clock** (D35:
  * [clockElapsedMs] — a running stretch is folded in at save time and the
  * engine's start stamp is never persisted, so a restored clock is always

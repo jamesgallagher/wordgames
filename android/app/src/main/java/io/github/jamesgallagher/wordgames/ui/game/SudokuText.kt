@@ -10,7 +10,7 @@ import io.github.jamesgallagher.wordgames.domain.game.SudokuGame
 /**
  * The hints/reveals menu behind the 💡 button: exactly five items (D60).
  * Reset is deliberately NOT here — it is a free tool beside Undo and Erase,
- * because opening this menu costs a star.
+ * apart from the assistance items (Hint and Reveal Cell cost a star each, D64).
  */
 enum class SudokuMenuAction(val label: String) {
     Hint("Hint"),
@@ -25,6 +25,20 @@ enum class SudokuMenuAction(val label: String) {
     }
 }
 
+/** True for the items that use up a hint (D64): Hint and Reveal Cell. */
+val SudokuMenuAction.usesHint: Boolean
+    get() = this == SudokuMenuAction.Hint || this == SudokuMenuAction.RevealCell
+
+/**
+ * The menu row's text: hint items say how many are left and that each costs a
+ * star ("Hint (3 left, −1★)"); the others keep their plain label.
+ */
+fun sudokuMenuLabel(action: SudokuMenuAction, hintsLeft: Int): String = when {
+    !action.usesHint -> action.label
+    hintsLeft == 0 -> "${action.label} (none left)"
+    else -> "${action.label} ($hintsLeft left, −1★)"
+}
+
 /** "Easy" / "Medium" / "Hard" — or the raw key for an unknown server option. */
 fun sudokuDifficultyLabel(difficulty: String): String =
     difficulty.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
@@ -36,6 +50,7 @@ const val HINTS_MENU_DESCRIPTION = "Hints and reveals"
 
 const val SUDOKU_HINT_MESSAGE = "Revealed the next cell."
 const val SUDOKU_HINT_NOTHING = "Nothing left to reveal."
+const val SUDOKU_HINTS_USED_UP = "You've used all ${SudokuGame.MAX_HINTS} hints."
 const val SUDOKU_CHECK_CELL_CORRECT = "That digit is correct."
 const val SUDOKU_CHECK_CELL_WRONG = "That digit is wrong."
 const val SUDOKU_CHECK_CELL_NOTHING = "Select a filled cell to check."
@@ -52,7 +67,7 @@ fun sudokuCheckPuzzleMessage(wrong: Int): String = when (wrong) {
     else -> "$wrong wrong digits are marked in red."
 }
 
-/** "You earned all 5 stars!" and friends — no "no mistakes" claim (§0 stars are time + menu). */
+/** "You earned all 5 stars!" and friends — no "no mistakes" claim (D64 stars are time + hints). */
 fun sudokuStarsLine(stars: Int): String = when (stars) {
     SudokuGame.MAX_STARS -> "You earned all 5 stars!"
     1 -> "You earned 1 star."

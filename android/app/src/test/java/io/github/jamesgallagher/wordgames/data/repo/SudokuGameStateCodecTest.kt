@@ -182,7 +182,7 @@ class SudokuGameStateCodecTest {
         val restored = engine.state.toSaved(nowMs = 300_000L).toEngineState(puzzle)
         assertEquals(GameOutcome.Won, restored.outcome)
         assertTrue(restored.isSolved)
-        // Solved within 300s, hints menu never opened: 5 stars (plan §0).
+        // Solved within 10 min, no hints: 5 stars (D64).
         assertEquals(5, restored.stars)
         // The clock stopped at the final digit (D35).
         assertNull(restored.clockStartedAt)

@@ -81,7 +81,7 @@ import kotlinx.coroutines.delay
  * controls, with a 3×3 number pad, on the right.
  *
  * The 💡 button in the top bar opens the five-item hints/reveals menu, the
- * same place every other game keeps its hint; the first open costs a star.
+ * same place every other game keeps its hint; each hint or revealed cell costs a star.
  * The ended screen scrolls and keeps the completed board above the result.
  */
 
@@ -130,6 +130,7 @@ fun SudokuScreen(
     var resetPrompt by rememberSaveable { mutableStateOf(false) }
     val playing = state is SudokuUiState.Playing
     val timerRunning = (state as? SudokuUiState.Playing)?.game?.timerRunning == true
+    val hintsLeft = (state as? SudokuUiState.Playing)?.game?.hintsLeft ?: 0
 
     // Display-only republish: the engine's clock stays the single time source,
     // but a time-band star should crack when it passes, not on the next tap.
@@ -155,8 +156,8 @@ fun SudokuScreen(
                 },
                 actions = {
                     // The same light bulb as the other games. Opening the menu
-                    // costs 1★ once; the items after that are free, and Reveal
-                    // Puzzle warns first.
+                    // is free; Hint and Reveal Cell cost 1★ each, the checks are
+                    // free, and Reveal Puzzle warns first (D64).
                     Box {
                         IconButton(
                             onClick = { onOpenMenu(); menuOpen = true },
@@ -174,7 +175,9 @@ fun SudokuScreen(
                         ) {
                             SudokuMenuAction.items.forEach { action ->
                                 DropdownMenuItem(
-                                    text = { Text(action.label) },
+                                    text = { Text(sudokuMenuLabel(action, hintsLeft)) },
+                                    // D64 cap: hint items grey out once all are used.
+                                    enabled = !action.usesHint || hintsLeft > 0,
                                     onClick = {
                                         menuOpen = false
                                         if (action == SudokuMenuAction.RevealPuzzle) {

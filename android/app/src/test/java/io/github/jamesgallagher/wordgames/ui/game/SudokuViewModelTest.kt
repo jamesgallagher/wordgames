@@ -282,15 +282,15 @@ class SudokuViewModelTest {
         }
 
     @Test
-    fun `reset is free and keeps reveals, the menu star and the clock`() =
+    fun `reset is free and keeps reveals, the hint star and the clock`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val ticker = TestTicker()
             val vm = viewModel(ticker)
             advanceUntilIdle()
             vm.onGameVisible(true)
             ticker.nowMs += 30_000
-            vm.onOpenHintsMenu() // 4 stars
-            vm.onMenuAction(SudokuMenuAction.Hint) // reveals hints[0]
+            vm.onOpenHintsMenu() // free (D64)
+            vm.onMenuAction(SudokuMenuAction.Hint) // reveals hints[0]: 4 stars
             val revealed = easy.hints[0]
             vm.onSelectCell(blank)
             vm.onEnterDigit(easy.solution[blank])
@@ -327,7 +327,7 @@ class SudokuViewModelTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `opening the hints menu costs one star once and is persisted`() =
+    fun `opening the hints menu is free, each hint costs a star and is persisted`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val vm = viewModel()
             advanceUntilIdle()
@@ -336,17 +336,47 @@ class SudokuViewModelTest {
 
             assertTrue(vm.onOpenHintsMenu())
             var game = playing(vm)
-            assertEquals(4, game.stars)
-            assertEquals(5, game.starsShown) // the crack is still to play
+            assertEquals(5, game.stars) // D64: opening the menu is free
             assertTrue(game.hintsMenuOpened)
-            awaitSaved("easy") { it.hintsMenuOpened }
+            assertFalse(vm.onOpenHintsMenu()) // already open
 
-            assertFalse(vm.onOpenHintsMenu()) // second open: free
-            vm.onStarsShown(4)
-            vm.onSelectCell(blank) // a later action republishes starsShown
+            // The checks are free too.
+            vm.onMenuAction(SudokuMenuAction.CheckPuzzle)
+            assertEquals(5, playing(vm).stars)
+
+            assertTrue(vm.onMenuAction(SudokuMenuAction.Hint))
             game = playing(vm)
             assertEquals(4, game.stars)
-            assertEquals(4, game.starsShown)
+            assertEquals(5, game.starsShown) // the crack is still to play
+            awaitSaved("easy") { it.revealed.size == 1 }
+
+            assertTrue(vm.onMenuAction(SudokuMenuAction.Hint))
+            assertEquals(3, playing(vm).stars) // every hint costs one
+            vm.onStarsShown(3)
+            vm.onSelectCell(blank) // a later action republishes starsShown
+            game = playing(vm)
+            assertEquals(3, game.stars)
+            assertEquals(3, game.starsShown)
+        }
+
+    @Test
+    fun `after four hints the hint items are refused with a used-up message`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.onOpenHintsMenu()
+            assertEquals(4, playing(vm).hintsLeft)
+            repeat(4) { assertTrue(vm.onMenuAction(SudokuMenuAction.Hint)) }
+            assertEquals(0, playing(vm).hintsLeft)
+            assertEquals(1, playing(vm).stars)
+
+            assertFalse(vm.onMenuAction(SudokuMenuAction.Hint))
+            assertEquals(SUDOKU_HINTS_USED_UP, playing(vm).message)
+            val blank2 = easy.givens.indices.first { easy.givens[it] == 0 && it !in playing(vm).revealed }
+            vm.onSelectCell(blank2)
+            assertFalse(vm.onMenuAction(SudokuMenuAction.RevealCell))
+            assertEquals(SUDOKU_HINTS_USED_UP, playing(vm).message)
+            assertEquals(4, playing(vm).revealed.size)
         }
 
     @Test
@@ -376,8 +406,8 @@ class SudokuViewModelTest {
             assertEquals(easy.hints.take(3).toSet(), game.revealed)
             assertEquals(SUDOKU_HINT_MESSAGE, game.message)
             easy.hints.take(3).forEach { assertEquals(easy.solution[it], game.digits[it]) }
-            // Free after the one star: still four stars.
-            assertEquals(4, game.stars)
+            // One star per hint (D64): three hints → two stars.
+            assertEquals(2, game.stars)
         }
 
     @Test
@@ -500,7 +530,7 @@ class SudokuViewModelTest {
             assertEquals(GameOutcome.Won, ended.outcome)
             assertEquals(299_000L, ended.game.elapsedMs)
             assertFalse(ended.game.timerRunning)
-            assertEquals(SudokuGame.starsFor(true, 299_000, false), ended.game.stars)
+            assertEquals(SudokuGame.starsFor(true, 299_000, 0), ended.game.stars)
             assertEquals(5, ended.game.stars)
             assertEquals(easy.solution, ended.game.digits)
             assertFalse(ended.game.gaveUp)
@@ -527,22 +557,27 @@ class SudokuViewModelTest {
         runTest(mainDispatcherRule.testDispatcher) {
             // The final-digit fill is not the only win path: a hint/reveal that
             // completes the board routes through the same act() win→submit
-            // logic (A4 review note). Reveal every blank in the source's order — the
-            // last hint wins the board.
+            // logic (A4 review note). Fill every blank but the last in the
+            // source's order — one hint then wins the board.
             val ticker = TestTicker()
             val vm = viewModel(ticker)
             advanceUntilIdle()
             vm.onGameVisible(true)
-            assertTrue(vm.onOpenHintsMenu()) // the one-time star cracks
-            while (vm.onMenuAction(SudokuMenuAction.Hint)) {
-                // keep hinting until the board completes
+            val last = easy.hints.last()
+            easy.givens.forEachIndexed { cell, digit ->
+                if (digit == 0 && cell != last) {
+                    vm.onSelectCell(cell)
+                    vm.onEnterDigit(easy.solution[cell])
+                }
             }
+            assertTrue(vm.onOpenHintsMenu()) // free (D64)
+            assertTrue(vm.onMenuAction(SudokuMenuAction.Hint))
 
             val ended = settled(vm) as SudokuUiState.Ended
             assertEquals(GameOutcome.Won, ended.outcome)
             assertEquals(0L, ended.game.elapsedMs) // the ticker never moved
-            assertEquals(SudokuGame.starsFor(true, 0L, true), ended.game.stars)
-            assertEquals(4, ended.game.stars) // band 5 − 1 menu star (D39)
+            assertEquals(SudokuGame.starsFor(true, 0L, 1), ended.game.stars)
+            assertEquals(4, ended.game.stars) // band 5 − 1 hint (D64)
             assertTrue("the Hint path signals the D35 auto-open", ended.showLeaderboardSoon)
 
             awaitSubmissions(1)
@@ -556,27 +591,29 @@ class SudokuViewModelTest {
         }
 
     @Test
-    fun `live stars crack with the menu and time bands and a slow solve keeps one`() =
+    fun `live stars crack with hints and time bands and a slow solve keeps one`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val ticker = TestTicker()
             val vm = viewModel(ticker)
             advanceUntilIdle()
             vm.onGameVisible(true)
-            ticker.nowMs += 420_000 // ≤7 min → 4 stars
+            ticker.nowMs += 780_000 // ≤13 min → 4 stars
             vm.onTick() // the display republish reads the engine's clock
             assertEquals(4, playing(vm).stars)
             vm.onOpenHintsMenu()
-            assertEquals(3, playing(vm).stars) // the menu star cracks at once
-            ticker.nowMs += 500_000 // ≥15 min → band 1, floored at 1
+            assertEquals(4, playing(vm).stars) // opening the menu is free
+            vm.onMenuAction(SudokuMenuAction.Hint)
+            assertEquals(3, playing(vm).stars) // the hint star cracks at once
+            ticker.nowMs += 440_000 // over 17 min → band 1, floored at 1
             vm.onTick()
             assertEquals(1, playing(vm).stars)
 
             fillAll(vm)
             val ended = settled(vm) as SudokuUiState.Ended
             assertEquals(GameOutcome.Won, ended.outcome)
-            assertEquals(SudokuGame.starsFor(true, 920_000, true), ended.game.stars)
+            assertEquals(SudokuGame.starsFor(true, 1_220_000, 1), ended.game.stars)
             assertEquals(1, ended.game.stars) // a solved game never scores zero
-            assertEquals(920_000L, ended.game.elapsedMs)
+            assertEquals(1_220_000L, ended.game.elapsedMs)
         }
 
     @Test
@@ -610,14 +647,15 @@ class SudokuViewModelTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `the submitted stars are the engine's final count, the menu star included`() =
+    fun `the submitted stars are the engine's final count, the hint star included`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val ticker = TestTicker()
             val vm = viewModel(ticker)
             advanceUntilIdle()
             vm.onGameVisible(true)
-            ticker.nowMs += 420_000 // ≤7 min → band 4
-            vm.onOpenHintsMenu() // the one-time star cracks the band → 3
+            ticker.nowMs += 780_000 // ≤13 min → band 4
+            vm.onOpenHintsMenu() // free
+            vm.onMenuAction(SudokuMenuAction.Hint) // one hint cracks the band → 3
             fillAll(vm)
 
             awaitSubmissions(1)
@@ -626,7 +664,7 @@ class SudokuViewModelTest {
             // shows — the engine's FINAL derived count (D39, A4 criterion 2).
             assertEquals(3, sent.stars)
             assertTrue(sent.solved)
-            assertEquals(420, sent.seconds)
+            assertEquals(780, sent.seconds)
             assertEquals("easy", sent.difficulty)
             assertEquals(GAME_KEY_SUDOKU, sent.game)
         }
@@ -647,7 +685,7 @@ class SudokuViewModelTest {
             vm.onDifficulty("medium")
             advanceUntilIdle()
             assertEquals("medium", playing(vm).difficulty)
-            ticker.nowMs += 480_000 // medium's own clock: ≤10 min → band 3
+            ticker.nowMs += 840_000 // medium's own clock: ≤15 min → band 3
             fillAll(vm, medium)
 
             awaitSubmissions(2)
@@ -656,7 +694,7 @@ class SudokuViewModelTest {
             assertEquals(5, easySent.stars)
             assertEquals(299, easySent.seconds)
             assertEquals(3, mediumSent.stars)
-            assertEquals(480, mediumSent.seconds)
+            assertEquals(840, mediumSent.seconds)
             assertTrue(mediumSent.solved)
             assertEquals(GAME_KEY_SUDOKU, mediumSent.game)
             assertEquals("player-alex-0001", mediumSent.playerId)
@@ -870,7 +908,7 @@ class SudokuViewModelTest {
             check(state is SudokuUiState.Ended) { "expected Ended after restore, got $state" }
             assertEquals(GameOutcome.Won, state.outcome)
             assertEquals(easy.solution, state.game.digits)
-            assertEquals(SudokuGame.starsFor(true, 0, false), state.game.stars)
+            assertEquals(SudokuGame.starsFor(true, 0, 0), state.game.stars)
         }
 
     @Test

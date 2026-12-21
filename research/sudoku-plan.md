@@ -12,8 +12,8 @@ against a fixed contract.
 | **Name / key** | Game is **Sudoku** (standard spelling S‑U‑D‑O‑K‑U). Registry key `sudoku`, table `sudoku_puzzles`, endpoints `/api/sudoku/{date}`. (User first wrote "Suduco", then "Suduko"; the standard spelling "Sudoku" was confirmed back to them and not objected to. Display name can be changed in one place if they ever want a brand name.) |
 | **Scrape timing** | Scraped in the **existing daily job at the configured `SCRAPE_HOUR`** (default 03:00 Melbourne), alongside Connections/Wordle/Strands. See §2 — this means our "date D" Sudoku is the source's **date D−1** puzzle. **User explicitly accepts this**: "in our app it will still be a new puzzle … that doesn't matter that we're getting that data late." |
 | **Stars — start** | Every game starts at **5 stars**. |
-| **Stars — time bands** (user-approved refinement) | ≤5 min = **5★**, 6–7 min = **4★**, 8–10 min = **3★**, 11–14 min = **2★**, ≥15 min = **1★**. Tunable later. |
-| **Stars — menu cost** | **Opening the hints/reveals menu costs 1★ (one-time).** After that, hint / check cell / check puzzle / reveal cell are all **free** (covered by that one star). (User chose the simple model over charging each reveal.) |
+| **Stars — time bands** (D64, replaces the first 5/7/10/14-minute bands) | ≤10 min = **5★**, ≤13 min = **4★**, ≤15 min = **3★**, ≤17 min = **2★**, over 17 min = **1★**. |
+| **Stars — hint cost** (D64, replaces the one-time menu star) | Opening the hints/reveals menu is **free**. **Each Hint and each Reveal Cell costs 1★**, with **at most 4 per game** (both kinds together; after that they are refused). Check Cell and Check Puzzle are **free**. |
 | **Stars — floor** | A **solved** puzzle never scores below **1★**, regardless of time/hints/mistakes. (Matches D35's leaderboard rule: solved ⇒ 1–5★.) |
 | **Reveal puzzle** | = **give up / "did not solve"**: 0★, recorded as **Gave up**, **nothing sent to the leaderboard**, wording copied from Wordle/Strands/Connections (D47/D48). |
 | **Reset puzzle** | **NOT in the hints menu** — it is a board control (with erase/undo), and it is **free** (erasing your own progress is not assistance). |
@@ -21,9 +21,10 @@ against a fixed contract.
 
 ### Star formula (solved)
 ```
-stars = max(1, time_band(elapsed) − (1 if hints_menu_opened else 0))
+stars = max(1, time_band(elapsed) − hints_used)
 ```
-`time_band`: ≤300s→5, ≤420s→4, ≤600s→3, ≤840s→2, else→1.
+`time_band`: ≤600s→5, ≤780s→4, ≤900s→3, ≤1020s→2, else→1.
+`hints_used` = Hints + Reveal Cells taken (derived from the revealed cells; D64).
 Unsolved / gave up ⇒ 0★ (and not submitted).
 
 > **Open assumption (flagged to user):** Sudoku has no "wrong guess" like Wordle/Connections.

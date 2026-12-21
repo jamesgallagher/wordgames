@@ -207,17 +207,40 @@ class SudokuGameTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `opening the hints menu costs one star once`() {
+    fun `opening the hints menu is free`() {
         val game = game()
         assertTrue(game.openHintsMenu())
         assertTrue(game.state.hintsMenuOpened)
-        assertFalse(game.openHintsMenu()) // second open: free
-        assertTrue(game.state.hintsMenuOpened)
-        // The flag is what starsFor charges (D39 single source of truth).
-        assertEquals(
-            4,
-            SudokuGame.starsFor(solved = true, elapsedMs = 0, hintsMenuOpened = game.state.hintsMenuOpened),
-        )
+        assertFalse(game.openHintsMenu()) // already open
+        assertEquals(0, game.state.hintsUsed) // D64: no star for opening
+    }
+
+    @Test
+    fun `each hint and each reveal cell counts as one hint used, checks are free`() {
+        val game = game()
+        game.openHintsMenu()
+        val p = game.state.puzzle
+        val first = p.hints[0]
+        game.fill(first, wrongDigit(game, first))
+        game.checkCell()
+        game.checkPuzzle()
+        assertEquals(0, game.state.hintsUsed) // checks cost nothing (D64)
+
+        assertNotNull(game.hint())
+        assertEquals(1, game.state.hintsUsed)
+        assertNotNull(game.hint())
+        assertEquals(2, game.state.hintsUsed)
+        val blank = (0 until SudokuGame.BOARD_SIZE).first { cell ->
+            p.givens[cell] == 0 && cell !in game.state.revealed
+        }
+        assertTrue(game.revealCell(blank))
+        assertEquals(3, game.state.hintsUsed)
+        // A rejected reveal (already revealed) costs nothing.
+        assertFalse(game.revealCell(blank))
+        assertEquals(3, game.state.hintsUsed)
+        // Reset keeps the reveals, so it cannot refund a hint.
+        game.resetPuzzle()
+        assertEquals(3, game.state.hintsUsed)
     }
 
     @Test
@@ -232,7 +255,7 @@ class SudokuGameTest {
         assertTrue(game.checkPuzzle().isEmpty())
         assertFalse(game.revealCell(cell))
 
-        assertTrue(game.openHintsMenu()) // the one-time star (plan §0)
+        assertTrue(game.openHintsMenu()) // free (D64)
         assertEquals(cell, game.hint()) // …and now the actions work
     }
 
@@ -359,14 +382,43 @@ class SudokuGameTest {
     }
 
     @Test
-    fun `revealing every blank wins`() {
+    fun `a hint that fills the last blank wins`() {
         val game = game()
         game.openHintsMenu()
-        while (game.hint() != null) {
-            // keep hinting through the source's order
-        }
+        val p = game.state.puzzle
+        val last = p.hints.last()
+        (0 until 81).filter { p.givens[it] == 0 && it != last }
+            .forEach { game.fill(it, p.solution[it]) }
+        assertEquals(last, game.hint())
         assertEquals(GameOutcome.Won, game.state.outcome)
-        assertNull(game.hint()) // nothing left
+        assertNull(game.hint()) // the game is over
+    }
+
+    @Test
+    fun `hints are capped at four, shared by Hint and Reveal Cell`() {
+        val game = game()
+        game.openHintsMenu()
+        val p = game.state.puzzle
+        assertEquals(SudokuGame.MAX_HINTS, game.state.hintsLeft)
+        repeat(3) { assertNotNull(game.hint()) }
+        assertEquals(1, game.state.hintsLeft)
+        val blank = (0 until 81).first { p.givens[it] == 0 && it !in game.state.revealed }
+        assertTrue(game.revealCell(blank)) // the fourth
+        assertEquals(0, game.state.hintsLeft)
+
+        // The fifth of either kind is refused and changes nothing.
+        val before = game.state
+        assertNull(game.hint())
+        val other = (0 until 81).first { p.givens[it] == 0 && it !in game.state.revealed }
+        assertFalse(game.revealCell(other))
+        assertEquals(before, game.state)
+        assertEquals(GameOutcome.Ongoing, game.state.outcome) // not a give-up
+
+        // Checks stay free and available; the board can still be solved for 1★.
+        game.checkPuzzle()
+        fillAllCorrect(game)
+        assertEquals(GameOutcome.Won, game.state.outcome)
+        assertEquals(1, game.state.stars) // band 5 − 4 hints
     }
 
     // ------------------------------------------------------------------
@@ -376,36 +428,38 @@ class SudokuGameTest {
     @Test
     fun `the star formula covers every time band`() {
         fun stars(elapsedMs: Long) =
-            SudokuGame.starsFor(solved = true, elapsedMs = elapsedMs, hintsMenuOpened = false)
-        // ≤5 min → 5★
+            SudokuGame.starsFor(solved = true, elapsedMs = elapsedMs, hintsUsed = 0)
+        // ≤10 min → 5★
         assertEquals(5, stars(0))
-        assertEquals(5, stars(300_000)) // boundary: exactly 5 minutes
-        // 6–7 min → 4★
-        assertEquals(4, stars(300_001))
-        assertEquals(4, stars(420_000)) // boundary: exactly 7 minutes
-        // 8–10 min → 3★
-        assertEquals(3, stars(420_001))
-        assertEquals(3, stars(600_000))
-        // 11–14 min → 2★
-        assertEquals(2, stars(600_001))
-        assertEquals(2, stars(840_000))
-        // ≥15 min → 1★
-        assertEquals(1, stars(840_001))
+        assertEquals(5, stars(600_000)) // boundary: exactly 10 minutes
+        // ≤13 min → 4★
+        assertEquals(4, stars(600_001))
+        assertEquals(4, stars(780_000)) // boundary: exactly 13 minutes
+        // ≤15 min → 3★
+        assertEquals(3, stars(780_001))
+        assertEquals(3, stars(900_000))
+        // ≤17 min → 2★
+        assertEquals(2, stars(900_001))
+        assertEquals(2, stars(1_020_000))
+        // over 17 min → 1★
+        assertEquals(1, stars(1_020_001))
         assertEquals(1, stars(3_600_000))
     }
 
     @Test
-    fun `opening the menu costs one star and a solve never scores below one`() {
-        fun stars(elapsedMs: Long, menu: Boolean) =
-            SudokuGame.starsFor(solved = true, elapsedMs = elapsedMs, hintsMenuOpened = menu)
-        assertEquals(4, stars(0, menu = true))
-        assertEquals(3, stars(420_000, menu = true))
-        // The floor at 1: even the slowest band with the menu open keeps one star.
-        assertEquals(1, stars(840_001, menu = true))
-        assertEquals(1, stars(3_600_000, menu = true))
-        // Unsolved / gave-up ⇒ 0★ (plan §0).
-        assertEquals(0, SudokuGame.starsFor(solved = false, elapsedMs = 0, hintsMenuOpened = false))
-        assertEquals(0, SudokuGame.starsFor(solved = false, elapsedMs = 3_600_000, hintsMenuOpened = true))
+    fun `each hint costs one star and a solve never scores below one`() {
+        fun stars(elapsedMs: Long, hints: Int) =
+            SudokuGame.starsFor(solved = true, elapsedMs = elapsedMs, hintsUsed = hints)
+        assertEquals(4, stars(0, hints = 1))
+        assertEquals(3, stars(0, hints = 2))
+        assertEquals(2, stars(780_000, hints = 2))
+        // The floor at 1: a solve keeps one star however many hints it took.
+        assertEquals(1, stars(0, hints = 4))
+        assertEquals(1, stars(0, hints = 40))
+        assertEquals(1, stars(3_600_000, hints = 1))
+        // Unsolved / gave-up ⇒ 0★.
+        assertEquals(0, SudokuGame.starsFor(solved = false, elapsedMs = 0, hintsUsed = 0))
+        assertEquals(0, SudokuGame.starsFor(solved = false, elapsedMs = 3_600_000, hintsUsed = 3))
     }
 
     @Test
@@ -417,33 +471,36 @@ class SudokuGameTest {
         fillAllCorrect(game)
 
         assertEquals(GameOutcome.Won, game.state.outcome)
-        assertEquals(5, game.state.stars) // ≤300s band
+        assertEquals(5, game.state.stars) // ≤10 min band
         assertEquals(299_000L, game.state.clockElapsedMs) // stopped at the final digit
         assertEquals(299_000L, game.elapsedMs)
         assertFalse(game.startClock()) // the game is over
     }
 
     @Test
-    fun `the menu star is charged on a solved board`() {
+    fun `hint stars are charged on a solved board, the menu itself is free`() {
         val clock = FakeClock()
         val game = game(clock)
         game.startClock()
-        game.openHintsMenu() // 1★
-        clock.now = 420_000
+        game.openHintsMenu() // free
+        game.hint() // −1★
+        game.hint() // −1★
+        clock.now = 780_000
         fillAllCorrect(game)
         assertEquals(GameOutcome.Won, game.state.outcome)
-        assertEquals(3, game.state.stars) // band 4 − 1 menu star
+        assertEquals(2, game.state.stars) // band 4 − 2 hints
     }
 
     @Test
-    fun `a slow solve with the menu open still scores one star`() {
+    fun `a slow solve with a hint still scores one star`() {
         val clock = FakeClock()
         val game = game(clock)
         game.startClock()
         game.openHintsMenu()
-        clock.now = 900_000 // ≥15 min → band 1
+        game.hint()
+        clock.now = 1_200_000 // over 17 min → band 1
         fillAllCorrect(game)
-        assertEquals(1, game.state.stars) // floor at 1 (plan §0)
+        assertEquals(1, game.state.stars) // floor at 1
     }
 
     // ------------------------------------------------------------------
@@ -521,7 +578,8 @@ class SudokuGameTest {
         val game = game(clock)
         game.startClock()
         game.openHintsMenu()
-        clock.now = 300_000
+        game.hint()
+        clock.now = 600_000
         fillAllCorrect(game) // wins and stops the clock
         val saved = game.state
 
@@ -529,6 +587,6 @@ class SudokuGameTest {
         again.restore(saved)
         assertEquals(saved, again.state)
         assertEquals(GameOutcome.Won, again.state.outcome)
-        assertEquals(4, again.state.stars) // band 5 − 1 menu star, re-derived (D39)
+        assertEquals(4, again.state.stars) // band 5 − 1 hint, re-derived (D39)
     }
 }

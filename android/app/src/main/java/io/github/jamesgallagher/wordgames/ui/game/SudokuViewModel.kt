@@ -49,6 +49,8 @@ data class SudokuGameUiState(
     /** Stars the screen has already shown (see [SudokuViewModel.onStarsShown]). */
     val starsShown: Int = stars,
     val hintsMenuOpened: Boolean = false,
+    /** Hints still allowed (Hint + Reveal Cell share the D64 cap of [SudokuGame.MAX_HINTS]). */
+    val hintsLeft: Int = SudokuGame.MAX_HINTS,
     /** The player gave up (Reveal Puzzle): 0★, never sent to the leaderboard. */
     val gaveUp: Boolean = false,
     /** Play time so far (D35); while [timerRunning] the screen counts on from it. */
@@ -104,7 +106,7 @@ sealed interface SudokuUiState {
  *   incoming game before starting its clock — a player may finish more than
  *   one difficulty in a day.
  * - **Hints/reveals menu**: [onOpenHintsMenu] calls [SudokuGame.openHintsMenu]
- *   (the one-time star cost); the five [SudokuMenuAction]s route straight to
+ *   (free, D64; each hint / reveal cell costs a star); the five [SudokuMenuAction]s route straight to
  *   the engine, which refuses them until the menu has been opened.
  * - **Clock**: [SudokuGame.startClock] / [pauseClock] / [elapsedMs] with an
  *   injectable monotonic time source (D41); the engine's clock, never a UI
@@ -112,7 +114,7 @@ sealed interface SudokuUiState {
  *   so the repository's own fold cannot double-count (D35) whatever clock
  *   base the repository uses.
  * - **Stars**: [SudokuGame.starsFor] is the only star rule (D39). In play the
- *   screen shows the stars the game would earn if solved now, so the menu star
+ *   screen shows the stars the game would earn if solved now, so each hint
  *   and later time bands visibly crack (D34); at the end it shows
  *   [SudokuGameState.stars], which the engine derived from the same rule
  *   (0 after giving up, floored at 1 on a win).
@@ -312,14 +314,18 @@ class SudokuViewModel(
 
     // --- hints/reveals menu (plan §0, §3) -----------------------------------
 
-    /** The `…` menu opened: the first open during play costs 1★ (engine rule). */
+    /** The 💡 menu opened: free (D64); hints and reveal cell cost the stars. */
     fun onOpenHintsMenu(): Boolean = act { it.openHintsMenu() }
 
     /** One of the five menu items; [SudokuMenuAction.RevealPuzzle] is handled here too. */
     fun onMenuAction(action: SudokuMenuAction): Boolean = when (action) {
         SudokuMenuAction.Hint -> act {
             val cell = it.hint()
-            message = if (cell == null) SUDOKU_HINT_NOTHING else SUDOKU_HINT_MESSAGE
+            message = when {
+                cell != null -> SUDOKU_HINT_MESSAGE
+                it.state.hintsLeft == 0 -> SUDOKU_HINTS_USED_UP
+                else -> SUDOKU_HINT_NOTHING
+            }
             cell != null
         }
 
@@ -342,7 +348,11 @@ class SudokuViewModel(
         SudokuMenuAction.RevealCell -> act {
             val cell = it.state.selected
             val revealed = cell != null && it.revealCell(cell)
-            message = if (revealed) SUDOKU_REVEAL_CELL_MESSAGE else SUDOKU_REVEAL_CELL_NOTHING
+            message = when {
+                revealed -> SUDOKU_REVEAL_CELL_MESSAGE
+                it.state.hintsLeft == 0 -> SUDOKU_HINTS_USED_UP
+                else -> SUDOKU_REVEAL_CELL_NOTHING
+            }
             revealed
         }
 
@@ -434,7 +444,7 @@ class SudokuViewModel(
 
     /**
      * Stars come from the engine's single rule (D39): in play they are what a
-     * solve right now would earn, so the menu star and later time bands crack;
+     * solve right now would earn, so each hint and later time bands crack;
      * at the end the engine's own derived count (0 on give-up, ≥1 on a win).
      */
     private fun displayStars(snapshot: SudokuGameState, engine: SudokuGame): Int =
@@ -442,7 +452,7 @@ class SudokuViewModel(
             SudokuGame.starsFor(
                 solved = true,
                 elapsedMs = engine.elapsedMs,
-                hintsMenuOpened = snapshot.hintsMenuOpened,
+                hintsUsed = snapshot.hintsUsed,
             )
         } else {
             snapshot.stars
@@ -470,6 +480,7 @@ class SudokuViewModel(
             stars = displayStars(snapshot, engine),
             starsShown = starsShown,
             hintsMenuOpened = snapshot.hintsMenuOpened,
+            hintsLeft = snapshot.hintsLeft,
             gaveUp = snapshot.gaveUp,
             elapsedMs = engine.elapsedMs,
             timerRunning = snapshot.clockStartedAt != null,
