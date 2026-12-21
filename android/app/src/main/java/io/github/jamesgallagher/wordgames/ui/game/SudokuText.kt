@@ -8,9 +8,9 @@ import io.github.jamesgallagher.wordgames.domain.game.SudokuGame
  */
 
 /**
- * The `…` hints/reveals menu (§5.3, locked user decision): exactly five
- * items. Reset Puzzle is deliberately NOT here — it is a free board control
- * near Undo/erase, because opening this menu costs a star.
+ * The hints/reveals menu behind the 💡 button: exactly five items (D60).
+ * Reset is deliberately NOT here — it is a free tool beside Undo and Erase,
+ * because opening this menu costs a star.
  */
 enum class SudokuMenuAction(val label: String) {
     Hint("Hint"),
@@ -31,7 +31,7 @@ fun sudokuDifficultyLabel(difficulty: String): String =
 
 const val SUDOKU_GAME_NAME = "Sudoku"
 
-/** The `…` button's label. */
+/** The 💡 button's label. */
 const val HINTS_MENU_DESCRIPTION = "Hints and reveals"
 
 const val SUDOKU_HINT_MESSAGE = "Revealed the next cell."
@@ -61,3 +61,24 @@ fun sudokuStarsLine(stars: Int): String = when (stars) {
 
 const val SUDOKU_NO_PUZZLE_TITLE = "No Sudoku puzzles for today yet"
 const val SUDOKU_NO_PUZZLE_DETAIL = "Today's three puzzles haven't arrived yet — check back soon."
+
+/**
+ * How many of each digit 1–9 are still to place: index 0 is digit 1. Counts
+ * every digit on the board, right or wrong, so it never goes below zero and a
+ * digit shows as done once nine copies are down.
+ */
+fun sudokuDigitsLeft(digits: List<Int>): List<Int> =
+    (1..SudokuGame.GRID_SIZE).map { digit ->
+        (SudokuGame.GRID_SIZE - digits.count { it == digit }).coerceAtLeast(0)
+    }
+
+/** What a screen reader says for one number-pad key. */
+fun sudokuKeyDescription(digit: Int, left: Int): String = when (left) {
+    0 -> "Digit $digit, all placed"
+    1 -> "Digit $digit, 1 left"
+    else -> "Digit $digit, $left left"
+}
+
+const val SUDOKU_UNDO = "Undo"
+const val SUDOKU_ERASE = "Erase"
+const val SUDOKU_RESET = "Reset"

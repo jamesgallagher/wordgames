@@ -81,17 +81,6 @@ class SudokuBoardStateTest {
     }
 
     @Test
-    fun `cell faces follow the selected, same-number and peer priority`() {
-        val faces = SudokuColours
-        assertEquals(faces.SELECTED, faces.cellBackground(true, true, true, true))
-        assertEquals(faces.SAME_NUMBER, faces.cellBackground(false, true, true, false))
-        assertEquals(faces.PEER_FILLED, faces.cellBackground(false, false, true, true))
-        assertEquals(faces.PEER_EMPTY, faces.cellBackground(false, false, true, false))
-        assertEquals(faces.FILLED, faces.cellBackground(false, false, false, true))
-        assertEquals(faces.EMPTY, faces.cellBackground(false, false, false, false))
-    }
-
-    @Test
     fun `cell descriptions name the position, digit and state`() {
         assertTrue(sudokuCellDescription(0, 5, given = true, revealed = false, selected = false, marked = false)
             .startsWith("Row 1, column 1, given 5"))

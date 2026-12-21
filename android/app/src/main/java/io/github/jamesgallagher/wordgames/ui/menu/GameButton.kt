@@ -51,8 +51,11 @@ import io.github.jamesgallagher.wordgames.domain.game.GameColours
 import io.github.jamesgallagher.wordgames.ui.OneLineText
 import io.github.jamesgallagher.wordgames.ui.WholeWordsText
 
-private val ButtonShape = RoundedCornerShape(24.dp)
-private val EdgeDepth = 8.dp
+private val ButtonShape = RoundedCornerShape(20.dp)
+private val EdgeDepth = 6.dp
+
+/** Compact enough that five or six games fit a phone screen without scrolling. */
+private val ButtonMinHeight = 72.dp
 
 /**
  * A chunky game button that sinks onto its darker edge while pressed.
@@ -97,15 +100,15 @@ fun GameButton(
                 .fillMaxWidth()
                 .clip(ButtonShape)
                 .background(Brush.verticalGradient(listOf(Color(colours.top), Color(colours.bottom))))
-                .heightIn(min = 96.dp)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .heightIn(min = ButtonMinHeight)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             GameBadge(game)
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 OneLineText(
                     text = game.name,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
                     color = ink,
                 )
                 if (game.description.isNotBlank()) {
@@ -121,7 +124,7 @@ fun GameButton(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = ink,
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
             }
@@ -130,7 +133,7 @@ fun GameButton(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(36.dp)
                         .background(ink, CircleShape),
                 ) {
                     // Decorative: the whole button is the tap target.
@@ -138,7 +141,7 @@ fun GameButton(
                         imageVector = Icons.Default.PlayArrow,
                         contentDescription = null,
                         tint = Color(colours.top),
-                        modifier = Modifier.size(30.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }
@@ -152,8 +155,8 @@ private fun GameBadge(game: Game) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(60.dp)
-            .background(Color.White, RoundedCornerShape(16.dp))
+            .size(48.dp)
+            .background(Color.White, RoundedCornerShape(12.dp))
             .clearAndSetSemantics { },
     ) {
         val art: (DrawScope.() -> Unit)? = when (game.key) {
@@ -164,11 +167,11 @@ private fun GameBadge(game: Game) {
             else -> null
         }
         if (art != null) {
-            Canvas(Modifier.size(42.dp), onDraw = art)
+            Canvas(Modifier.size(34.dp), onDraw = art)
         } else {
             Text(
                 text = game.name.take(1).uppercase(),
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Black,
                 color = Color(HomeColours.INK),
             )

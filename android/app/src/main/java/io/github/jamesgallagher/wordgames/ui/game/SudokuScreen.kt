@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -45,50 +46,59 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.jamesgallagher.wordgames.R
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 import io.github.jamesgallagher.wordgames.domain.game.SudokuGame
 import io.github.jamesgallagher.wordgames.ui.OneLineText
 import io.github.jamesgallagher.wordgames.ui.hint.GAVE_UP_DETAIL
 import io.github.jamesgallagher.wordgames.ui.hint.GAVE_UP_TITLE
 import io.github.jamesgallagher.wordgames.ui.hint.GiveUpDialog
-import io.github.jamesgallagher.wordgames.ui.hint.GIVE_UP_CANCEL
 import kotlinx.coroutines.delay
 
 /*
- * Sudoku game screen (A3; research/sudoku-plan.md §5.3 + §0's locked UI
- * decisions). A paper-bright 9×9 board with the NYT visual states, a 5×2
- * keypad and Undo / Reset as free board controls; the `…` menu in the top bar
- * holds exactly five hints/reveals items. No candidate notes / Normal-Candidate
- * toggle / Auto Candidate Mode (the user chose to keep v1 lean).
+ * Sudoku game screen (D60, layout chosen 2026-12-21).
  *
- * Our own chrome — the star row, the elapsed play clock and the difficulty
- * picker — sits in one compact status line under the top bar, leaving the
- * board the height that is left (the D54 one-screen discipline). The ended
- * screen scrolls, keeps the completed board above the result and reuses the
- * sibling games' stars, celebrations, give-up wording and leaderboard button.
+ * Portrait, top to bottom: one status line (stars, play clock, difficulty
+ * dropdown), the board at the top, a feedback line, then the controls pinned
+ * to the bottom within thumb reach — a tool row (Undo, Erase, Reset) and one
+ * row of nine number keys, each showing how many of that digit are left (a
+ * finished digit fades out). Landscape puts the board on the left and the
+ * controls, with a 3×3 number pad, on the right.
+ *
+ * The 💡 button in the top bar opens the five-item hints/reveals menu, the
+ * same place every other game keeps its hint; the first open costs a star.
+ * The ended screen scrolls and keeps the completed board above the result.
  */
 
-/** Reserved height of the transient feedback slot (no jumping when it appears). */
+/** Reserved height of the feedback line, so nothing jumps when it appears. */
 private val MESSAGE_SLOT_HEIGHT = 28.dp
 
-/** Light-grey rounded key height (the NYT reference's keypad). */
-private val KEY_HEIGHT = 48.dp
+/** Number-key height: one row in portrait, three rows in landscape. */
+private val KEY_HEIGHT_ROW = 56.dp
+private val KEY_HEIGHT_GRID = 48.dp
 
-/**
- * A4 polish: on the ended screen the completed board is a centred reveal
- * rather than a full-width play board, so the result and the leaderboard
- * button fit above the fold on a ~360×800 dp phone (the screen still scrolls).
- */
+/** Tool-row button height (icon over label). */
+private val TOOL_HEIGHT = 56.dp
+
+/** Width of the controls column beside the board in landscape. */
+private val LANDSCAPE_CONTROLS_WIDTH = 280.dp
+
+/** The completed board on the ended screen: small enough that the result shows without scrolling. */
 private val ENDED_BOARD_MAX_SIDE = 300.dp
 
 private val KeyShape = RoundedCornerShape(8.dp)
@@ -126,7 +136,7 @@ fun SudokuScreen(
     LaunchedEffect(timerRunning) {
         if (!timerRunning) return@LaunchedEffect
         while (true) {
-            kotlinx.coroutines.delay(1_000)
+            delay(1_000)
             onTick()
         }
     }
@@ -144,34 +154,37 @@ fun SudokuScreen(
                     }
                 },
                 actions = {
-                    // NYT's `…` overflow. Opening it costs 1★ once (the
-                    // ViewModel calls the engine's openHintsMenu); the five
-                    // items after that are free, and Reveal Puzzle warns first.
-                    IconButton(
-                        onClick = { onOpenMenu(); menuOpen = true },
-                        enabled = playing,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = HINTS_MENU_DESCRIPTION,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuOpen && playing,
-                        onDismissRequest = { menuOpen = false },
-                    ) {
-                        SudokuMenuAction.items.forEach { action ->
-                            DropdownMenuItem(
-                                text = { Text(action.label) },
-                                onClick = {
-                                    menuOpen = false
-                                    if (action == SudokuMenuAction.RevealPuzzle) {
-                                        giveUpPrompt = true
-                                    } else {
-                                        onMenuAction(action)
-                                    }
-                                },
+                    // The same light bulb as the other games. Opening the menu
+                    // costs 1★ once; the items after that are free, and Reveal
+                    // Puzzle warns first.
+                    Box {
+                        IconButton(
+                            onClick = { onOpenMenu(); menuOpen = true },
+                            enabled = playing,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_hint),
+                                contentDescription = HINTS_MENU_DESCRIPTION,
+                                tint = MaterialTheme.colorScheme.onSurface,
                             )
+                        }
+                        DropdownMenu(
+                            expanded = menuOpen && playing,
+                            onDismissRequest = { menuOpen = false },
+                        ) {
+                            SudokuMenuAction.items.forEach { action ->
+                                DropdownMenuItem(
+                                    text = { Text(action.label) },
+                                    onClick = {
+                                        menuOpen = false
+                                        if (action == SudokuMenuAction.RevealPuzzle) {
+                                            giveUpPrompt = true
+                                        } else {
+                                            onMenuAction(action)
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 },
@@ -206,11 +219,9 @@ fun SudokuScreen(
                         onDifficulty = onDifficulty,
                         onShowLeaderboard = onShowLeaderboard,
                     )
-                    // D35: a FRESH win shows its result for 3 s, then the
+                    // D35: a fresh win shows its result for a moment, then the
                     // Family Leaderboard opens by itself. A give-up submits
-                    // nothing, so the board never opens by itself after one
-                    // (the sibling games' behaviour); a reopened finished
-                    // game (showLeaderboardSoon == false) never auto-opens.
+                    // nothing and a reopened finished game never auto-opens.
                     if (state.showLeaderboardSoon) {
                         val show by rememberUpdatedState(onShowLeaderboard)
                         val shown by rememberUpdatedState(onLeaderboardAutoShown)
@@ -235,7 +246,7 @@ fun SudokuScreen(
             onDismiss = { giveUpPrompt = false },
         )
     }
-    // Reset is a free board control, but confirm before clearing progress.
+    // Reset is free, but confirm before clearing progress.
     if (resetPrompt) {
         AlertDialog(
             onDismissRequest = { resetPrompt = false },
@@ -247,7 +258,7 @@ fun SudokuScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { resetPrompt = false }) { Text(GIVE_UP_CANCEL) }
+                TextButton(onClick = { resetPrompt = false }) { Text(SUDOKU_RESET_CANCEL) }
             },
         )
     }
@@ -306,7 +317,7 @@ private fun ErrorContent(message: String, onRetry: () -> Unit) {
     }
 }
 
-/** One compact line: stars (D34), the play clock (D35) and the difficulty picker. */
+/** One compact line: stars (D34), the play clock (D35) and the difficulty dropdown. */
 @Composable
 private fun SudokuStatusRow(
     game: SudokuGameUiState,
@@ -334,8 +345,7 @@ private fun SudokuStatusRow(
                 onClick = { pickerOpen = true },
                 enabled = game.difficultyOptions.size > 1,
                 // A reserved minimum plus one-line shrinking text: at a narrow
-                // width / large system text the chip never wraps into a column
-                // of letters (the D54 one-line discipline).
+                // width or large system text the label never wraps.
                 modifier = Modifier.heightIn(min = if (compact) 32.dp else 40.dp).widthIn(min = 76.dp),
             ) {
                 OneLineText(
@@ -369,47 +379,56 @@ private fun PlayingContent(
     onStarsShown: (Int) -> Unit,
     onDifficulty: (String) -> Unit,
 ) {
+    val digitsLeft = sudokuDigitsLeft(game.digits)
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 12.dp),
     ) {
-        // Portrait stacks board over keypad; landscape puts them side by side
-        // so the square board can use the screen's height (D54: the board
-        // takes the space that is left and never hides rows).
+        // D54: everything fits one screen. The board takes the space the
+        // controls leave and shrinks rather than hiding rows.
         val landscape = maxWidth > maxHeight * 1.2f
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            SudokuStatusRow(game, onStarsShown, onDifficulty)
-            Spacer(Modifier.size(8.dp))
-            if (landscape) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
+        if (landscape) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SudokuBoard(
+                    game = game,
+                    onSelectCell = onSelectCell,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.width(LANDSCAPE_CONTROLS_WIDTH)) {
+                    SudokuStatusRow(game, onStarsShown, onDifficulty)
+                    MessageSlot(game.message)
+                    SudokuTools(onUndo = onUndo, onErase = onErase, onReset = onResetPuzzle)
+                    Spacer(Modifier.size(8.dp))
+                    SudokuNumberPad(digitsLeft = digitsLeft, onDigit = onEnterDigit, columns = 3)
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                SudokuStatusRow(game, onStarsShown, onDifficulty)
+                Spacer(Modifier.size(4.dp))
+                // The board sits at the top; the spare height falls between
+                // its feedback line and the controls, which stay at the bottom.
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     SudokuBoard(
                         game = game,
                         onSelectCell = onSelectCell,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.width(260.dp)) {
-                        MessageSlot(game.message)
-                        BoardControls(onUndo = onUndo, onResetPuzzle = onResetPuzzle)
-                        SudokuKeypad(onDigit = onEnterDigit, onErase = onErase)
-                    }
+                    MessageSlot(game.message)
                 }
-            } else {
-                SudokuBoard(
-                    game = game,
-                    onSelectCell = onSelectCell,
-                    modifier = Modifier.weight(1f),
-                )
+                SudokuTools(onUndo = onUndo, onErase = onErase, onReset = onResetPuzzle)
                 Spacer(Modifier.size(6.dp))
-                MessageSlot(game.message)
-                BoardControls(onUndo = onUndo, onResetPuzzle = onResetPuzzle)
-                SudokuKeypad(onDigit = onEnterDigit, onErase = onErase)
+                SudokuNumberPad(digitsLeft = digitsLeft, onDigit = onEnterDigit, columns = SudokuGame.GRID_SIZE)
+                Spacer(Modifier.size(12.dp))
             }
-            Spacer(Modifier.size(8.dp))
         }
     }
 }
@@ -433,110 +452,122 @@ private fun MessageSlot(message: String?) {
     }
 }
 
-/** Free board controls: Undo and Reset Puzzle (Reset is NOT in the `…` menu). */
+/** Free board tools: Undo, Erase and Reset (Reset is NOT in the hints menu). */
 @Composable
-private fun BoardControls(onUndo: () -> Unit, onResetPuzzle: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        OutlinedButton(onClick = onUndo, modifier = Modifier.weight(1f)) {
-            OneLineText(text = "Undo")
-        }
-        OutlinedButton(onClick = onResetPuzzle, modifier = Modifier.weight(1f)) {
-            OneLineText(text = "Reset Puzzle")
-        }
+internal fun SudokuTools(
+    onUndo: () -> Unit,
+    onErase: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier = modifier.fillMaxWidth()) {
+        SudokuTool(SUDOKU_UNDO, painterResource(R.drawable.ic_undo), onUndo, Modifier.weight(1f))
+        SudokuTool(SUDOKU_ERASE, painterResource(R.drawable.ic_erase), onErase, Modifier.weight(1f))
+        SudokuTool(SUDOKU_RESET, rememberVectorPainter(Icons.Default.Refresh), onReset, Modifier.weight(1f))
     }
 }
 
-/** The locked 5×2 keypad: `1 2 3 4 5` / `6 7 8 9 ✕` (✕ = erase). */
 @Composable
-internal fun SudokuKeypad(
-    onDigit: (Int) -> Unit,
-    onErase: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
+private fun SudokuTool(label: String, icon: Painter, onClick: () -> Unit, modifier: Modifier) {
     Column(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .heightIn(min = TOOL_HEIGHT)
+            .clip(KeyShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            (1..5).forEach { digit ->
-                SudokuKey(
-                    label = digit.toString(),
-                    description = "Digit $digit",
-                    enabled = enabled,
-                    onClick = { onDigit(digit) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            (6..9).forEach { digit ->
-                SudokuKey(
-                    label = digit.toString(),
-                    description = "Digit $digit",
-                    enabled = enabled,
-                    onClick = { onDigit(digit) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            SudokuKey(
-                label = "\u2715", // ✕
-                description = "Erase",
-                enabled = enabled,
-                onClick = onErase,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SudokuKey(
-    label: String,
-    description: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .height(KEY_HEIGHT)
-            .background(Color(SudokuColours.KEY), KeyShape)
-            .semantics {
-                contentDescription = description
-                role = Role.Button
-            }
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
+        Icon(
+            painter = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(24.dp),
+        )
         OneLineText(
             text = label,
-            color = Color(SudokuColours.KEY_GLYPH),
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-            ),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
 /**
- * End of game: the completed board stays above the result (sibling pattern).
- * A4 polish: the vertical rhythm is deliberately tighter than the play screen
- * — a smaller centred board, a compact status line and shorter gaps — so the
- * "View Family Leaderboard" button is on screen without scrolling after a
- * give-up on a ~360×800 dp phone. The scroll stays for large system text.
+ * The number pad: digits 1–9 in [columns] columns (9 = one row). Each key
+ * shows how many of its digit are left; a finished digit fades but still
+ * works, because a wrong copy elsewhere may need replacing.
+ */
+@Composable
+internal fun SudokuNumberPad(
+    digitsLeft: List<Int>,
+    onDigit: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    columns: Int = SudokuGame.GRID_SIZE,
+) {
+    val gap = if (columns == SudokuGame.GRID_SIZE) 4.dp else 6.dp
+    val keyHeight = if (columns == SudokuGame.GRID_SIZE) KEY_HEIGHT_ROW else KEY_HEIGHT_GRID
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        (1..SudokuGame.GRID_SIZE).chunked(columns).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                row.forEach { digit ->
+                    SudokuPadKey(
+                        digit = digit,
+                        left = digitsLeft.getOrElse(digit - 1) { SudokuGame.GRID_SIZE },
+                        height = keyHeight,
+                        onClick = { onDigit(digit) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SudokuPadKey(
+    digit: Int,
+    left: Int,
+    height: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = rememberSudokuPalette()
+    val glyph = Color(palette.keyGlyph)
+    Column(
+        modifier = modifier
+            .height(height)
+            .clip(KeyShape)
+            .background(Color(palette.key))
+            .semantics { contentDescription = sudokuKeyDescription(digit, left) }
+            .clickable(role = Role.Button, onClick = onClick)
+            .alpha(if (left == 0) 0.4f else 1f),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        OneLineText(
+            text = digit.toString(),
+            color = glyph,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 22.sp),
+        )
+        OneLineText(
+            text = if (left == 0) "\u2713" else left.toString(),
+            color = glyph.copy(alpha = 0.7f),
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+/**
+ * End of game: the completed board stays above the result. The board is
+ * smaller and the gaps tighter than in play, so the leaderboard button shows
+ * without scrolling on a ~360×800 dp phone; the screen still scrolls for
+ * large system text.
  */
 @Composable
 private fun EndedContent(

@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -29,9 +30,9 @@ import io.github.jamesgallagher.wordgames.domain.game.SudokuGame
 /*
  * The 9×9 board (A3; research/sudoku-plan.md §5.3).
  *
- * One Canvas draws the cell faces, the red duplicate dots and the three
- * weights of grid line (near-black outer border, mid-grey box lines, thin
- * light-grey cell lines). 81 real Text overlays sit on top so digits stay
+ * One Canvas draws the cell faces, the conflict dots and the three weights
+ * of grid line (outer frame, box lines, thin cell lines) in the current
+ * theme's [SudokuColours.Palette]. 81 real Text overlays sit on top so digits stay
  * crisp at any density and every cell has its own TalkBack label and tap
  * target — the same Canvas + Text-overlay pattern as TrailsBoard.
  *
@@ -112,6 +113,7 @@ internal fun SudokuBoard(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val palette = rememberSudokuPalette()
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // One explicit square, limited by BOTH dimensions (D54): while playing
         // the weight(1f) region has an exact height, so the board shrinks to
@@ -126,7 +128,7 @@ internal fun SudokuBoard(
 
         Box(Modifier.size(side).align(Alignment.Center)) {
             Canvas(Modifier.matchParentSize()) {
-                drawSudokuBoard(game, peers, sameNumber, marked)
+                drawSudokuBoard(game, palette, peers, sameNumber, marked)
             }
 
             for (cell in 0 until SudokuGame.BOARD_SIZE) {
@@ -155,7 +157,7 @@ internal fun SudokuBoard(
                     if (digit != 0) {
                         Text(
                             text = digit.toString(),
-                            color = Color(SudokuColours.DIGIT),
+                            color = Color(SudokuColours.digitColour(palette, selected, fixed = given || revealed)),
                             fontWeight = FontWeight.Bold,
                             // px → sp through the current density (TrailsBoard /
                             // D53): a large system font scale cannot overflow a cell.
@@ -168,9 +170,10 @@ internal fun SudokuBoard(
     }
 }
 
-/** The whole board picture, back to front: faces, red dots, grid lines, border. */
+/** The whole board picture, back to front: faces, conflict dots, grid lines, frame. */
 private fun DrawScope.drawSudokuBoard(
     game: SudokuGameUiState,
+    palette: SudokuColours.Palette,
     peers: Set<Int>,
     sameNumber: Set<Int>,
     marked: Set<Int>,
@@ -180,10 +183,11 @@ private fun DrawScope.drawSudokuBoard(
 
     for (index in 0 until SudokuGame.BOARD_SIZE) {
         val face = SudokuColours.cellBackground(
+            palette = palette,
             selected = game.selected == index,
             sameNumber = index in sameNumber,
             peer = index in peers,
-            filled = game.givens[index] != 0 || game.digits[index] != 0,
+            fixed = game.givens[index] != 0 || index in game.revealed,
         )
         drawRect(
             color = Color(face),
@@ -192,10 +196,10 @@ private fun DrawScope.drawSudokuBoard(
         )
     }
 
-    // A small red dot bottom-right marks a conflicting / duplicate digit.
+    // A small dot bottom-right marks a conflicting or checked-wrong digit.
     marked.forEach { index ->
         drawCircle(
-            color = Color(SudokuColours.CONFLICT_DOT),
+            color = Color(palette.conflict),
             radius = cell * 0.075f,
             center = Offset(
                 (sudokuColumn(index) + 1) * cell - cell * 0.14f,
@@ -210,14 +214,17 @@ private fun DrawScope.drawSudokuBoard(
     for (i in 1 until SudokuGame.GRID_SIZE) {
         val at = i * cell
         val width = if (i % 3 == 0) boxLine else thin
-        val colour = if (i % 3 == 0) SudokuColours.BOX_LINE else SudokuColours.CELL_LINE
+        val colour = if (i % 3 == 0) palette.boxLine else palette.cellLine
         drawLine(Color(colour), Offset(at, 0f), Offset(at, board), strokeWidth = width)
         drawLine(Color(colour), Offset(0f, at), Offset(board, at), strokeWidth = width)
     }
-    // The thick near-black outer border, drawn last so it covers the line ends.
-    val border = Color(SudokuColours.OUTER_BORDER)
-    drawLine(border, Offset(0f, 0f), Offset(board, 0f), strokeWidth = outer * 2)
-    drawLine(border, Offset(0f, board), Offset(board, board), strokeWidth = outer * 2)
-    drawLine(border, Offset(0f, 0f), Offset(0f, board), strokeWidth = outer * 2)
-    drawLine(border, Offset(board, 0f), Offset(board, board), strokeWidth = outer * 2)
+    // The outer frame, drawn last so it covers the line ends. The stroke is
+    // inset by half its width so it stays inside the board (a stroke centred
+    // on the edge spilt half its width past the board's bounds).
+    drawRect(
+        color = Color(palette.outerBorder),
+        topLeft = Offset(outer / 2, outer / 2),
+        size = Size(board - outer, board - outer),
+        style = Stroke(width = outer),
+    )
 }

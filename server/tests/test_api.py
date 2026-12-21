@@ -127,7 +127,7 @@ async def test_games_registry_shape(api_env):
     assert sudoku == {
         "key": "sudoku",
         "name": "Sudoku",
-        "description": "Fill the 9×9 grid with the digits 1 to 9",
+        "description": "Classic 9×9 number puzzle",
         "available": True,
         "endpoints": {
             "puzzle": "/api/sudoku/{date}",

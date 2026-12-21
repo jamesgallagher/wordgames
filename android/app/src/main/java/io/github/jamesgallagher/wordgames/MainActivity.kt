@@ -8,6 +8,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -22,6 +23,7 @@ import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.update.UpdateChecker
 import io.github.jamesgallagher.wordgames.ui.AppScreen
+import io.github.jamesgallagher.wordgames.ui.AppScreenSaver
 import io.github.jamesgallagher.wordgames.ui.backTarget
 import io.github.jamesgallagher.wordgames.ui.boardFor
 import io.github.jamesgallagher.wordgames.ui.isGameplay
@@ -97,7 +99,7 @@ class MainActivity : ComponentActivity() {
                 val menuViewModel: GameMenuViewModel = viewModel(
                     factory = GameMenuViewModelFactory(container.repository),
                 )
-                var screen by remember { mutableStateOf<AppScreen>(AppScreen.Menu) }
+                var screen by rememberSaveable(stateSaver = AppScreenSaver) { mutableStateOf<AppScreen>(AppScreen.Menu) }
 
                 // Launch update check (Stage B4 / D17): silent unless a newer
                 // release exists — 404/429/failures never interrupt the game.

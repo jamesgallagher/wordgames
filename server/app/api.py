@@ -112,7 +112,7 @@ GAMES_REGISTRY: list[dict[str, object]] = [
         # app screens ship (cards A1–A4; the Trails S3/T5 pattern).
         "key": "sudoku",
         "name": "Sudoku",
-        "description": "Fill the 9×9 grid with the digits 1 to 9",
+        "description": "Classic 9×9 number puzzle",
         "available": True,
         "endpoints": {
             "puzzle": "/api/sudoku/{date}",

@@ -115,7 +115,7 @@ fun GameMenuScreen(
                             .widthIn(max = MaxContentWidth)
                             .fillMaxWidth()
                             .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     ) {
                         item(key = "#title") {

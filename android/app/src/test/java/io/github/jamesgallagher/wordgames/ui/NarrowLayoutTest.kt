@@ -29,7 +29,8 @@ import io.github.jamesgallagher.wordgames.testing.TestFixtures
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsControls
 import io.github.jamesgallagher.wordgames.ui.game.SudokuBoard
 import io.github.jamesgallagher.wordgames.ui.game.SudokuGameUiState
-import io.github.jamesgallagher.wordgames.ui.game.SudokuKeypad
+import io.github.jamesgallagher.wordgames.ui.game.SudokuNumberPad
+import io.github.jamesgallagher.wordgames.ui.game.SudokuTools
 import io.github.jamesgallagher.wordgames.ui.game.WordleKeyboard
 import io.github.jamesgallagher.wordgames.ui.game.WordleColours
 import io.github.jamesgallagher.wordgames.ui.menu.GameButton
@@ -198,8 +199,8 @@ class NarrowLayoutTest {
 
     @Test
     fun `menu game names that fit keep their normal size`() {
-        assertEquals(24f, gameName("Connections", 412, 1f).layout.layoutInput.style.fontSize.value, 0.01f)
-        assertEquals(24f, gameName("Wordle", 320, 1f).layout.layoutInput.style.fontSize.value, 0.01f)
+        assertEquals(22f, gameName("Connections", 412, 1f).layout.layoutInput.style.fontSize.value, 0.01f)
+        assertEquals(22f, gameName("Wordle", 320, 1f).layout.layoutInput.style.fontSize.value, 0.01f)
         assertTrue(gameName("Connections", 320, 1f).layout.layoutInput.style.fontSize.value < 24f)
     }
 
@@ -225,18 +226,39 @@ class NarrowLayoutTest {
     }
 
     @Test
-    fun `sudoku keypad keys keep whole labels at every phone width and text size`() {
+    fun `sudoku number pad keeps whole labels at every phone width and text size`() {
         for ((width, scale) in sizes) {
             val found = labels(width, scale) {
                 Box(Modifier.padding(horizontal = 12.dp)) {
-                    SudokuKeypad(onDigit = {}, onErase = {})
+                    SudokuNumberPad(digitsLeft = listOf(9, 4, 0, 1, 2, 3, 5, 6, 7), onDigit = {})
                 }
             }
-            // The locked 5×2 keypad: nine digits plus ✕ (erase).
-            assertEquals(10, found.size)
-            assertNotNull(found.find { it.text == "1" })
-            assertNotNull(found.find { it.text == "9" })
-            assertNotNull(found.find { it.text == "\u2715" })
+            val where = "$width dp x$scale"
+            // Nine digits, each with its count (a finished digit shows a tick).
+            assertEquals(where, 18, found.size)
+            val digits = found.filterIndexed { index, _ -> index % 2 == 0 }.map { it.text }
+            assertEquals(where, (1..9).map { "$it" }, digits)
+            assertNotNull(found.find { it.text == "\u2713" })
+            found.forEach { assertWholeOnOneLine(it, where) }
+            // One row: every key on the same line and inside the screen.
+            val keys = found.map { it.button }.distinct()
+            assertEquals(where, 9, keys.size)
+            keys.forEach {
+                assertEquals("$where: key row", keys.first().top, it.top, 1f)
+                assertTrue("$where: key off screen", it.left >= 12f - 1 && it.right <= width - 12f + 1)
+            }
+        }
+    }
+
+    @Test
+    fun `sudoku tool row keeps whole labels at every phone width and text size`() {
+        for ((width, scale) in sizes) {
+            val found = labels(width, scale) {
+                Box(Modifier.padding(horizontal = 12.dp)) {
+                    SudokuTools(onUndo = {}, onErase = {}, onReset = {})
+                }
+            }
+            assertEquals(listOf("Undo", "Erase", "Reset"), found.map { it.text })
             found.forEach { assertWholeOnOneLine(it, "$width dp x$scale") }
         }
     }
