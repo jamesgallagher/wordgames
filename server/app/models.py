@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -142,15 +142,52 @@ class LeaderboardEntry(Base):
     """One player's finished game on the Family Leaderboard (D35).
 
     ``player_id`` is a random id the app makes on first open (no sign-in);
-    it is never shown. One row per player per puzzle day.
+    it is never shown. One row per player per puzzle day per game (W1a);
+    Sudoku (card S2) additionally holds **one row per completed
+    difficulty** — ``difficulty`` is ``easy``/``medium``/``hard`` for
+    Sudoku and NULL for every other game.
+
+    NOTE on uniqueness: SQLite treats NULLs as DISTINCT inside a unique
+    constraint, so widening it to (puzzle_date, game, player_id, difficulty)
+    enforces one-row-per-difficulty for Sudoku but CANNOT deduplicate the
+    NULL-difficulty rows of the other games. A PARTIAL unique index
+    (``ix_leaderboard_entries_null_dedup``, ``WHERE difficulty IS NULL``)
+    restores the DB-level backstop for exactly those rows: one row per
+    (puzzle_date, game, player_id) whenever ``difficulty`` is NULL. Sudoku
+    rows (``difficulty`` set) are untouched by the partial index and stay
+    governed by the widened table constraint. ``leaderboard.submit``'s
+    application-level guard is KEPT as defense-in-depth — the first result
+    per (puzzle_date, game, player_id) stands for these NULL-difficulty rows,
+    and per (puzzle_date, game, player_id, difficulty) for Sudoku; the index
+    is the backstop, not a replacement. See
+    ``db._migrate`` for the table rebuild that widened the constraint and
+    the idempotent branch that adds the partial index on deployed
+    databases.
     """
 
     __tablename__ = "leaderboard_entries"
-    __table_args__ = (UniqueConstraint("puzzle_date", "game", "player_id"),)
+    __table_args__ = (
+        UniqueConstraint("puzzle_date", "game", "player_id", "difficulty"),
+        # S2 follow-up: DB-level dedup backstop for NULL-difficulty rows
+        # (SQLite treats NULLs as distinct inside UniqueConstraint). Sudoku
+        # rows are excluded by the WHERE clause and stay governed by the
+        # widened table constraint above.
+        Index(
+            "ix_leaderboard_entries_null_dedup",
+            "puzzle_date",
+            "game",
+            "player_id",
+            unique=True,
+            sqlite_where=text("difficulty IS NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     puzzle_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD
     game: Mapped[str] = mapped_column(String(20), default="connections")  # W1a: per-game boards
+    difficulty: Mapped[str | None] = mapped_column(
+        String(10), nullable=True
+    )  # S2: easy|medium|hard (Sudoku only; NULL for all other games)
     player_id: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(40))
     stars: Mapped[int] = mapped_column(Integer)
@@ -244,4 +281,32 @@ class TrailsPuzzle(Base):
     )
     artwork_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     artwork_rendition: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+
+
+class SudokuPuzzle(Base):
+    """One difficulty's daily Sudoku puzzle (card S1 — plan §4.2).
+
+    One row per **(Melbourne puzzle_date, difficulty)** — a day ships easy,
+    medium and hard together (research/sudoku-plan.md §1). ``puzzle_date``
+    is OUR canonical day D; ``nyt_print_date`` is NYT's print date on the
+    recorded page (D−1 at the 03:00 scrape, D for a daytime manual run —
+    plan §2). ``givens_json``/``solution_json`` are the 81-int grids
+    (0 = blank); ``hints_json`` is NYT's ordered blank-cell reveal order,
+    stored so the in-app hint reveals cells in NYT's exact order (the
+    D11 parallel). There is no artwork for Sudoku (plan §1).
+    """
+
+    __tablename__ = "sudoku_puzzles"
+    __table_args__ = (UniqueConstraint("puzzle_date", "difficulty"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    puzzle_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD (Melbourne day D)
+    difficulty: Mapped[str] = mapped_column(String(10))  # easy | medium | hard
+    nyt_print_date: Mapped[str] = mapped_column(String(10))  # NYT print_date (D−1 at scrape time)
+    nyt_id: Mapped[int] = mapped_column(Integer)  # NYT puzzle_id
+    version: Mapped[int] = mapped_column(Integer)  # NYT correction version
+    givens_json: Mapped[str] = mapped_column(Text)  # puzzle[81], 0 = blank
+    solution_json: Mapped[str] = mapped_column(Text)  # solution[81], validated 1–9
+    hints_json: Mapped[str] = mapped_column(Text)  # NYT's ordered blank-cell reveal order
     created_at: Mapped[datetime] = mapped_column(default=_utcnow)

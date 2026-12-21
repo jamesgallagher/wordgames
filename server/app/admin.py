@@ -340,10 +340,10 @@ creates the admin account; afterwards only that address can sign in.</p>
         state = request.app.state
         async with state.session_factory() as session:
             # W1b/S2 review N2: the latest run PER GAME for EVERY game in the
-            # daily job (``jobs.GAMES`` — connections, wordle, trails), not
-            # just the single latest row and not a hardcoded pair. The manual
-            # trigger's "see the latest run below" banner must be able to show
-            # a trails-only failure as a trails row.
+            # daily job (``jobs.GAMES`` — connections, wordle, trails, sudoku),
+            # not just the single latest row and not a hardcoded pair. The
+            # manual trigger's "see the latest run below" banner must be able
+            # to show a trails-only failure as a trails row.
             runs: dict[str, models.ScrapeRun | None] = {}
             for game, _ in jobs.GAMES:
                 runs[game] = (
@@ -532,8 +532,8 @@ creates the admin account; afterwards only that address can sign in.</p>
 
         # Runs through the *injected* client factory (create_app seam), reuses
         # the Stage A3 job so every game in ``jobs.GAMES`` is scraped (W1b,
-        # S2: trails included), the per-game ScrapeRun rows + failure alerts
-        # (D8) behave exactly like the scheduled run.
+        # S2: trails; S1: sudoku included), the per-game ScrapeRun rows +
+        # failure alerts (D8) behave exactly like the scheduled run.
         client = state.client_factory()
         try:
             results = await jobs.run_daily_scrape(

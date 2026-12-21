@@ -1,7 +1,10 @@
 # Word Games server
 
-FastAPI + SQLAlchemy (aiosqlite) backend for the Word Games app (daily NYT Connections puzzle).
-Stage A1 scaffold: schema + health endpoint only. Scraper, scheduler, auth and Docker come in later cards.
+FastAPI + SQLAlchemy (aiosqlite) backend for the Word Games app: the daily NYT puzzle scrapes
+(Connections, Wordle, Strands and Sudoku), hint payloads, OTP admin auth, the public game and
+leaderboard APIs, and the APK release manifest. The daily job runs at `SCRAPE_HOUR`
+(Australia/Melbourne); it ships as a single Docker container on Unraid. Project decisions live
+in `AGENTS.md` at the repo root.
 
 ## Run
 

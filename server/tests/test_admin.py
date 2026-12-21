@@ -25,7 +25,7 @@ import jwt as pyjwt
 import pytest
 from sqlalchemy import select
 
-from app import admin, auth, models, releases, scraper, wordle
+from app import admin, auth, models, releases, scraper, sudoku, wordle
 from app.main import create_app
 from app.mailer import create_mailer
 
@@ -52,11 +52,13 @@ def _mock_client() -> httpx.AsyncClient:
     companion + artwork) and Wordle (svc JSON pinned to the fixture date +
     the recorded Wordle Review + its artwork). S2: Trails joins the daily
     job, so the Strands svc JSON (pinned to the fixture date) + the recorded
-    Sidekick article + its artwork are served too.
+    Sidekick article + its artwork are served too. S1: Sudoku joins too —
+    the recorded page with its print_date repinned to the fixture date.
     """
     from datetime import date as _date
 
-    from app import strands
+    from app import strands, sudoku
+    from test_jobs_retry import sudoku_html_for
 
     puzzle_bytes = (FIXTURES / "connections-2026-12-09.json").read_bytes()
     companion_bytes = (FIXTURES / "companion-2026-12-09.html").read_bytes()
@@ -100,6 +102,15 @@ def _mock_client() -> httpx.AsyncClient:
         strands.sidekick_url(strands.puzzle_number(fixture_date), fixture_date): (
             200,
             sidekick_bytes,
+        ),
+        # S1: Sudoku joins the daily job — the recorded page with every
+        # difficulty's print_date repinned. Pinned to fixture_date − 1 (D−1,
+        # the scheduled-scrape shape): it is accepted for the fixture-date
+        # target (D) AND rejected for the no-fixture 2026-12-10 target, so
+        # the failure-path tests stay deterministic.
+        sudoku.sudoku_page_url(): (
+            200,
+            sudoku_html_for((fixture_date - timedelta(days=1)).isoformat()),
         ),
     }
 
@@ -442,8 +453,8 @@ async def test_manual_trigger_scrapes_fixture_and_writes_scrape_run(admin_env):
         "/admin/scrape", data={"csrf_token": csrf, "date": PUZZLE_DATE}
     )
     assert response.status_code == 303
-    # W1b/S2: success only when NO game failed — all three fixture sets are
-    # served (Connections + Wordle + Strands), so all games succeed.
+    # W1b/S2/S1: success only when NO game failed — all four fixture sets are
+    # served (Connections + Wordle + Strands + Sudoku), so all games succeed.
     assert response.headers["location"] == f"/admin?result=success&date={PUZZLE_DATE}"
 
     # A ScrapeRun row PER GAME was written (real DB), and both puzzles
@@ -459,8 +470,8 @@ async def test_manual_trigger_scrapes_fixture_and_writes_scrape_run(admin_env):
             await session.execute(select(models.WordlePuzzle))
         ).scalar_one_or_none()
     by_game = {run.game: run for run in runs}
-    assert set(by_game) == {"connections", "wordle", "trails"}
-    for game in ("connections", "wordle", "trails"):
+    assert set(by_game) == {"connections", "wordle", "trails", "sudoku"}
+    for game in ("connections", "wordle", "trails", "sudoku"):
         run = by_game[game]
         assert run.status == "success"
         assert run.attempts == 1
@@ -476,9 +487,15 @@ async def test_manual_trigger_scrapes_fixture_and_writes_scrape_run(admin_env):
         trails_row = (
             await session.execute(select(models.TrailsPuzzle))
         ).scalar_one_or_none()
+        # S1: all three Sudoku difficulties persisted (real DB).
+        sudoku_rows = (
+            await session.execute(select(models.SudokuPuzzle))
+        ).scalars().all()
     assert trails_row is not None
     assert trails_row.puzzle_date == PUZZLE_DATE
     assert trails_row.source == "nyt"
+    assert {row.difficulty for row in sudoku_rows} == set(sudoku.DIFFICULTIES)
+    assert all(row.puzzle_date == PUZZLE_DATE for row in sudoku_rows)
 
     # The dashboard now shows the per-game runs + puzzle summaries.
     response = await admin_env.client.get("/admin")
@@ -557,8 +574,8 @@ async def test_manual_trigger_default_date_is_puzzle_day(admin_env):
 
     async with admin_env.state.session_factory() as session:
         runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
-    # W1b/S2: all three games ran for the puzzle-day target.
-    assert {run.game for run in runs} == {"connections", "wordle", "trails"}
+    # W1b/S2/S1: all four games ran for the puzzle-day target.
+    assert {run.game for run in runs} == {"connections", "wordle", "trails", "sudoku"}
     for run in runs:
         assert run.puzzle_date == PUZZLE_DATE
         assert run.status == "success"
@@ -601,7 +618,7 @@ async def test_manual_trigger_default_date_before_roll_targets_previous_day(admi
         runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
         puzzle = (await session.execute(select(models.Puzzle))).scalar_one_or_none()
         wordle_row = (await session.execute(select(models.WordlePuzzle))).scalar_one_or_none()
-    assert {run.game for run in runs} == {"connections", "wordle", "trails"}
+    assert {run.game for run in runs} == {"connections", "wordle", "trails", "sudoku"}
     for run in runs:
         assert run.puzzle_date == PUZZLE_DATE
         assert run.status == "success"
@@ -644,9 +661,9 @@ async def test_manual_trigger_default_date_at_roll_targets_new_day(admin_env):
 
     async with admin_env.state.session_factory() as session:
         runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
-    # W1b/S2: ALL games were attempted for the rolled-over target.
+    # W1b/S2/S1: ALL games were attempted for the rolled-over target.
     by_game = {run.game: run for run in runs}
-    assert set(by_game) == {"connections", "wordle", "trails"}
+    assert set(by_game) == {"connections", "wordle", "trails", "sudoku"}
     for run in runs:
         assert run.puzzle_date == "2026-12-10"
         assert run.status == "failed"
@@ -672,9 +689,11 @@ async def test_manual_trigger_failure_records_failed_run_and_redirect(admin_env)
 
     async with admin_env.state.session_factory() as session:
         runs = (await session.execute(select(models.ScrapeRun))).scalars().all()
-    # W1b/S2: ALL games were attempted and all failed for the unavailable date.
+    # W1b/S2/S1: ALL games were attempted and all failed for the unavailable
+    # date (Sudoku's dateless page serves the recorded print_date, which is
+    # neither D nor D−1 for 2020-01-02 — a retryable mismatch).
     by_game = {run.game: run for run in runs}
-    assert set(by_game) == {"connections", "wordle", "trails"}
+    assert set(by_game) == {"connections", "wordle", "trails", "sudoku"}
     assert by_game["connections"].puzzle_date == UNAVAILABLE_DATE
     assert by_game["connections"].status == "failed"
     # Every configured attempt was made (retry delays are pinned to 0).
@@ -696,6 +715,13 @@ async def test_manual_trigger_failure_records_failed_run_and_redirect(admin_env)
     assert by_game["trails"].attempts == admin_env.settings.scrape_max_attempts
     assert by_game["trails"].error
     assert "strands fetch failed" in by_game["trails"].error
+    # S1: sudoku failed the same way — its dateless page serves the recorded
+    # print_date, which is neither D nor D−1 for 2020-01-02 (retryable).
+    assert by_game["sudoku"].puzzle_date == UNAVAILABLE_DATE
+    assert by_game["sudoku"].status == "failed"
+    assert by_game["sudoku"].attempts == admin_env.settings.scrape_max_attempts
+    assert by_game["sudoku"].error
+    assert "print_date mismatch" in by_game["sudoku"].error
     async with admin_env.state.session_factory() as session:
         trails_row = (
             await session.execute(select(models.TrailsPuzzle).where(

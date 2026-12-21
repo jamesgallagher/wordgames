@@ -4,7 +4,7 @@ The CLI is the deploy pipeline's manual scrape: it must run the REAL game
 pipelines against a REAL temp SQLite database and report, per game, whether
 the day is actually served. Following AGENTS.md D26, the only mocked boundary
 is the NYT HTTP layer — an ``httpx.MockTransport`` serving the recorded
-Stage A2/W1a/S2 fixtures (the same helpers ``test_jobs_retry`` uses), plus a
+Stage A2/W1a/S1/S2 fixtures (the same helpers ``test_jobs_retry`` uses), plus a
 fake clock for the day and a capturing mailer. Parsers, SQLite storage, the
 trails fallback and the game rules are all real; no test reaches the live
 network.
@@ -132,11 +132,14 @@ def test_all_games_success_exits_zero(monkeypatch, tmp_path, capsys):
     assert "connections: succeeded" in out
     assert "wordle: succeeded" in out
     assert "trails: succeeded" in out
-    # Real SQLite: one row per game for the day.
+    assert "sudoku: succeeded" in out
+    # Real SQLite: one row per game for the day (sudoku: three, one per
+    # difficulty).
     day = PUZZLE_DATE.isoformat()
     assert _count(tmp_path, "puzzles", "print_date", day) == 1
     assert _count(tmp_path, "wordle_puzzles", "print_date", day) == 1
     assert _count(tmp_path, "trails_puzzles", "puzzle_date", day) == 1
+    assert _count(tmp_path, "sudoku_puzzles", "puzzle_date", day) == 3
 
 
 def test_trails_failure_with_fallback_serves_exits_zero(monkeypatch, tmp_path, capsys):
@@ -196,6 +199,33 @@ def test_game_without_fallback_failure_exits_one(monkeypatch, tmp_path, capsys):
     assert "trails: succeeded" in out
     day = PUZZLE_DATE.isoformat()
     assert _count(tmp_path, "puzzles", "print_date", day) == 0
+    assert _count(tmp_path, "wordle_puzzles", "print_date", day) == 1
+    assert _count(tmp_path, "trails_puzzles", "puzzle_date", day) == 1
+
+
+def test_sudoku_failure_exits_one(monkeypatch, tmp_path, capsys):
+    """Sudoku has no fallback (card S1): when its scrape fails the day is
+    missing for that game, so the row check reports ``sudoku: failed`` and
+    the exit code is 1 even though the other games serve."""
+    _setup_env(monkeypatch, tmp_path)
+    alerts = AlertRecorder()
+
+    code = cli.main(
+        ["scrape", "--all"],
+        client_factory=_client_factory(fail_sudoku_attempts=99),
+        mailer_factory=lambda settings: alerts,
+        clock=_clock_puzzle_date,
+    )
+
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "sudoku: failed" in out
+    assert "connections: succeeded" in out
+    assert "wordle: succeeded" in out
+    assert "trails: succeeded" in out
+    day = PUZZLE_DATE.isoformat()
+    assert _count(tmp_path, "sudoku_puzzles", "puzzle_date", day) == 0
+    assert _count(tmp_path, "puzzles", "print_date", day) == 1
     assert _count(tmp_path, "wordle_puzzles", "print_date", day) == 1
     assert _count(tmp_path, "trails_puzzles", "puzzle_date", day) == 1
 

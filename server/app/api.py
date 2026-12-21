@@ -18,12 +18,23 @@ Stage A4 card scope:
   day accepts results. W1b: both are **per-game** — an optional ``game``
   (body field on POST, query param on GET) defaults to ``"connections"``,
   so the deployed 0.2.0 app (which sends no ``game``) keeps working.
+  S2 (card S2): the Sudoku board holds **one entry per completed
+  difficulty** — a Sudoku result must carry ``difficulty``
+  (easy/medium/hard, else 422); at equal stars the harder difficulty ranks
+  above the easier regardless of time. Other games must not send a
+  difficulty; their entries keep ``difficulty`` null.
 - Wordle (W1b): ``GET /api/wordle/today`` and ``GET /api/wordle/{date}`` —
   the day's Wordle puzzle (``date, puzzle_number, editor, solution, nyt_id``;
   the solution is exposed for client-side guess validation, same trust model
   as Connections categories); ``GET /api/wordle/{date}/hint`` — the review
   clues + spoiler + ``image_url``; ``GET /api/wordle/{date}/image`` — the
   artwork file. Malformed dates → 422, missing → 404.
+- Sudoku (card S1): ``GET /api/sudoku/today`` and ``GET /api/sudoku/{date}``
+  — the day's easy/medium/hard puzzles (givens + solution + NYT hints order
+  per difficulty, served for offline play; the spoiler gate is UI-level per
+  D47), ``GET /api/sudoku/{date}/hint`` — the hint screen's reveal order +
+  solutions. Malformed dates → 422, missing → 404. ``available`` is True in
+  the registry now that the app screens ship (cards A1–A4; Trails pattern).
 - ``GET /api/app/version`` — the published release from
   ``RELEASES_DIR/wordgames.json`` (``app/releases.py``, D32); 404 if none.
 - ``GET /download`` — HTML page for the single published APK (or a
@@ -49,7 +60,7 @@ from pydantic import BaseModel, StrictBool, StrictInt, StrictStr
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app import leaderboard, models, releases, scraper
+from app import leaderboard, models, releases, scraper, sudoku
 from app.client_ip import rate_limit_key
 
 # Light public limit, per visitor address. Phones on one Wi-Fi share an address
@@ -95,12 +106,29 @@ GAMES_REGISTRY: list[dict[str, object]] = [
             "hint": "/api/trails/{date}/hint",
         },
     },
+    {
+        # Sudoku (card S1): NYT's daily Sudoku puzzles (app/sudoku.py) —
+        # easy/medium/hard ship together on one page. Available now that the
+        # app screens ship (cards A1–A4; the Trails S3/T5 pattern).
+        "key": "sudoku",
+        "name": "Sudoku",
+        "description": "Fill the 9×9 grid with the digits 1 to 9",
+        "available": True,
+        "endpoints": {
+            "puzzle": "/api/sudoku/{date}",
+            "hint": "/api/sudoku/{date}/hint",
+        },
+    },
 ]
 # Bumped 1 → 2 with W1b (Wordle appended), 2 → 3 with Trails (D42), 3 → 4
-# with S3 (Trails available; app screens shipped in T5).
-# The app is registry-driven and renders whatever list is returned, so the
-# bump is informational (a client can diff it against its cached registry).
-REGISTRY_VERSION = 4
+# with S3 (Trails available; app screens shipped in T5), 4 → 5 with Sudoku
+# S1 (key appended). The app is registry-driven and renders whatever list is
+# returned, and it never acts on ``registry_version`` — it parses the field
+# and leaves it — because each game is gated on that entry's own ``available``
+# flag. The bump is therefore informational (a client can diff it against its
+# cached registry). Sudoku's flip to True after cards A1–A4 shipped kept 5:
+# the list's shape is unchanged, only one entry's flag.
+REGISTRY_VERSION = 5
 
 # Known game keys (W1b): the leaderboard ``game`` field is validated
 # against this set. Derived from the registry so the two stay in sync.
@@ -114,6 +142,11 @@ class LeaderboardResult(BaseModel):
     ``game`` (W1b) is OPTIONAL and defaults to ``"connections"`` — the
     deployed 0.2.0 app does not send it yet and must keep working. When
     present it must be a known game key (else 422).
+
+    ``difficulty`` (S2, card S2) is OPTIONAL and Sudoku-only: a Sudoku
+    result MUST carry it (``easy``/``medium``/``hard`` — each completed
+    difficulty is its own leaderboard entry, else 422); any other game
+    must NOT send it (else 422).
     """
 
     player_id: StrictStr
@@ -122,6 +155,7 @@ class LeaderboardResult(BaseModel):
     solved: StrictBool
     seconds: StrictInt
     game: StrictStr | None = None
+    difficulty: StrictStr | None = None
 
 
 def _resolve_game(game: str | None) -> str:
@@ -263,6 +297,79 @@ async def _wordle_hint_payload(session, print_date: str) -> dict[str, object] | 
         "hints": hints_data["hints"],
         "spoiler": hints_data["spoiler"],
         "image_url": image_url,
+    }
+
+
+async def _sudoku_rows(session, puzzle_date: str) -> dict[str, models.SudokuPuzzle] | None:
+    """The day's three Sudoku puzzles by difficulty, or None when the day
+    is not stored (404) — or only partially stored (corruption; the scraper
+    commits all three in one transaction, so this never happens in practice
+    and a partial day is never served)."""
+    rows = (
+        await session.execute(
+            select(models.SudokuPuzzle).where(
+                models.SudokuPuzzle.puzzle_date == puzzle_date
+            )
+        )
+    ).scalars().all()
+    by_difficulty = {row.difficulty: row for row in rows}
+    if any(difficulty not in by_difficulty for difficulty in sudoku.DIFFICULTIES):
+        return None
+    return by_difficulty
+
+
+def _sudoku_difficulty_payload(row: models.SudokuPuzzle) -> dict[str, object]:
+    """One difficulty's client payload.
+
+    The solution and the hints reveal order ARE served to the client so the
+    game runs OFFLINE (D7) and powers check/reveal/hint locally — this
+    mirrors NYT, whose own ``gameData`` ships the solution to the browser.
+    The spoiler GATE is UI-level (D47): the app must not reveal the
+    solution/hints until the player confirms give-up or the game ends.
+    """
+    return {
+        "givens": json.loads(row.givens_json),
+        "solution": json.loads(row.solution_json),
+        "hints": json.loads(row.hints_json),
+        "nyt_id": row.nyt_id,
+        "version": row.version,
+    }
+
+
+async def _sudoku_payload(
+    session, puzzle_date: str, day_roll_hour: int
+) -> dict[str, object] | None:
+    by_difficulty = await _sudoku_rows(session, puzzle_date)
+    if by_difficulty is None:
+        return None
+    return {
+        "date": puzzle_date,
+        "difficulty_options": list(sudoku.DIFFICULTIES),
+        "puzzles": {
+            difficulty: _sudoku_difficulty_payload(by_difficulty[difficulty])
+            for difficulty in sudoku.DIFFICULTIES
+        },
+        "day_roll_hour": day_roll_hour,
+    }
+
+
+async def _sudoku_hint_payload(session, puzzle_date: str) -> dict[str, object] | None:
+    """The hint screen's data: NYT's reveal order + the per-cell solutions
+    per difficulty. Gated client-side (D47) — the puzzle payload already
+    carries everything for offline play (D7); this is the hint-focused view."""
+    by_difficulty = await _sudoku_rows(session, puzzle_date)
+    if by_difficulty is None:
+        return None
+    return {
+        "date": puzzle_date,
+        "difficulty_options": list(sudoku.DIFFICULTIES),
+        "hints": {
+            difficulty: {
+                "reveal_order": json.loads(by_difficulty[difficulty].hints_json),
+                "solution": json.loads(by_difficulty[difficulty].solution_json),
+            }
+            for difficulty in sudoku.DIFFICULTIES
+        },
     }
 
 
@@ -410,6 +517,48 @@ def create_api_router() -> APIRouter:
         media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         return FileResponse(path, media_type=media_type)
 
+    # -- Sudoku (card S1) -------------------------------------------------------
+    # The payload serves givens + solution + hints order per difficulty so
+    # the game can run offline and power check/reveal/hint locally; the
+    # spoiler gate is UI-level (D47) — see _sudoku_difficulty_payload.
+    # ``/today`` must be registered before ``/{date}`` so the literal path
+    # wins (Wordle pattern) — the deploy pipeline's post-verify check hits
+    # every registry game's today route (remote-deploy.sh REGISTRY_FILTER).
+
+    @router.get("/api/sudoku/today")
+    async def sudoku_today(request: Request) -> dict[str, object]:
+        state = request.app.state
+        today = _today(state)
+        async with state.session_factory() as session:
+            payload = await _sudoku_payload(
+                session, today.isoformat(), state.settings.scrape_hour
+            )
+        if payload is None:
+            raise HTTPException(status_code=404, detail="no puzzle for today yet")
+        return payload
+
+    @router.get("/api/sudoku/{date}")
+    async def sudoku_by_date(date: str, request: Request) -> dict[str, object]:
+        _validate_date(date)
+        state = request.app.state
+        async with state.session_factory() as session:
+            payload = await _sudoku_payload(
+                session, date, state.settings.scrape_hour
+            )
+        if payload is None:
+            raise HTTPException(status_code=404, detail="no puzzle for that date")
+        return payload
+
+    @router.get("/api/sudoku/{date}/hint")
+    async def sudoku_hint(date: str, request: Request) -> dict[str, object]:
+        _validate_date(date)
+        state = request.app.state
+        async with state.session_factory() as session:
+            payload = await _sudoku_hint_payload(session, date)
+        if payload is None:
+            raise HTTPException(status_code=404, detail="no puzzle for that date")
+        return payload
+
     @router.get("/api/leaderboard/today")
     async def leaderboard_today(
         request: Request, player: str | None = None, game: str | None = None
@@ -432,6 +581,27 @@ def create_api_router() -> APIRouter:
         # validation runs BEFORE the closed-day check so an unknown game is
         # ALWAYS a 422, never a 409 (validation precedes state checks).
         game = _resolve_game(result.game)
+        # S2 (card S2): ``difficulty`` is Sudoku-only. Validation runs
+        # BEFORE the closed-day check — same class as the game check above
+        # (W1b review cycle 2, finding 1): a stale day may never mask a
+        # bad difficulty with a 409. A Sudoku result must carry its
+        # difficulty (one entry per completed difficulty); every other
+        # game must NOT send one (their rows keep difficulty NULL).
+        difficulty: str | None = None
+        if result.difficulty is not None:
+            if game != "sudoku":
+                raise HTTPException(
+                    status_code=422, detail="difficulty is only accepted for sudoku"
+                )
+            if result.difficulty not in sudoku.DIFFICULTIES:
+                raise HTTPException(
+                    status_code=422, detail="difficulty must be easy, medium or hard"
+                )
+            difficulty = result.difficulty
+        elif game == "sudoku":
+            raise HTTPException(
+                status_code=422, detail="sudoku results must carry a difficulty"
+            )
         state = request.app.state
         if day != _today(state):
             # Yesterday's board closed when the day rolled over.
@@ -447,7 +617,7 @@ def create_api_router() -> APIRouter:
         async with state.session_factory() as session:
             await leaderboard.submit(
                 session, date, game, result.player_id, name,
-                result.stars, result.solved, result.seconds,
+                result.stars, result.solved, result.seconds, difficulty,
             )
             return await leaderboard.board(session, date, game, result.player_id)
 

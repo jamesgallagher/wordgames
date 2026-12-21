@@ -90,7 +90,7 @@ async def test_games_registry_shape(api_env):
     assert data["registry_version"] == api.REGISTRY_VERSION
     games = data["games"]
     assert isinstance(games, list)
-    assert [g["key"] for g in games] == ["connections", "wordle", "trails"]
+    assert [g["key"] for g in games] == ["connections", "wordle", "trails", "sudoku"]
     connections = games[0]
     assert connections["key"] == "connections"
     assert connections["name"] == "Connections"
@@ -115,10 +115,24 @@ async def test_games_registry_shape(api_env):
     # and available now that the app screens ship (Trails S3 / T5).
     trails = games[2]
     assert trails["available"] is True
-    assert data["registry_version"] == 4
+    assert data["registry_version"] == 5
     assert trails["endpoints"] == {
         "puzzle": "/api/trails/{date}",
         "hint": "/api/trails/{date}/hint",
+    }
+    # Sudoku is appended and available now that the app screens ship
+    # (cards A1–A4; the Trails S3/T5 pattern) — REGISTRY_VERSION stays 5
+    # because the flip changes no shape (see api.REGISTRY_VERSION).
+    sudoku = games[3]
+    assert sudoku == {
+        "key": "sudoku",
+        "name": "Sudoku",
+        "description": "Fill the 9×9 grid with the digits 1 to 9",
+        "available": True,
+        "endpoints": {
+            "puzzle": "/api/sudoku/{date}",
+            "hint": "/api/sudoku/{date}/hint",
+        },
     }
 
 

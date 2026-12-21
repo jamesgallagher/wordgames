@@ -49,12 +49,16 @@ from app.mailer import Mailer, create_mailer
 
 # The post-check: each game's "is the day served?" row, by model and the date
 # column that holds the Melbourne puzzle date. Connections and Wordle store it
-# as ``print_date``; Trails stores it as ``puzzle_date`` (models.TrailsPuzzle)
-# — the column name differs per game, so it is part of the table.
+# as ``print_date``; Trails and Sudoku store it as ``puzzle_date``
+# (models.TrailsPuzzle / models.SudokuPuzzle) — the column name differs per
+# game, so it is part of the table. Sudoku's day is the three
+# ``sudoku_puzzles`` rows (easy/medium/hard); the check mirrors the siblings:
+# the day is served when at least one row exists for it.
 GAME_ROW_CHECKS: tuple[tuple[str, type, str], ...] = (
     ("connections", models.Puzzle, "print_date"),
     ("wordle", models.WordlePuzzle, "print_date"),
     ("trails", models.TrailsPuzzle, "puzzle_date"),
+    ("sudoku", models.SudokuPuzzle, "puzzle_date"),
 )
 
 
@@ -77,7 +81,7 @@ def _build_parser() -> argparse.ArgumentParser:
     scrape.add_argument(
         "--all",
         action="store_true",
-        help="scrape all games (connections, wordle, trails) for the day",
+        help="scrape all games (connections, wordle, trails, sudoku) for the day",
     )
     scrape.add_argument(
         "--date",

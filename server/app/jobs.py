@@ -41,17 +41,20 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app import leaderboard, models, scraper, strands, wordle
+from app import leaderboard, models, scraper, strands, sudoku, wordle
 from app.config import DEFAULT_SCRAPE_RETRY_DELAYS, Settings
 from app.trails import daily as trails_daily
 
 logger = logging.getLogger(__name__)
 
-# The games the daily job scrapes, in order (registry order, D13).
+# The games the daily job scrapes, in order (registry order, D13). Sudoku
+# (card S1) has NO fallback generator — there is no theme bank to fall back
+# to — so its final failure is the single D8 alert naming the game.
 GAMES: tuple[tuple[str, Callable], ...] = (
     ("connections", scraper.scrape_date),
     ("wordle", wordle.scrape_wordle_date),
     ("trails", strands.scrape_strands_date),
+    ("sudoku", sudoku.scrape_sudoku_date),
 )
 
 

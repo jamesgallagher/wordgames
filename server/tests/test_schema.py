@@ -167,3 +167,106 @@ async def test_game_columns_exist(engine):
     """W1a: ``game`` on leaderboard_entries (new unique constraint) and scrape_runs."""
     assert "game" in await _columns(engine, "leaderboard_entries")
     assert "game" in await _columns(engine, "scrape_runs")
+
+
+async def test_leaderboard_difficulty_column_and_sudoku_constraint(engine, session_factory):
+    """S2 (card S2): nullable ``difficulty`` on leaderboard_entries; the
+    unique constraint is (puzzle_date, game, player_id, difficulty) —
+    one Sudoku entry per completed difficulty, a second entry for the SAME
+    difficulty rejected. The S2 follow-up adds the partial unique index
+    ``ix_leaderboard_entries_null_dedup`` (WHERE difficulty IS NULL), which
+    gives the NULL-difficulty rows of the other games a DB-level dedup
+    backstop (tested in test_null_dedup_partial_index below); Sudoku rows
+    are untouched by it — SQLite treats NULLs as distinct inside the plain
+    unique constraint, which is exactly why the partial index exists.
+    leaderboard.submit's guard is KEPT as defense-in-depth."""
+    assert "difficulty" in await _columns(engine, "leaderboard_entries")
+
+    async with session_factory() as session:
+        session.add(
+            models.LeaderboardEntry(
+                puzzle_date="2026-12-11", game="sudoku", player_id="player-4",
+                name="Sam", stars=3, solved=True, seconds=300, difficulty="easy",
+            )
+        )
+        session.add(
+            models.LeaderboardEntry(
+                puzzle_date="2026-12-11", game="sudoku", player_id="player-4",
+                name="Sam", stars=5, solved=True, seconds=120, difficulty="hard",
+            )
+        )
+        await session.commit()  # different difficulties: allowed
+
+        session.add(
+            models.LeaderboardEntry(
+                puzzle_date="2026-12-11", game="sudoku", player_id="player-4",
+                name="Sam", stars=4, solved=True, seconds=200, difficulty="easy",
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.commit()  # same difficulty again: rejected
+
+
+async def test_null_dedup_partial_index(engine, session_factory):
+    """S2 follow-up: the partial unique index
+    ``ix_leaderboard_entries_null_dedup`` (WHERE difficulty IS NULL) rejects
+    a second NULL-difficulty row for the same (puzzle_date, game, player_id)
+    at the DB level — a raw insert that bypasses ``leaderboard.submit``
+    entirely. Sudoku rows (``difficulty`` set) are NOT covered by the
+    partial index: they stay governed by the widened table constraint."""
+    # The index exists on a fresh DB (create_all from the model metadata).
+    async with engine.connect() as conn:
+        def _indexes(sync_conn):
+            rows = sync_conn.exec_driver_sql(
+                "PRAGMA index_list(leaderboard_entries)"
+            ).fetchall()
+            # PRAGMA index_list columns: seq, name, unique, origin, partial
+            return {row[1]: (row[2], row[4]) for row in rows}
+
+        indexes = await conn.run_sync(_indexes)
+    assert "ix_leaderboard_entries_null_dedup" in indexes
+    unique, partial = indexes["ix_leaderboard_entries_null_dedup"]
+    assert unique == 1  # unique
+    assert partial == 1  # partial (WHERE difficulty IS NULL)
+
+    def _insert(sync_conn, date, game, player, difficulty):
+        diff_sql = "NULL" if difficulty is None else repr(difficulty)
+        sync_conn.exec_driver_sql(
+            "INSERT INTO leaderboard_entries "
+            "(puzzle_date, game, player_id, name, stars, solved, seconds, "
+            "created_at, difficulty) "
+            f"VALUES ('{date}', '{game}', '{player}', 'Alex', 4, 1, 95, "
+            "'2026-12-11 00:00:00', "
+            f"{diff_sql})"
+        )
+
+    async def _try_insert(date, game, player, difficulty):
+        async with engine.connect() as conn:
+            try:
+                await conn.run_sync(
+                    lambda sync_conn: _insert(sync_conn, date, game, player, difficulty)
+                )
+                await conn.commit()
+                return True
+            except IntegrityError:
+                return False
+
+    # First NULL-difficulty row: accepted.
+    assert await _try_insert("2026-12-11", "connections", "player-5", None)
+    # A second NULL-difficulty row for the SAME (date, game, player): the
+    # partial index rejects it at the DB level, bypassing submit() entirely.
+    assert not await _try_insert("2026-12-11", "connections", "player-5", None)
+    # Different games, dates or players: allowed (the index is per-column).
+    assert await _try_insert("2026-12-11", "wordle", "player-5", None)
+    assert await _try_insert("2026-12-12", "connections", "player-5", None)
+    assert await _try_insert("2026-12-11", "connections", "player-6", None)
+
+    # Sudoku rows are NOT covered by the partial index: same difficulty is
+    # rejected by the widened table constraint, different difficulties allowed.
+    assert await _try_insert("2026-12-11", "sudoku", "player-5", "easy")
+    assert await _try_insert("2026-12-11", "sudoku", "player-5", "hard")
+    assert not await _try_insert("2026-12-11", "sudoku", "player-5", "easy")
+    # Two Sudoku rows with NULL difficulty WOULD be caught by the partial
+    # index too (it keys on difficulty IS NULL, not on game).
+    assert await _try_insert("2026-12-13", "sudoku", "player-5", None)
+    assert not await _try_insert("2026-12-13", "sudoku", "player-5", None)

@@ -10,8 +10,9 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from sqlalchemy import select
 
-from app import leaderboard
+from app import leaderboard, models
 from app.leaderboard import Row, ranked
 from app.main import create_app
 
@@ -301,3 +302,293 @@ async def test_unknown_game_is_422_even_on_a_closed_day(board_env):
     assert [(e["name"], e["stars"]) for e in wor["entries"]] == [("Alex", 5)]
     con = (await board_env.client.get("/api/leaderboard/today")).json()
     assert con["entries"] == []
+
+
+# --- Sudoku leaderboard: single board + difficulty (card S2) ---------------------
+
+
+def test_difficulty_tiebreaker_beats_time():
+    """S2 §0: at equal stars the harder level ranks above the easier,
+    'regardless how long they took'."""
+    rows = [
+        Row("Alex", 4, True, 100, ALEX, 1, "easy"),
+        Row("Sam", 4, True, 900, SAM, 2, "hard"),
+    ]
+    assert [e["name"] for e in ranked(rows)] == ["Sam", "Alex"]
+
+
+def test_stars_rank_above_difficulty():
+    """Stars stay the primary sort key: a 5★ easy beats a 4★ hard."""
+    rows = [
+        Row("Alex", 5, True, 900, ALEX, 1, "easy"),
+        Row("Sam", 4, True, 100, SAM, 2, "hard"),
+    ]
+    assert [e["name"] for e in ranked(rows)] == ["Alex", "Sam"]
+
+
+def test_difficulty_order_is_hard_medium_easy():
+    rows = [
+        Row("Riley", 4, True, 100, RILEY, 1, "easy"),
+        Row("Jordan", 4, True, 100, JORDAN, 2, "medium"),
+        Row("Sam", 4, True, 100, SAM, 3, "hard"),
+    ]
+    assert [e["name"] for e in ranked(rows)] == ["Sam", "Jordan", "Riley"]
+
+
+def test_sudoku_players_who_did_not_solve_come_last():
+    rows = [
+        Row("Sam", 4, True, 900, SAM, 1, "hard"),
+        Row("Jordan", 0, False, 100, JORDAN, 2, None),
+        Row("Alex", 1, True, 500, ALEX, 3, "easy"),
+    ]
+    assert [e["name"] for e in ranked(rows)] == ["Sam", "Alex", "Jordan"]
+
+
+def test_time_still_breaks_ties_within_a_difficulty():
+    rows = [
+        Row("Sam", 4, True, 300, SAM, 1, "medium"),
+        Row("Alex", 4, True, 120, ALEX, 2, "medium"),
+    ]
+    assert [e["name"] for e in ranked(rows)] == ["Alex", "Sam"]
+
+
+def test_insertion_order_is_the_final_tiebreak():
+    rows = [
+        Row("Sam", 4, True, 100, SAM, 2, "easy"),
+        Row("Alex", 4, True, 100, ALEX, 1, "easy"),
+    ]
+    assert [e["name"] for e in ranked(rows)] == ["Alex", "Sam"]
+
+
+def test_exact_ties_within_a_difficulty_share_a_rank():
+    rows = [
+        Row("Alex", 4, True, 100, ALEX, 1, "medium"),
+        Row("Sam", 4, True, 100, SAM, 2, "medium"),
+        Row("Jordan", 3, True, 100, JORDAN, 3, "hard"),
+    ]
+    assert [e["rank"] for e in ranked(rows)] == [1, 1, 3]
+
+
+def test_same_stars_different_difficulty_do_not_share_a_rank():
+    """The harder entry strictly ranks above — they are not tied."""
+    rows = [
+        Row("Alex", 4, True, 300, ALEX, 1, "easy"),
+        Row("Sam", 4, True, 300, SAM, 2, "hard"),
+    ]
+    assert [e["rank"] for e in ranked(rows)] == [1, 2]
+
+
+def test_non_sudoku_rows_ignore_the_difficulty_tiebreaker():
+    """NULL difficulty (every non-Sudoku game): the sort is exactly the
+    pre-S2 key and the output tags difficulty as null."""
+    rows = [
+        Row("Sam", 4, True, 120, SAM, 1),
+        Row("Alex", 5, True, 300, ALEX, 2),
+        Row("Jordan", 0, False, 60, JORDAN, 3),
+    ]
+    entries = ranked(rows)
+    assert [e["name"] for e in entries] == ["Alex", "Sam", "Jordan"]
+    assert [e["difficulty"] for e in entries] == [None, None, None]
+
+
+async def test_sudoku_submit_records_difficulty_and_ranks_by_tiebreaker(board_env):
+    """ONE Sudoku board: easy and hard results of two players share it, and
+    at equal stars the harder difficulty ranks above the easier regardless
+    of time."""
+    await _post(board_env, game="sudoku", difficulty="easy", stars=4, seconds=300)
+    response = await _post(
+        board_env, player=SAM, name="Sam", game="sudoku", difficulty="hard",
+        stars=4, seconds=900,
+    )
+    assert response.status_code == 200
+    entries = response.json()["entries"]
+    assert [
+        (e["name"], e["difficulty"], e["stars"], e["seconds"]) for e in entries
+    ] == [
+        ("Sam", "hard", 4, 900),
+        ("Alex", "easy", 4, 300),
+    ]
+
+
+async def test_sudoku_same_difficulty_first_result_stands(board_env):
+    await _post(board_env, game="sudoku", difficulty="easy", stars=3, seconds=400)
+    again = await _post(board_env, game="sudoku", difficulty="easy", stars=5, seconds=10)
+    assert again.status_code == 200
+    entries = again.json()["entries"]
+    assert len(entries) == 1  # the repeat did not duplicate
+    assert (
+        entries[0]["stars"],
+        entries[0]["seconds"],
+        entries[0]["difficulty"],
+    ) == (3, 400, "easy")
+
+
+async def test_sudoku_each_difficulty_gets_its_own_entry(board_env):
+    for difficulty, stars, seconds in [("easy", 5, 300), ("medium", 4, 420), ("hard", 3, 600)]:
+        response = await _post(
+            board_env, game="sudoku", difficulty=difficulty, stars=stars, seconds=seconds
+        )
+        assert response.status_code == 200
+    board = (await board_env.client.get("/api/leaderboard/today?game=sudoku")).json()
+    assert len(board["entries"]) == 3  # up to 3 entries for ONE player-day
+    assert sorted(e["difficulty"] for e in board["entries"]) == ["easy", "hard", "medium"]
+    # Stars first: easy (5★) ranks above hard (3★) despite being easier.
+    assert [(e["difficulty"], e["stars"]) for e in board["entries"]] == [
+        ("easy", 5),
+        ("medium", 4),
+        ("hard", 3),
+    ]
+
+
+async def test_sudoku_board_is_isolated_from_other_games(board_env):
+    """D40: the Sudoku board is keyed by game — a Sudoku entry never lands on
+    (or pushes) the connections board, and vice versa."""
+    await _post(board_env, game="sudoku", difficulty="easy")
+    await _post(board_env)  # connections, no difficulty
+
+    sud = (await board_env.client.get("/api/leaderboard/today?game=sudoku")).json()
+    assert [(e["name"], e["difficulty"]) for e in sud["entries"]] == [("Alex", "easy")]
+
+    con = (await board_env.client.get("/api/leaderboard/today")).json()
+    assert [(e["name"], e["difficulty"]) for e in con["entries"]] == [("Alex", None)]
+
+
+async def test_difficulty_is_sudoku_only(board_env):
+    """A non-Sudoku result must NOT carry a difficulty (422), and a Sudoku
+    result MUST (422 when missing). Nothing is recorded for the refusals."""
+    assert (
+        await _post(board_env, game="wordle", difficulty="easy")
+    ).status_code == 422
+    assert (await _post(board_env, difficulty="easy")).status_code == 422  # default game
+    assert (await _post(board_env, game="sudoku")).status_code == 422  # missing difficulty
+    for game in ("connections", "wordle"):
+        assert (await board_env.client.get(f"/api/leaderboard/today?game={game}")).json()["entries"] == []
+    assert (
+        await board_env.client.get("/api/leaderboard/today?game=sudoku")
+    ).json()["entries"] == []
+
+
+async def test_invalid_difficulty_is_422(board_env):
+    assert (
+        await _post(board_env, game="sudoku", difficulty="extreme")
+    ).status_code == 422
+    assert (await _post(board_env, game="sudoku", difficulty="EASY")).status_code == 422
+    assert (await _post(board_env, game="sudoku", difficulty="")).status_code == 422
+    assert (
+        await board_env.client.get("/api/leaderboard/today?game=sudoku")
+    ).json()["entries"] == []
+
+
+async def test_difficulty_validation_precedes_the_closed_day(board_env):
+    """Class test (W1b review cycle 2, finding 1): validation runs BEFORE the
+    state checks — a stale day may never mask a bad difficulty with a 409."""
+    # Closed (stale) day + invalid difficulty → 422, not 409.
+    assert (
+        await _post(board_env, day="2026-12-08", game="sudoku", difficulty="extreme")
+    ).status_code == 422
+    # Closed (stale) day + MISSING sudoku difficulty → 422 as well: the
+    # must-carry-a-difficulty check runs BEFORE the closed-day 409 too.
+    assert (
+        await _post(board_env, day="2026-12-08", game="sudoku")
+    ).status_code == 422
+    # Future day + difficulty on the wrong game → 422 as well.
+    assert (
+        await _post(board_env, day="2026-12-10", game="wordle", difficulty="easy")
+    ).status_code == 422
+    # Closed day + VALID sudoku difficulty still → 409 (the day-closed state stands).
+    assert (
+        await _post(board_env, day="2026-12-08", game="sudoku", difficulty="easy")
+    ).status_code == 409
+    # Current day + valid difficulty accepted; current day + bad difficulty → 422.
+    assert (
+        await _post(board_env, game="sudoku", difficulty="hard")
+    ).status_code == 200
+    assert (
+        await _post(board_env, game="sudoku", difficulty="nope")
+    ).status_code == 422
+
+
+async def test_sudoku_only_the_current_day_accepts_results(board_env):
+    assert (
+        await _post(board_env, day="2026-12-08", game="sudoku", difficulty="easy")
+    ).status_code == 409
+    assert (
+        await _post(board_env, day="2026-12-10", game="sudoku", difficulty="easy")
+    ).status_code == 409
+    assert (
+        await _post(board_env, day="2026-12-09", game="sudoku", difficulty="easy")
+    ).status_code == 200
+
+
+async def test_sudoku_submit_one_row_per_difficulty(session_factory):
+    """The dup-check for Sudoku is keyed on (date, game, player, difficulty):
+    easy + hard each get an entry; a repeat easy is ignored (first stands)."""
+    async with session_factory() as session:
+        await leaderboard.submit(
+            session, "2026-12-09", "sudoku", ALEX, "Alex", 4, True, 300, "easy"
+        )
+        await leaderboard.submit(
+            session, "2026-12-09", "sudoku", ALEX, "Alex", 5, True, 60, "hard"
+        )
+        # Repeat easy with a better result: first result stands.
+        await leaderboard.submit(
+            session, "2026-12-09", "sudoku", ALEX, "Alex", 5, True, 10, "easy"
+        )
+        rows = (
+            await session.execute(select(models.LeaderboardEntry))
+        ).scalars().all()
+
+    assert len(rows) == 2
+    easy = next(r for r in rows if r.difficulty == "easy")
+    hard = next(r for r in rows if r.difficulty == "hard")
+    assert (easy.stars, easy.seconds) == (4, 300)
+    assert (hard.stars, hard.seconds) == (5, 60)
+    assert all(r.game == "sudoku" for r in rows)
+
+
+async def test_non_sudoku_stays_one_row_per_player_day(session_factory):
+    """Non-Sudoku games stay at exactly one result per (player, day, game):
+    their rows carry ``difficulty`` NULL, so difficulty is NOT part of their
+    entry key — Sudoku's is (one row per (player, day, game, difficulty), see
+    test_sudoku_submit_one_row_per_difficulty above). leaderboard.submit's
+    application-level guard (no difficulty filter when difficulty is None) is
+    what rejects the repeat here — it is KEPT as defense-in-depth. The S2
+    follow-up's partial unique index (``ix_leaderboard_entries_null_dedup``,
+    WHERE difficulty IS NULL) is the DB-level backstop for the same
+    invariant (tested in test_schema.py / test_migration.py): SQLite treats
+    NULLs as DISTINCT inside a plain unique constraint, so the widened S2
+    constraint alone cannot deduplicate these rows."""
+    async with session_factory() as session:
+        await leaderboard.submit(
+            session, "2026-12-09", "wordle", ALEX, "Alex", 3, True, 400
+        )
+        # Repeat: the guard (no difficulty filter) matches the existing row.
+        await leaderboard.submit(
+            session, "2026-12-09", "wordle", ALEX, "Alex", 5, True, 10
+        )
+        rows = (
+            await session.execute(select(models.LeaderboardEntry))
+        ).scalars().all()
+
+    assert len(rows) == 1
+    assert rows[0].game == "wordle"
+    assert rows[0].difficulty is None
+    assert (rows[0].stars, rows[0].seconds) == (3, 400)
+
+
+async def test_sudoku_and_other_games_coexist_for_one_player(session_factory):
+    """A player's Sudoku entries and their other-game entries never collide:
+    the guard is per (date, game[, difficulty])."""
+    async with session_factory() as session:
+        await leaderboard.submit(
+            session, "2026-12-09", "sudoku", ALEX, "Alex", 4, True, 300, "easy"
+        )
+        await leaderboard.submit(
+            session, "2026-12-09", "connections", ALEX, "Alex", 5, True, 300
+        )
+        rows = (
+            await session.execute(select(models.LeaderboardEntry))
+        ).scalars().all()
+
+    assert len(rows) == 2
+    assert {(r.game, r.difficulty) for r in rows} == {("sudoku", "easy"), ("connections", None)}

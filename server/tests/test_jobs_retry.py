@@ -3,16 +3,18 @@
 The "fake scraper" is the HTTP boundary: an ``httpx.MockTransport`` that
 serves the recorded Stage A2 Connections fixtures AND the recorded Wordle
 fixtures (svc JSON + Wordle Review) AND the recorded Strands fixtures (svc
-JSON + Sidekick article) — so the *real* ``scraper.scrape_date``,
-``wordle.scrape_wordle_date`` and ``strands.scrape_strands_date`` run against
+JSON + Sidekick article) AND the recorded Sudoku page (S1) — so the *real*
+``scraper.scrape_date``, ``wordle.scrape_wordle_date``,
+``strands.scrape_strands_date`` and ``sudoku.scrape_sudoku_date`` run against
 the *real* temp SQLite from conftest. Sleep and the mail sender are injected
 seams; nothing of ours is mocked (AGENTS.md test rules). No live network.
 
-``run_daily_scrape`` scrapes ALL THREE games for one Melbourne date and
-returns a per-game summary dict ``{"connections": ..., "wordle": ...,
-"trails": ...}`` with a ``ScrapeRun`` row per game. S2 (D43 §6): on trails
-final failure the day is generated from the theme bank (fallback) and the
-outcome folds into the ONE trails alert.
+``run_daily_scrape`` scrapes ALL FOUR games (Connections, Wordle, Trails,
+S1: Sudoku) for one Melbourne date and returns a per-game summary dict
+``{"connections": ..., "wordle": ..., "trails": ..., "sudoku": ...}`` with a
+``ScrapeRun`` row per game. S2 (D43 §6): on trails final failure the day is
+generated from the theme bank (fallback) and the outcome folds into the ONE
+trails alert. Sudoku has NO fallback — its final failure is its single alert.
 """
 
 import json
@@ -23,7 +25,7 @@ import httpx
 from sqlalchemy import func, select
 
 from app import http as http_module
-from app import models, scraper, strands, wordle
+from app import models, scraper, strands, sudoku, wordle
 from app.jobs import run_daily_scrape
 from app.trails import daily
 
@@ -61,6 +63,24 @@ def _strands_payload() -> bytes:
     return json.dumps(payload).encode("utf-8")
 
 
+def sudoku_html_for(print_date: str) -> bytes:
+    """The recorded Sudoku page (``sudoku-2026-12-21.html``) with every
+    difficulty's ``print_date`` repinned to *print_date* — the recorded page
+    is for 2026-12-21, and the scrape must see a print date it may accept
+    (D or D−1 for the job's puzzle date). The puzzle data is unchanged."""
+    data = sudoku.parse_game_data(
+        (FIXTURES / "sudoku-2026-12-21.html").read_text(encoding="utf-8")
+    )
+    for difficulty in sudoku.DIFFICULTIES:
+        data[difficulty]["print_date"] = print_date
+    html = (
+        '<!doctype html><html><body><script type="text/javascript">'
+        f"window.gameData = {json.dumps(data)};"
+        "</script></body></html>"
+    )
+    return html.encode("utf-8")
+
+
 def _recorded_routes() -> dict[str, bytes]:
     puzzle_bytes = (FIXTURES / "connections-2026-12-09.json").read_bytes()
     companion_bytes = (FIXTURES / "companion-2026-12-09.html").read_bytes()
@@ -80,6 +100,9 @@ def _recorded_routes() -> dict[str, bytes]:
         wordle_artwork_url: FAKE_IMAGE,
         strands.strands_puzzle_url(PUZZLE_DATE): _strands_payload(),
         strands.sidekick_url(strands.puzzle_number(PUZZLE_DATE), PUZZLE_DATE): sidekick_bytes,
+        # S1: the Sudoku page for the job's date (print_date repinned; the
+        # page URL carries no date, so this route serves every request).
+        sudoku.sudoku_page_url(): sudoku_html_for(PUZZLE_DATE.isoformat()),
     }
 
 
@@ -88,12 +111,13 @@ def _client(
     fail_connection_attempts: int = 0,
     fail_wordle_attempts: int = 0,
     fail_trails_attempts: int = 0,
+    fail_sudoku_attempts: int = 0,
     strands_payload: bytes | None = None,
 ) -> tuple[httpx.AsyncClient, list[str]]:
     """Client whose per-game first fetches fail with 500 for the given
     number of requests, then serve the recorded fixtures. The Connections
-    puzzle fetch, the Wordle svc fetch and the Strands svc fetch are the
-    games' entry points."""
+    puzzle fetch, the Wordle svc fetch, the Strands svc fetch and the
+    Sudoku page fetch are the games' entry points."""
     routes = _recorded_routes()
     if strands_payload is not None:
         routes[strands.strands_puzzle_url(PUZZLE_DATE)] = strands_payload
@@ -103,6 +127,7 @@ def _client(
         wordle.wordle_review_url(WORDLE_REVIEW_NUMBER, PUZZLE_DATE),
     }
     strands_entry_url = strands.strands_puzzle_url(PUZZLE_DATE)
+    sudoku_entry_url = sudoku.sudoku_page_url()
     requested: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -120,6 +145,8 @@ def _client(
         if url in wordle_entry_urls and requested.count(url) <= fail_wordle_attempts:
             return httpx.Response(500, content=b"server error")
         if url == strands_entry_url and requested.count(url) <= fail_trails_attempts:
+            return httpx.Response(500, content=b"server error")
+        if url == sudoku_entry_url and requested.count(url) <= fail_sudoku_attempts:
             return httpx.Response(500, content=b"server error")
         return httpx.Response(200, content=body)
 
@@ -176,22 +203,24 @@ async def test_retry_then_success_logs_scrape_run_and_delays(session_factory, ma
         sleep=fake_sleep,
     )
 
-    # Per-game summary: all three games succeeded (Wordle/Trails never needed
-    # a retry).
-    assert set(results) == {"connections", "wordle", "trails"}
+    # Per-game summary: all four games succeeded (Wordle/Trails/Sudoku never
+    # needed a retry).
+    assert set(results) == {"connections", "wordle", "trails", "sudoku"}
     assert results["connections"] is not None and results["connections"].date == PUZZLE_DATE
     assert results["wordle"] is not None and results["wordle"].date == PUZZLE_DATE
     assert results["trails"] is not None
+    assert results["sudoku"] is not None and results["sudoku"].date == PUZZLE_DATE
     # Two failed Connections attempts (sleeps 60 s, 120 s), third succeeds.
     assert recorded_delays == [60, 120]
     assert alerts.alerts == []
 
     # One ScrapeRun row PER GAME, each with its own game.
     runs = await _scrape_runs(session_factory)
-    assert len(runs) == 3
+    assert len(runs) == 4
     connections_run = await _run_for(session_factory, "connections")
     wordle_run = await _run_for(session_factory, "wordle")
     trails_run = await _run_for(session_factory, "trails")
+    sudoku_run = await _run_for(session_factory, "sudoku")
     assert connections_run.puzzle_date == "2026-12-09"
     assert connections_run.status == "success"
     assert connections_run.attempts == 3
@@ -204,11 +233,15 @@ async def test_retry_then_success_logs_scrape_run_and_delays(session_factory, ma
     assert trails_run.status == "success"
     assert trails_run.attempts == 1
     assert trails_run.error is None
+    assert sudoku_run.puzzle_date == "2026-12-09"
+    assert sudoku_run.status == "success"
+    assert sudoku_run.attempts == 1
+    assert sudoku_run.error is None
     for run in runs:
         assert run.started_at is not None and run.finished_at is not None
         assert run.finished_at >= run.started_at
 
-    # All three games really persisted their puzzle (real SQLite).
+    # All four games really persisted their puzzle (real SQLite).
     async with session_factory() as session:
         puzzle = (await session.execute(select(models.Puzzle))).scalar_one()
         assert puzzle.print_date == "2026-12-09"
@@ -221,6 +254,11 @@ async def test_retry_then_success_logs_scrape_run_and_delays(session_factory, ma
         assert trails_row.source == "nyt"
         assert trails_row.number == strands.puzzle_number(PUZZLE_DATE)
         assert trails_row.artwork_path is not None  # Sidekick artwork downloaded
+        sudoku_rows = (
+            await session.execute(select(models.SudokuPuzzle))
+        ).scalars().all()
+        assert {row.difficulty for row in sudoku_rows} == set(sudoku.DIFFICULTIES)
+        assert all(row.puzzle_date == "2026-12-09" for row in sudoku_rows)
 
 
 async def test_final_failure_logs_scrape_run_and_sends_one_alert_per_game(
@@ -248,17 +286,19 @@ async def test_final_failure_logs_scrape_run_and_sends_one_alert_per_game(
         sleep=fake_sleep,
     )
 
-    # Per-game summary: Connections and Wordle failed; Trails succeeded (its
-    # fixture routes are served, so no trails fallback/alert here).
+    # Per-game summary: Connections and Wordle failed; Trails and Sudoku
+    # succeeded (their fixture routes are served, so no trails fallback and
+    # no sudoku alert here).
     assert results["connections"] is None
     assert results["wordle"] is None
     assert results["trails"] is not None
+    assert results["sudoku"] is not None
     # Each game retried independently: backoff after each of the first 4
     # failures, no sleep after the last — twice (once per game).
     assert recorded_delays == [60, 120, 300, 600] * 2
 
     runs = await _scrape_runs(session_factory)
-    assert len(runs) == 3
+    assert len(runs) == 4
     for game in ("connections", "wordle"):
         run = await _run_for(session_factory, game)
         assert run.status == "failed"
@@ -267,9 +307,12 @@ async def test_final_failure_logs_scrape_run_and_sends_one_alert_per_game(
         assert run.started_at is not None and run.finished_at is not None
     trails_run = await _run_for(session_factory, "trails")
     assert trails_run.status == "success"
+    sudoku_run = await _run_for(session_factory, "sudoku")
+    assert sudoku_run.status == "success"
 
     # Exactly one alert PER GAME, each naming its game, to ADMIN_EMAIL.
-    # Trails succeeded, so its alert (and the low-bank signal) stay silent.
+    # Trails and Sudoku succeeded, so their alerts (and the low-bank signal)
+    # stay silent.
     assert len(alerts.alerts) == 2
     subjects = {subject for _, subject, _ in alerts.alerts}
     assert len(subjects) == 2
@@ -277,10 +320,12 @@ async def test_final_failure_logs_scrape_run_and_sends_one_alert_per_game(
         assert to == "admin@example.com"
         assert "2026-12-09" in subject
         assert ("connections" in subject) != ("wordle" in subject)
+        assert "sudoku" not in subject
+        assert "trails" not in subject
         assert "500" in text
 
     # No puzzle data written by the FAILED runs (trails' scraped board is the
-    # only TrailsPuzzle row).
+    # only TrailsPuzzle row; sudoku succeeded, so its three rows stand).
     async with session_factory() as session:
         for model in (
             models.Puzzle, models.Category, models.Word, models.HintWord,
@@ -292,6 +337,10 @@ async def test_final_failure_logs_scrape_run_and_sends_one_alert_per_game(
             await session.execute(select(func.count()).select_from(models.TrailsPuzzle))
         ).scalar_one()
         assert trails_count == 1
+        sudoku_count = (
+            await session.execute(select(func.count()).select_from(models.SudokuPuzzle))
+        ).scalar_one()
+        assert sudoku_count == 3
 
     # No stray database file outside the temp one (cwd is server/ under pytest).
     assert not Path("wordgames.db").exists()
@@ -412,7 +461,7 @@ async def test_scheduled_run_wipes_older_leaderboard_days_across_games_once(
     results = await run_daily_scrape(
         session_factory, client, alerts, settings, clock=clock, sleep=no_sleep
     )
-    assert set(results) == {"connections", "wordle", "trails"}
+    assert set(results) == {"connections", "wordle", "trails", "sudoku"}
     assert all(result is not None for result in results.values())
 
     async with session_factory() as session:
@@ -447,11 +496,12 @@ async def test_alert_failure_does_not_raise(session_factory, make_settings, tmp_
     assert results["trails"] is not None
 
     runs = await _scrape_runs(session_factory)
-    assert len(runs) == 3
+    assert len(runs) == 4
     for game in ("connections", "wordle"):
         run = await _run_for(session_factory, game)
         assert run.status == "failed"
     assert (await _run_for(session_factory, "trails")).status == "success"
+    assert (await _run_for(session_factory, "sudoku")).status == "success"
 
 
 # --- S2 (D43 §6): trails fallback on final failure -------------------------------
