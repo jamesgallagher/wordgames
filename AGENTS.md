@@ -148,7 +148,7 @@ Read this first. Keep the decision log and stage checklist current as work lands
 - [x] Sudoku `RefreshTask` wiring (D7 periodic background refresh) — **done** (PASS; 810 tests; `RefreshTaskTest` 27/0)
 - [x] Sudoku UI polish (leaderboard chip spacing, star-outline contrast, ended-screen above the fold) + engine/test polish batch (undo-step class fix, clock-fold clamp, test additions, stale-comment sweep) — **done** (both PASS; 812 then 816 tests)
 - [x] Sudoku registry flip (`available: True`, `REGISTRY_VERSION` stays 5) — **done** (PASS; 698/24)
-- [x] Sudoku release prep — version 0.5.0 / versionCode 14, `server/README.md` staleness fixed, final emulator smoke pass on the 0.5.0 APK (Sudoku tile playable, version footer, full flow, logcat clean) — **done** (smoke PASS; release-prep review gate + commit pending)
+- [x] Sudoku release prep — version 0.5.0 / versionCode 14, `server/README.md` staleness fixed, final emulator smoke pass on the 0.5.0 APK (Sudoku tile playable, version footer, full flow, logcat clean) — **done** (smoke PASS; release-prep review gate PASS; committed + pushed on `feature/sudoku` — merge/deploy/APK publish are the user's steps)
 
 ## ScreenTime reference project (`C:\Users\dev\OpenCode\Testing\ScreenTime`) — read-only pattern source
 

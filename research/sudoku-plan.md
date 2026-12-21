@@ -371,8 +371,11 @@ git-ignored `.env` / Unraid env vars. Do not bypass the pre-push privacy hook.
   expected (D56); full flow — star crack 5→4, NYT hint order, free hint, give-up → Whomp (stars
   visible, button above fold) → leaderboard (37 px chip gap, "(you)" row, **0 POSTs on give-up**);
   Connections shared-StarRow spot-check; D30 survives process death; logcat 0 FATAL/0 Room; tree
-  clean of scaffolding). Remaining: release-prep review gate → commit on a `feature/sudoku` branch
-  (privacy hook on push; merge/deploy/APK publish remain the user's steps per the D37 precedent).
+  clean of scaffolding). Release-prep review gate — **PASS** (reviewer re-ran both suites:
+  server 698/24, android 816/0/1; D60 cross-checked against code + plan; privacy scan 0 findings;
+  tree commit-ready). **Committed on `feature/sudoku`** (4 commits: docs, server, android,
+  Release 0.5.0) and **pushed** (pre-push privacy hook: 0 findings). Merge to main, deploy, and
+  APK publish remain the user's steps per the D37 precedent.
 
 ## 13. A1 review — PASS (2026-12-21)
 
