@@ -104,6 +104,8 @@ class WordleViewModelTest {
             db.trailsPuzzleDao(),
             db.trailsHintDao(),
             db.trailsGameStateDao(),
+            db.sudokuPuzzleDao(),
+            db.sudokuGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             clock,
         )

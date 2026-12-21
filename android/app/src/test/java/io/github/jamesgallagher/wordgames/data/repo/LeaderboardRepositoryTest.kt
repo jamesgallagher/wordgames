@@ -7,6 +7,7 @@ import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardEntryResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.domain.AppClock
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
@@ -62,6 +63,8 @@ class LeaderboardRepositoryTest {
         db.trailsPuzzleDao(),
         db.trailsHintDao(),
         db.trailsGameStateDao(),
+        db.sudokuPuzzleDao(),
+        db.sudokuGameStateDao(),
         FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
         clock,
         dayRollHour = { rollHour },
@@ -97,6 +100,29 @@ class LeaderboardRepositoryTest {
         assertEquals(listOf("Alex", "Sam"), board.entries.map { it.name })
         assertTrue(board.entries[0].isYou)
         assertEquals(listOf<String?>("player-alex-0001"), api.leaderboardPlayers)
+    }
+
+    @Test
+    fun `the sudoku board entries carry their difficulty and other boards do not`() = runBlocking {
+        // S2 server: the Sudoku board tags each entry with the difficulty it
+        // was played on; every other game's rows carry no difficulty (A4).
+        api.leaderboardResponse = LeaderboardResponse(
+            date = "2026-12-09",
+            entries = listOf(
+                LeaderboardEntryResponse(
+                    rank = 1, name = "Alex", stars = 4, solved = true, seconds = 300,
+                    difficulty = "hard", isYou = true,
+                ),
+                LeaderboardEntryResponse(rank = 2, name = "Sam", stars = 5, solved = true, seconds = 200),
+            ),
+        )
+        val result = repo(FixedAppClock(Instant.parse("2026-12-08T23:00:00Z")))
+            .loadLeaderboard("player-alex-0001", GAME_KEY_SUDOKU)
+        val board = (result as LeaderboardLoad.Loaded).board
+        assertEquals("hard", board.entries[0].difficulty)
+        assertNull(board.entries[1].difficulty)
+        // The read itself is game-keyed (D40): the sudoku board is asked for.
+        assertEquals(listOf<String?>("sudoku"), api.leaderboardGames)
     }
 
     @Test

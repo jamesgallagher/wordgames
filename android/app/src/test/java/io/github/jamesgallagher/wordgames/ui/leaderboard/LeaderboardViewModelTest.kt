@@ -6,16 +6,22 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
+import io.github.jamesgallagher.wordgames.data.repo.SudokuPuzzlesLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
+import io.github.jamesgallagher.wordgames.domain.game.SudokuGame
+import io.github.jamesgallagher.wordgames.domain.game.SudokuPuzzle
 import io.github.jamesgallagher.wordgames.domain.game.WordleGameState
 import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
 import io.github.jamesgallagher.wordgames.testing.FixedAppClock
 import io.github.jamesgallagher.wordgames.testing.MainDispatcherRule
+import io.github.jamesgallagher.wordgames.testing.TestFixtures
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -87,6 +93,8 @@ class LeaderboardViewModelTest {
             db.trailsPuzzleDao(),
             db.trailsHintDao(),
             db.trailsGameStateDao(),
+            db.sudokuPuzzleDao(),
+            db.sudokuGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             clock,
         )
@@ -208,6 +216,75 @@ class LeaderboardViewModelTest {
             assertEquals(GAME_KEY_WORDLE, api.leaderboardGames.last())
             assertTrue(api.submissions.isEmpty())
         }
+
+    // ------------------------------------------------------------------
+    // A4 / D40: the Sudoku board — one board, entries tagged by difficulty
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `the sudoku board reads with the sudoku game key on the current day`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel(GAME_KEY_SUDOKU)
+            vm.load()
+            assertTrue(vm.awaitSettled() is LeaderboardUiState.Loaded)
+            // D40/D35: the read carries the sudoku key, and
+            // /api/leaderboard/today only serves the current puzzle day.
+            assertEquals(listOf<String?>(GAME_KEY_SUDOKU), api.leaderboardGames)
+            assertEquals(listOf<String?>("player-alex-0001"), api.leaderboardPlayers)
+            // Nothing finished → nothing submitted.
+            assertTrue(api.submissions.isEmpty())
+        }
+
+    @Test
+    fun `the sudoku board sends every finished difficulty's result on load`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            // Seed two finished Sudoku games (easy + medium) through the real
+            // engine, codec and Room. The board's load does not know which
+            // difficulties were played — the repository's scan sends them,
+            // each as its own entry on the one sudoku board (plan §0, S2).
+            api.sudokuResponse = TestFixtures.sudoku()
+            assertTrue(repository.loadTodaySudokuPuzzles() is SudokuPuzzlesLoad.Found)
+            val day = TestFixtures.sudoku().toDomain()
+            saveWon("easy", day.puzzles.getValue("easy"), 299_000)
+            saveWon("medium", day.puzzles.getValue("medium"), 480_000)
+
+            val vm = viewModel(GAME_KEY_SUDOKU)
+            vm.load()
+            assertTrue(vm.awaitSettled() is LeaderboardUiState.Loaded)
+            assertEquals(GAME_KEY_SUDOKU, api.leaderboardGames.last())
+
+            awaitSubmissions(2)
+            assertEquals(2, api.submissions.size)
+            api.submissions.forEach { (date, sent) ->
+                assertEquals(melbourneToday, date) // current day only
+                assertEquals(GAME_KEY_SUDOKU, sent.game)
+                assertEquals("player-alex-0001", sent.playerId)
+                assertEquals("Alex", sent.name)
+                assertTrue(sent.solved)
+            }
+            val easy = api.submissions.first { it.second.difficulty == "easy" }.second
+            val medium = api.submissions.first { it.second.difficulty == "medium" }.second
+            assertEquals(5, easy.stars) // ≤5 min, no menu
+            assertEquals(299, easy.seconds)
+            assertEquals(3, medium.stars) // 8 min → band 3
+            assertEquals(480, medium.seconds)
+        }
+
+    /** Solve a Sudoku puzzle with the real engine and save the finished row. */
+    private suspend fun saveWon(difficulty: String, puzzle: SudokuPuzzle, elapsedMs: Long) {
+        var now = 0L
+        val engine = SudokuGame(puzzle) { now }
+        engine.startClock()
+        now += elapsedMs
+        puzzle.givens.forEachIndexed { cell, digit ->
+            if (digit == 0) {
+                engine.select(cell)
+                engine.enterDigit(puzzle.solution[cell])
+            }
+        }
+        assertEquals(GameOutcome.Won, engine.state.outcome)
+        repository.saveSudokuGame(melbourneToday, difficulty, engine.state)
+    }
 
     private companion object {
         /**

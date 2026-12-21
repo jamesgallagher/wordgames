@@ -202,6 +202,64 @@ data class TrailsGameStateEntity(
     val savedAt: Long,
 )
 
+// ---------------------------------------------------------------------------
+// Sudoku tables (A1 migration 4→5). Same discipline as the Wordle/Trails
+// tables: Sudoku gets its own tables so the fourth game coexists on the same
+// Melbourne puzzle date without touching any shipped table. Unlike the sibling
+// games (one puzzle per date), a Sudoku day carries three puzzles
+// (easy/medium/hard, plan §4.3), so the cache table is keyed by the
+// (puzzleDate, difficulty) pair and stores the puzzle content as JSON columns
+// (plan §4.2's row shape); the in-progress game-state table is keyed by the
+// same pair (D30 — each difficulty is its own game, so each keeps its own
+// row). The game-state payload column is generic opaque JSON — the Sudoku
+// state codec ([io.github.jamesgallagher.wordgames.data.repo.SudokuGameStateCodec])
+// defines what goes inside it.
+// ---------------------------------------------------------------------------
+
+/**
+ * One cached Sudoku puzzle, keyed by the (Melbourne date, difficulty) pair.
+ * The day's payload (``GET /api/sudoku/{date}``) carries all three
+ * difficulties; the repository writes one row per difficulty.
+ * [givensJson]/[solutionJson]/[hintsJson] are JSON arrays — the 81 board
+ * digits (0 = blank given), the 81 solution digits and NYT's reveal order
+ * (the blank-cell indices, plan §1); [nytId]/[version] are the NYT puzzle
+ * identity (plan §4.2). [fetchedAt] is epoch millis from the injected clock
+ * (freshness indicator).
+ */
+@Entity(tableName = "sudoku_puzzles", primaryKeys = ["puzzleDate", "difficulty"])
+data class SudokuPuzzleEntity(
+    val puzzleDate: String,
+    /** easy | medium | hard. */
+    val difficulty: String,
+    /** JSON array of the 81 givens (0 = blank). */
+    val givensJson: String,
+    /** JSON array of the 81 solution digits. */
+    val solutionJson: String,
+    /** JSON array of NYT's reveal order (blank-cell indices). */
+    val hintsJson: String,
+    /** NYT puzzle id; null when the payload omits it. */
+    val nytId: Int?,
+    /** NYT correction version. */
+    val version: Int,
+    val fetchedAt: Long,
+)
+
+/**
+ * Local user state (D30): the in-progress Sudoku game for one
+ * (Melbourne date, difficulty) pair — a day carries three puzzles, so each
+ * difficulty has its own row. [stateJson] is the
+ * [io.github.jamesgallagher.wordgames.data.repo.SavedSudokuGameState] JSON
+ * payload (defined by [io.github.jamesgallagher.wordgames.data.repo.SudokuGameStateCodec]);
+ * [savedAt] is epoch millis from the injected clock.
+ */
+@Entity(tableName = "sudoku_game_state", primaryKeys = ["puzzleDate", "difficulty"])
+data class SudokuGameStateEntity(
+    val puzzleDate: String,
+    val difficulty: String,
+    val stateJson: String,
+    val savedAt: Long,
+)
+
 @Dao
 interface GameDao {
 
@@ -385,6 +443,48 @@ interface TrailsGameStateDao {
     suspend fun upsert(entity: TrailsGameStateEntity): Long
 }
 
+@Dao
+interface SudokuPuzzleDao {
+
+    @Query("SELECT * FROM sudoku_puzzles WHERE puzzleDate = :date ORDER BY difficulty ASC")
+    suspend fun getByDate(date: String): List<SudokuPuzzleEntity>
+
+    @Query("SELECT COUNT(*) FROM sudoku_puzzles WHERE puzzleDate = :date")
+    suspend fun countByDate(date: String): Int
+
+    @Query("DELETE FROM sudoku_puzzles WHERE puzzleDate = :date")
+    suspend fun deleteByDate(date: String): Int
+
+    /** Re-fetching the same date overwrites the cached puzzles. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<SudokuPuzzleEntity>): List<Long>
+
+    /**
+     * A day's puzzles are fetched as one payload: the refresh replaces every
+     * row for the date in one transaction, so a difficulty the server stopped
+     * serving cannot linger in the cache (mirrors [GameDao.replaceAll]).
+     */
+    @Transaction
+    suspend fun replaceByDate(date: String, entities: List<SudokuPuzzleEntity>): List<Long> {
+        deleteByDate(date)
+        return upsertAll(entities)
+    }
+}
+
+@Dao
+interface SudokuGameStateDao {
+
+    @Query("SELECT * FROM sudoku_game_state WHERE puzzleDate = :date AND difficulty = :difficulty")
+    suspend fun getByDateAndDifficulty(date: String, difficulty: String): SudokuGameStateEntity?
+
+    @Query("SELECT COUNT(*) FROM sudoku_game_state")
+    suspend fun count(): Int
+
+    /** Saving progress for a (date, difficulty) overwrites the previous snapshot (A1). */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SudokuGameStateEntity): Long
+}
+
 /**
  * v1 → v2 (Stage B3): adds the hint payload cache, the hint reveal flags and
  * the in-progress game state (D30). Existing v1 rows are untouched — the
@@ -465,6 +565,35 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
+/**
+ * v4 → v5 (A1 — Sudoku app foundation): adds the two Sudoku tables (puzzle
+ * cache keyed by (date, difficulty), in-progress game state keyed by the same
+ * pair — D30). The shipped Connections/Wordle/Trails tables are **not**
+ * re-keyed or altered (D30 migration discipline) — Sudoku gets its own tables
+ * so the fourth game can coexist on the same Melbourne puzzle date. Existing
+ * v4 rows are untouched: the migration only creates new tables, so an upgraded
+ * install keeps its cached registry, puzzles, hints, reveals and game states.
+ *
+ * The SQL statements are exposed separately ([MIGRATION_4_5_STATEMENTS]) so
+ * the migration test can assert on the exact schema it applies; [migrate]
+ * runs the same statements through Room's real database handle. The puzzle
+ * cache stores the content as JSON columns (the per-difficulty payload shape
+ * of plan §4.2/§4.3); the game-state payload column is generic opaque JSON —
+ * the Sudoku state codec
+ * ([io.github.jamesgallagher.wordgames.data.repo.SudokuGameStateCodec])
+ * defines what goes inside it.
+ */
+val MIGRATION_4_5_STATEMENTS: List<String> = listOf(
+    "CREATE TABLE IF NOT EXISTS `sudoku_puzzles` (`puzzleDate` TEXT NOT NULL, `difficulty` TEXT NOT NULL, `givensJson` TEXT NOT NULL, `solutionJson` TEXT NOT NULL, `hintsJson` TEXT NOT NULL, `nytId` INTEGER, `version` INTEGER NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`puzzleDate`, `difficulty`))",
+    "CREATE TABLE IF NOT EXISTS `sudoku_game_state` (`puzzleDate` TEXT NOT NULL, `difficulty` TEXT NOT NULL, `stateJson` TEXT NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`puzzleDate`, `difficulty`))",
+)
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        MIGRATION_4_5_STATEMENTS.forEach { db.execSQL(it) }
+    }
+}
+
 @Database(
     entities = [
         GameEntity::class,
@@ -479,8 +608,10 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
         TrailsPuzzleEntity::class,
         TrailsHintEntity::class,
         TrailsGameStateEntity::class,
+        SudokuPuzzleEntity::class,
+        SudokuGameStateEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class WordGamesDatabase : RoomDatabase() {
@@ -496,6 +627,8 @@ abstract class WordGamesDatabase : RoomDatabase() {
     abstract fun trailsPuzzleDao(): TrailsPuzzleDao
     abstract fun trailsHintDao(): TrailsHintDao
     abstract fun trailsGameStateDao(): TrailsGameStateDao
+    abstract fun sudokuPuzzleDao(): SudokuPuzzleDao
+    abstract fun sudokuGameStateDao(): SudokuGameStateDao
 
     companion object {
         /**

@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.Composable
@@ -23,7 +24,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.jamesgallagher.wordgames.domain.Game
+import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
+import io.github.jamesgallagher.wordgames.testing.TestFixtures
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsControls
+import io.github.jamesgallagher.wordgames.ui.game.SudokuBoard
+import io.github.jamesgallagher.wordgames.ui.game.SudokuGameUiState
+import io.github.jamesgallagher.wordgames.ui.game.SudokuKeypad
 import io.github.jamesgallagher.wordgames.ui.game.WordleKeyboard
 import io.github.jamesgallagher.wordgames.ui.game.WordleColours
 import io.github.jamesgallagher.wordgames.ui.menu.GameButton
@@ -215,6 +221,54 @@ class NarrowLayoutTest {
             assertEquals(28, found.size)
             assertNotNull(found.find { it.text == "Enter" })
             found.forEach { assertWholeOnOneLine(it, "$width dp x$scale") }
+        }
+    }
+
+    @Test
+    fun `sudoku keypad keys keep whole labels at every phone width and text size`() {
+        for ((width, scale) in sizes) {
+            val found = labels(width, scale) {
+                Box(Modifier.padding(horizontal = 12.dp)) {
+                    SudokuKeypad(onDigit = {}, onErase = {})
+                }
+            }
+            // The locked 5×2 keypad: nine digits plus ✕ (erase).
+            assertEquals(10, found.size)
+            assertNotNull(found.find { it.text == "1" })
+            assertNotNull(found.find { it.text == "9" })
+            assertNotNull(found.find { it.text == "\u2715" })
+            found.forEach { assertWholeOnOneLine(it, "$width dp x$scale") }
+        }
+    }
+
+    @Test
+    fun `sudoku digits stay inside their cells at every phone width and text size`() {
+        val puzzle = TestFixtures.sudoku().toDomain().puzzles.getValue("easy")
+        for ((width, scale) in sizes) {
+            val found = labels(width, scale) {
+                Box(Modifier.padding(horizontal = 12.dp)) {
+                    SudokuBoard(
+                        game = SudokuGameUiState(
+                            date = puzzle.date,
+                            difficulty = puzzle.difficulty,
+                            difficultyOptions = listOf("easy", "medium", "hard"),
+                            digits = puzzle.givens,
+                            givens = puzzle.givens,
+                        ),
+                        onSelectCell = {},
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            assertEquals("$width dp x$scale: one label per given", puzzle.givens.count { it != 0 }, found.size)
+            found.forEach { label ->
+                assertEquals("$width dp x$scale: lines of ${label.text}", 1, label.layout.lineCount)
+                val needed = label.layout.getLineRight(0) - label.layout.getLineLeft(0)
+                assertTrue(
+                    "$width dp x$scale: ${label.text} needs $needed of ${label.bounds.width}",
+                    needed <= label.bounds.width + 1,
+                )
+            }
         }
     }
 }

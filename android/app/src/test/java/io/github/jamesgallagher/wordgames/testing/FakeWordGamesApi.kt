@@ -6,6 +6,7 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.SudokuResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
@@ -56,6 +57,14 @@ class FakeWordGamesApi : WordGamesApi {
     var trailsHintFailure: Exception? = null
     var trailsImageResponse: ResponseBody? = null
     var trailsImageFailure: Exception? = null
+
+    // -- Sudoku (A1): the same external-boundary seam as the other games.
+    // Sudoku has no artwork and no app-called hint endpoint (plan §1: hints
+    // are grid-based; the reveal order + solutions ship in the puzzle
+    // payload, D7), so the day's puzzles are the only boundary.
+    var sudokuResponse: SudokuResponse? = null
+    var sudokuFailure: Exception? = null
+    var sudokuCalls = 0
 
     var leaderboardResponse: LeaderboardResponse? = null
     var leaderboardFailure: Exception? = null
@@ -159,6 +168,18 @@ class FakeWordGamesApi : WordGamesApi {
         trailsImageCalls++
         trailsImageFailure?.let { throw it }
         return trailsImageResponse ?: error("FakeWordGamesApi: no trails image response configured")
+    }
+
+    override suspend fun sudokuPuzzleToday(): SudokuResponse {
+        sudokuCalls++
+        sudokuFailure?.let { throw it }
+        return sudokuResponse ?: error("FakeWordGamesApi: no sudoku response configured")
+    }
+
+    override suspend fun sudokuPuzzle(date: String): SudokuResponse {
+        sudokuCalls++
+        sudokuFailure?.let { throw it }
+        return sudokuResponse ?: error("FakeWordGamesApi: no sudoku response configured")
     }
 
     override suspend fun appVersion(): VersionResponse {

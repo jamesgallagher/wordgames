@@ -1,5 +1,7 @@
 package io.github.jamesgallagher.wordgames.domain
 
+import io.github.jamesgallagher.wordgames.domain.game.SudokuPuzzle
+
 /**
  * Domain models the UI and repositories work with. Deliberately separate from
  * the wire DTOs so the server-driven registry (D13) can evolve without the
@@ -126,4 +128,23 @@ data class ReleaseInfo(
     val file: String,
     val sha256: String,
     val sizeBytes: Long,
+)
+
+/**
+ * One day's Sudoku puzzles (``GET /api/sudoku/today`` / ``GET /api/sudoku/{date}``;
+ * plan §4.3, card A1). The server serves all three difficulties in one payload
+ * so the app can run the day offline (D7) and check/reveal/hint locally — the
+ * solution and the reveal order ship to the client (the spoiler gate is
+ * UI-level, D47). [difficultyOptions] is the server's list (easy, medium,
+ * hard — the difficulty picker's source); [puzzles] is keyed by difficulty and
+ * maps onto the ENGINE's play shape ([SudokuPuzzle], A2) — the engine is the
+ * consumer of the board, so there is no second domain shape (mirrors the
+ * Trails puzzle mapping).
+ */
+data class SudokuDay(
+    val date: String,
+    /** The difficulties the server serves, in the server's order. */
+    val difficultyOptions: List<String>,
+    /** One puzzle per difficulty the server served, keyed by difficulty. */
+    val puzzles: Map<String, SudokuPuzzle>,
 )

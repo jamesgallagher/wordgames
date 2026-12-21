@@ -7,6 +7,7 @@ import io.github.jamesgallagher.wordgames.data.artwork.FileArtworkCache
 import io.github.jamesgallagher.wordgames.data.db.MIGRATION_1_2
 import io.github.jamesgallagher.wordgames.data.db.MIGRATION_2_3
 import io.github.jamesgallagher.wordgames.data.db.MIGRATION_3_4
+import io.github.jamesgallagher.wordgames.data.db.MIGRATION_4_5
 import io.github.jamesgallagher.wordgames.data.db.WordGamesDatabase
 import io.github.jamesgallagher.wordgames.data.prefs.AppPreferences
 import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
@@ -67,7 +68,10 @@ class AppContainer(
             // state, hint reveals) — Connections tables untouched (D30 discipline).
             // v3 → v4 (T2): the three Trails tables (puzzle/hint caches, game
             // state) — Connections and Wordle tables untouched (D30 discipline).
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            // v4 → v5 (A1): the two Sudoku tables (puzzle cache keyed by
+            // (date, difficulty), in-progress game state keyed by the same
+            // pair) — every shipped table untouched (D30 discipline).
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             .build()
 
     /** Lazily created: DataStore allows one instance per file per JVM. */
@@ -103,6 +107,8 @@ class AppContainer(
         trailsPuzzleDao = database.trailsPuzzleDao(),
         trailsHintDao = database.trailsHintDao(),
         trailsGameStateDao = database.trailsGameStateDao(),
+        sudokuPuzzleDao = database.sudokuPuzzleDao(),
+        sudokuGameStateDao = database.sudokuGameStateDao(),
         artworkCache = artworkCache,
         clock = clock,
         dayRollHour = { preferences.dayRollHour() },

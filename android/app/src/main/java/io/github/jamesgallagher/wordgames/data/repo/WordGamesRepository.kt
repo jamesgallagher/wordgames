@@ -24,12 +24,17 @@ import io.github.jamesgallagher.wordgames.data.db.TrailsHintDao
 import io.github.jamesgallagher.wordgames.data.db.TrailsHintEntity
 import io.github.jamesgallagher.wordgames.data.db.TrailsPuzzleDao
 import io.github.jamesgallagher.wordgames.data.db.TrailsPuzzleEntity
+import io.github.jamesgallagher.wordgames.data.db.SudokuGameStateDao
+import io.github.jamesgallagher.wordgames.data.db.SudokuGameStateEntity
+import io.github.jamesgallagher.wordgames.data.db.SudokuPuzzleDao
+import io.github.jamesgallagher.wordgames.data.db.SudokuPuzzleEntity
 import io.github.jamesgallagher.wordgames.data.remote.WordGamesApi
 import io.github.jamesgallagher.wordgames.data.remote.dto.EndpointsResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.SudokuResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
@@ -38,6 +43,7 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.domain.AppClock
 import io.github.jamesgallagher.wordgames.domain.DEFAULT_DAY_ROLL_HOUR
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.Leaderboard
@@ -46,12 +52,16 @@ import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.Game
 import io.github.jamesgallagher.wordgames.domain.Hint
 import io.github.jamesgallagher.wordgames.domain.Puzzle
+import io.github.jamesgallagher.wordgames.domain.SudokuDay
 import io.github.jamesgallagher.wordgames.domain.TrailsHint
 import io.github.jamesgallagher.wordgames.domain.WordleHint
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGameState
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
+import io.github.jamesgallagher.wordgames.domain.game.SudokuGame
+import io.github.jamesgallagher.wordgames.domain.game.SudokuGameState
+import io.github.jamesgallagher.wordgames.domain.game.SudokuPuzzle
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
 import io.github.jamesgallagher.wordgames.domain.game.TrailsGameState
 import io.github.jamesgallagher.wordgames.domain.game.TrailsPuzzle
@@ -173,6 +183,22 @@ sealed interface TrailsHintLoad {
 }
 
 /**
+ * Outcome of a Sudoku puzzle load for one date (A1) — mirrors
+ * [WordlePuzzleLoad] exactly (offline-first; 404 is authoritative,
+ * 429/IOException keep the cache). [SudokuDay] carries the day's three
+ * puzzles (easy/medium/hard, plan §4.3) — one fetch covers the whole day.
+ */
+sealed interface SudokuPuzzlesLoad {
+    data class Found(val day: SudokuDay, val fromCache: Boolean) : SudokuPuzzlesLoad
+
+    /** Server answered 404: no Sudoku puzzles for that date have been scraped yet. */
+    data object NotFound : SudokuPuzzlesLoad
+
+    /** Network failed and nothing is cached for that date. */
+    data class Failed(val message: String) : SudokuPuzzlesLoad
+}
+
+/**
  * Offline-first repository (decision D7): every read tries the network first,
  * writes through to Room, and falls back to the cache on failure.
  *
@@ -195,6 +221,8 @@ class WordGamesRepository(
     private val trailsPuzzleDao: TrailsPuzzleDao,
     private val trailsHintDao: TrailsHintDao,
     private val trailsGameStateDao: TrailsGameStateDao,
+    private val sudokuPuzzleDao: SudokuPuzzleDao,
+    private val sudokuGameStateDao: SudokuGameStateDao,
     private val artworkCache: ArtworkCache,
     private val clock: AppClock,
     /** Hour the puzzle day starts (D35), as last reported by the server. */
@@ -221,6 +249,9 @@ class WordGamesRepository(
 
     /** Trails saves read the row they replace (T2), so they run one at a time, in order. */
     private val trailsGameLock = Mutex()
+
+    /** Sudoku saves read the row they replace (A1), keyed by (date, difficulty). */
+    private val sudokuGameLock = Mutex()
 
     /** Load the game registry: network first, cache fallback. */
     suspend fun loadGames(): GamesLoad {
@@ -646,6 +677,63 @@ class WordGamesRepository(
     }
 
     // ------------------------------------------------------------------
+    // Sudoku (A1): the day's three puzzles — mirroring the Wordle/Trails
+    // paths exactly: offline-first (network → write-through to Room → cache
+    // fallback); 404 → NotFound (authoritative); 429/IOException → keep
+    // serving cache, never crash. One fetch covers the whole day (the server
+    // serves easy/medium/hard together, plan §4.3), so the write-through
+    // replaces every row for the date in one transaction. There is no Sudoku
+    // artwork (plan §1: hints are grid-based, no companion article) — no image
+    // path — and the hint endpoint is not called by the app: the reveal order
+    // and the solutions ship in the payload so check/reveal/hint run offline
+    // (the spoiler gate is UI-level, D47).
+    // ------------------------------------------------------------------
+
+    /** Today's Sudoku puzzles; "today" is the **Melbourne** date from the clock. */
+    suspend fun loadTodaySudokuPuzzles(): SudokuPuzzlesLoad {
+        val today = today()
+        return fetchSudokuPuzzles(today) { api.sudokuPuzzleToday() }
+    }
+
+    /** Sudoku puzzles for an explicit ``YYYY-MM-DD``. */
+    suspend fun loadSudokuPuzzles(date: String): SudokuPuzzlesLoad =
+        fetchSudokuPuzzles(date) { api.sudokuPuzzle(date) }
+
+    private suspend fun fetchSudokuPuzzles(
+        date: String,
+        call: suspend () -> SudokuResponse,
+    ): SudokuPuzzlesLoad {
+        return try {
+            val response = call()
+            response.dayRollHour?.let { saveDayRollHour(it) }
+            sudokuPuzzleDao.replaceByDate(date, response.toEntities(clock.now().toEpochMilli()))
+            SudokuPuzzlesLoad.Found(response.toDomain(), fromCache = false)
+        } catch (e: HttpException) {
+            if (e.code() == HTTP_NOT_FOUND) {
+                // 404 is authoritative — the server has not scraped this date.
+                SudokuPuzzlesLoad.NotFound
+            } else {
+                // 429 and everything else: keep serving cache, do not crash.
+                cachedSudokuPuzzlesOr(date, e)
+            }
+        } catch (e: IOException) {
+            cachedSudokuPuzzlesOr(date, e)
+        }
+    }
+
+    private suspend fun cachedSudokuPuzzlesOr(date: String, cause: Exception): SudokuPuzzlesLoad {
+        val rows = sudokuPuzzleDao.getByDate(date)
+        if (rows.isEmpty()) {
+            return SudokuPuzzlesLoad.Failed(cause.message ?: "network error")
+        }
+        return try {
+            SudokuPuzzlesLoad.Found(rows.toDay(date), fromCache = true)
+        } catch (e: Exception) {
+            SudokuPuzzlesLoad.Failed("cached sudoku puzzles for $date could not be decoded")
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Local user state (D30): hint reveals + in-progress game, per date
     // ------------------------------------------------------------------
 
@@ -819,6 +907,59 @@ class WordGamesRepository(
     }
 
     // ------------------------------------------------------------------
+    // Sudoku local user state (A1 / D30): the in-progress Sudoku game, per
+    // (Melbourne date, difficulty) — a day carries three puzzles, so the row
+    // is keyed by the pair. Mirrors the Wordle/Trails saved-game pattern:
+    // opaque JSON payload in sudoku_game_state; the resultSubmitted flag is
+    // kept from the row being replaced so a finished game is sent to the
+    // leaderboard once (A4 submits per difficulty). The play clock is folded
+    // at save time (a running stretch joins the accumulated time; the start
+    // stamp is never persisted), so a restore can never count the time the
+    // app was away (D35).
+    // ------------------------------------------------------------------
+
+    /** The persisted in-progress Sudoku game for [date]/[difficulty], or null when none exists. */
+    suspend fun loadSudokuGame(date: String, difficulty: String): SavedSudokuGameState? {
+        val stored = sudokuGameStateDao.getByDateAndDifficulty(date, difficulty) ?: return null
+        return runCatching {
+            WordGamesJson.json.decodeFromString(SavedSudokuGameState.serializer(), stored.stateJson)
+        }.getOrNull()
+    }
+
+    /**
+     * Persists the Sudoku engine snapshot for [date]/[difficulty] (D30) with
+     * the play clock folded in (D35); whether the result already reached the
+     * leaderboard is kept from the row being replaced (mirrors
+     * [saveWordleGame]). Derived engine state (outcome/stars) is not stored —
+     * [SudokuGameState.toSaved] drops it and the engine re-derives it on
+     * restore (D39 pattern).
+     */
+    suspend fun saveSudokuGame(date: String, difficulty: String, state: SudokuGameState) {
+        sudokuGameLock.withLock {
+            val submitted = loadSudokuGame(date, difficulty)?.resultSubmitted ?: false
+            writeSavedSudoku(
+                date,
+                difficulty,
+                state.toSaved(clock.now().toEpochMilli()).copy(resultSubmitted = submitted),
+            )
+        }
+    }
+
+    private suspend fun writeSavedSudoku(date: String, difficulty: String, saved: SavedSudokuGameState) {
+        sudokuGameStateDao.upsert(
+            SudokuGameStateEntity(
+                puzzleDate = date,
+                difficulty = difficulty,
+                stateJson = WordGamesJson.json.encodeToString(
+                    SavedSudokuGameState.serializer(),
+                    saved,
+                ),
+                savedAt = clock.now().toEpochMilli(),
+            ),
+        )
+    }
+
+    // ------------------------------------------------------------------
     // Family Leaderboard (D35)
     // ------------------------------------------------------------------
 
@@ -837,11 +978,21 @@ class WordGamesRepository(
      * request carries `game = GAME_KEY_WORDLE`, so it lands on the Wordle board.
      * **Trails** (T5): the result is derived from the saved Trails state in
      * `trails_game_states` and the request carries `game = GAME_KEY_TRAILS`.
+     *
+     * **Sudoku** (A4): the saved row is keyed by (date, **difficulty**) — a day
+     * carries three puzzles and each completed difficulty is its own board
+     * entry (plan §0, S2). [difficulty] names the row to send; null (the
+     * leaderboard board's retry, which does not know which difficulties were
+     * played) scans the day's cached puzzles and sends every finished, unsent
+     * one — the server keeps one entry per (day, game, player, difficulty), so
+     * each difficulty is its own POST and the `resultSubmitted` flag still
+     * keeps each to once.
      */
     suspend fun submitResultIfNeeded(
         date: String,
         player: PlayerIdentity,
         game: String = GAME_KEY_CONNECTIONS,
+        difficulty: String? = null,
     ): LeaderboardLoad? =
         submitLock.withLock {
             when (game) {
@@ -875,6 +1026,8 @@ class WordGamesRepository(
                 GAME_KEY_WORDLE -> submitWordleResultLocked(date, player)
 
                 GAME_KEY_TRAILS -> submitTrailsResultLocked(date, player)
+
+                GAME_KEY_SUDOKU -> submitSudokuResultsLocked(date, player, difficulty)
 
                 // An unknown game key never reaches the server (it would 422):
                 // there is nothing to send until that game's codec lands.
@@ -973,6 +1126,100 @@ class WordGamesRepository(
             LeaderboardLoad.Failed(e.message ?: "server error")
         } catch (e: IOException) {
             LeaderboardLoad.Failed(e.message ?: "network error")
+        }
+    }
+
+    /**
+     * Sudoku leaderboard submit (A4 — closes the A1 dormant seam). A Sudoku day
+     * carries three puzzles, so the saved row is keyed by (date, **difficulty**)
+     * and each completed difficulty is its own board entry (plan §0, S2).
+     *
+     * [difficulty] null (the leaderboard board's retry — [LeaderboardViewModel]
+     * does not know which difficulties were played) scans the day's cached
+     * puzzles and sends every finished, unsent one; a non-null difficulty sends
+     * exactly that row. A failure on any difficulty marks the whole retry
+     * pending, so the board's "added when you're back online" line covers the
+     * lot; the per-row `resultSubmitted` flag still keeps each difficulty to
+     * one POST (D35).
+     */
+    private suspend fun submitSudokuResultsLocked(
+        date: String,
+        player: PlayerIdentity,
+        difficulty: String?,
+    ): LeaderboardLoad? {
+        val difficulties = difficulty?.let { listOf(it) }
+            ?: sudokuPuzzleDao.getByDate(date).map { it.difficulty }
+        var failed: LeaderboardLoad.Failed? = null
+        var loaded: LeaderboardLoad.Loaded? = null
+        for (key in difficulties) {
+            when (val result = submitSudokuResultLocked(date, player, key)) {
+                is LeaderboardLoad.Failed -> failed = result
+                is LeaderboardLoad.Loaded -> loaded = result
+                null -> Unit // nothing to send for this difficulty
+            }
+        }
+        return failed ?: loaded
+    }
+
+    /**
+     * One Sudoku difficulty's submit, mirroring [submitTrailsResultLocked]:
+     * reads the saved (date, difficulty) row AND the cached puzzle, restores
+     * the real [SudokuGame] engine so its **derived** outcome and stars (D39's
+     * single source of truth, [SudokuGame.starsFor] — the play screen's live
+     * projection is never read back) decide the payload, and submits with
+     * `game = GAME_KEY_SUDOKU` + `difficulty` so the result lands as its own
+     * entry on the Sudoku board. Only a finished game is sent; a give-up is
+     * never sent (D47/D48); the row's `resultSubmitted` flag keeps it to once;
+     * a 409 (the day rolled over) or 422 can never succeed, so the result is
+     * marked sent; offline and other failures are retried next time.
+     */
+    private suspend fun submitSudokuResultLocked(
+        date: String,
+        player: PlayerIdentity,
+        difficulty: String,
+    ): LeaderboardLoad? {
+        val saved = loadSudokuGame(date, difficulty) ?: return null
+        if (saved.resultSubmitted) return null
+        // Giving up takes the player out of the day's competition (D47/D48).
+        if (saved.gaveUp) return null
+        val cached = sudokuPuzzleDao.getByDate(date).firstOrNull { it.difficulty == difficulty }
+            ?: return null
+        val puzzle = runCatching { cached.toPuzzle() }.getOrNull() ?: return null
+        val engine = SudokuGame(puzzle)
+        engine.restore(saved.toEngineState(puzzle))
+        val outcome = engine.state.outcome
+        if (outcome == GameOutcome.Ongoing) return null
+
+        val request = LeaderboardSubmitRequest(
+            playerId = player.id,
+            name = player.name,
+            // The engine's FINAL derived stars (D39) — the elapsed time the
+            // stars were derived from, so the payload can never disagree with
+            // the board's star rule.
+            stars = engine.state.stars,
+            solved = outcome == GameOutcome.Won,
+            seconds = (engine.elapsedMs / 1000).coerceIn(0, MAX_RESULT_SECONDS).toInt(),
+            game = GAME_KEY_SUDOKU,
+            difficulty = difficulty,
+        )
+        return try {
+            val board = api.submitLeaderboard(date, request).toDomain()
+            markSudokuSubmitted(date, difficulty)
+            LeaderboardLoad.Loaded(board)
+        } catch (e: HttpException) {
+            if (e.code() == HTTP_CONFLICT || e.code() == HTTP_UNPROCESSABLE) {
+                markSudokuSubmitted(date, difficulty)
+            }
+            LeaderboardLoad.Failed(e.message ?: "server error")
+        } catch (e: IOException) {
+            LeaderboardLoad.Failed(e.message ?: "network error")
+        }
+    }
+
+    private suspend fun markSudokuSubmitted(date: String, difficulty: String) {
+        sudokuGameLock.withLock {
+            val latest = loadSudokuGame(date, difficulty) ?: return
+            writeSavedSudoku(date, difficulty, latest.copy(resultSubmitted = true))
         }
     }
 
@@ -1092,6 +1339,70 @@ private fun TrailsHintResponse.toEntity(fetchedAt: Long): TrailsHintEntity = Tra
     fetchedAt = fetchedAt,
 )
 
+// ---------------------------------------------------------------------------
+// Sudoku mapping (A1): the day's payload is stored as one row per difficulty
+// (the cache table is keyed by (date, difficulty) — plan §4.2's row shape).
+// The content columns are JSON arrays of the 81 board digits / the reveal
+// order; the NYT identity rides alongside. Cache reads reconstruct the day:
+// the difficulty options come back in the server's canonical order (easy,
+// medium, hard — the order the server serves, sudoku.DIFFICULTIES), with any
+// unexpected key after it.
+// ---------------------------------------------------------------------------
+
+/** The canonical difficulty order the server serves (plan §4.3). */
+private val SUDOKU_DIFFICULTY_ORDER = listOf("easy", "medium", "hard")
+
+private fun SudokuResponse.toEntities(fetchedAt: Long): List<SudokuPuzzleEntity> =
+    puzzles.map { (difficulty, puzzle) ->
+        SudokuPuzzleEntity(
+            puzzleDate = date,
+            difficulty = difficulty,
+            givensJson = WordGamesJson.json.encodeToString(
+                IntArraySerializer(),
+                puzzle.givens.toIntArray(),
+            ),
+            solutionJson = WordGamesJson.json.encodeToString(
+                IntArraySerializer(),
+                puzzle.solution.toIntArray(),
+            ),
+            hintsJson = WordGamesJson.json.encodeToString(
+                IntArraySerializer(),
+                puzzle.hints.toIntArray(),
+            ),
+            nytId = puzzle.nytId,
+            version = puzzle.version,
+            fetchedAt = fetchedAt,
+        )
+    }
+
+/**
+ * One cached row → the engine's play shape (the submit branch rebuilds the
+ * engine from it, A4). Decoding failures surface to the caller, which guards
+ * them with [runCatching] exactly like [toDay] does for a cache read.
+ */
+private fun SudokuPuzzleEntity.toPuzzle(): SudokuPuzzle = SudokuPuzzle(
+    date = puzzleDate,
+    difficulty = difficulty,
+    givens = WordGamesJson.json
+        .decodeFromString(IntArraySerializer(), givensJson)
+        .toList(),
+    solution = WordGamesJson.json
+        .decodeFromString(IntArraySerializer(), solutionJson)
+        .toList(),
+    hints = WordGamesJson.json
+        .decodeFromString(IntArraySerializer(), hintsJson)
+        .toList(),
+)
+
+private fun List<SudokuPuzzleEntity>.toDay(date: String): SudokuDay {
+    val puzzles = map { row ->
+        row.difficulty to row.toPuzzle().copy(date = date)
+    }.toMap()
+    val options = SUDOKU_DIFFICULTY_ORDER.filter { it in puzzles } +
+        puzzles.keys.filterNot { it in SUDOKU_DIFFICULTY_ORDER }
+    return SudokuDay(date = date, difficultyOptions = options, puzzles = puzzles)
+}
+
 private fun LeaderboardResponse.toDomain(): Leaderboard = Leaderboard(
     date = date,
     title = title,
@@ -1103,6 +1414,10 @@ private fun LeaderboardResponse.toDomain(): Leaderboard = Leaderboard(
             solved = it.solved,
             seconds = it.seconds,
             isYou = it.isYou,
+            // S2/A4: the Sudoku board tags each entry with its difficulty;
+            // every other game's rows carry null (the server sends the key,
+            // defensively defaulted here).
+            difficulty = it.difficulty,
         )
     },
 )

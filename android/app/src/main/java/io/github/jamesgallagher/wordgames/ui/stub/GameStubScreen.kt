@@ -23,9 +23,9 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Navigation stub so tapping an available game is not a dead end (B1 card).
- * Connections got its real board in Stage B2 and no longer routes here; any
- * other registry key gets this placeholder — the menu stays server-driven
- * without crashes (D13).
+ * Connections (B2), Wordle (W4), Trails (T4) and Sudoku (A3) got their real
+ * boards and no longer route here; any other registry key gets this
+ * placeholder — the menu stays server-driven without crashes (D13).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -1,6 +1,7 @@
 package io.github.jamesgallagher.wordgames.ui
 
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 
@@ -31,10 +32,20 @@ sealed interface AppScreen {
     /**
      * The real Trails board (T4). [gameName] is the registry name for the
      * TopAppBar title; coming back from a hint/leaderboard only the key is
-     * known, so it falls back to "Trails". The menu still shows "Coming soon" until S3 flips
-     * `available: True` — this screen is reachable through [boardFor] only.
+     * known, so it falls back to "Trails". The registry lists trails
+     * `available: true` (flipped by Trails S3), so the menu shows it as
+     * playable; the board itself is gated like every other gameplay surface.
      */
     data class Trails(val gameName: String = "Trails") : AppScreen
+
+    /**
+     * The real Sudoku board (A3). [gameName] is the registry name for the
+     * TopAppBar title; coming back from a leaderboard only the key is known,
+     * so it falls back to "Sudoku". The registry lists sudoku
+     * `available: true`, so the menu shows it as playable; the board itself
+     * is gated like every other gameplay surface.
+     */
+    data class Sudoku(val gameName: String = "Sudoku") : AppScreen
 
     /**
      * The hint screen for [gameKey]'s board (Stage B3 / D9; W2: game-aware).
@@ -55,16 +66,16 @@ sealed interface AppScreen {
      * Placeholder for games whose board lands in a later stage (unknown keys).
      * [gameKey]/[gameName] come straight from the server registry, so unknown
      * keys still navigate without crashing (D13). Connections (B2), Wordle
-     * (W4) and Trails (T4) have real boards and no longer route here.
+     * (W4), Trails (T4) and Sudoku (A3) have real boards and no longer route here.
      */
     data class GameStub(val gameKey: String, val gameName: String) : AppScreen
 }
 
 /**
  * The board screen a game opens to — and the screen its hint/leaderboard
- * returns to (W2 routing rule). Connections (B2), Wordle (W4) and Trails (T4)
- * have real boards; every other key, including future games, lands on
- * [AppScreen.GameStub].
+ * returns to (W2 routing rule). Connections (B2), Wordle (W4), Trails (T4)
+ * and Sudoku (A3) have real boards; every other key, including future games,
+ * lands on [AppScreen.GameStub].
  *
  * [gameName] is the registry name for the board title; when the caller only
  * knows the key (coming back from a hint/leaderboard), the real boards use their
@@ -75,10 +86,14 @@ sealed interface AppScreen {
 fun boardFor(gameKey: String, gameName: String? = null): AppScreen = when (gameKey) {
     GAME_KEY_CONNECTIONS -> AppScreen.Connections
     GAME_KEY_WORDLE -> gameName?.let { AppScreen.Wordle(it) } ?: AppScreen.Wordle()
-    // T4: Trails has its real board. The registry still lists it
-    // available=false (menu: "Coming soon") until S3 flips the flag; the
-    // board itself is gated like every other gameplay surface below.
+    // T4: Trails has its real board. The registry lists it
+    // available=true (flipped by Trails S3), so the menu shows it as
+    // playable; the single routing point is all that changes.
     GAME_KEY_TRAILS -> gameName?.let { AppScreen.Trails(it) } ?: AppScreen.Trails()
+    // A3: Sudoku has its real board. The server registry lists it
+    // available=true (flipped by the sudoku server polish card), so the menu
+    // shows it as playable; the single routing point is all that changes.
+    GAME_KEY_SUDOKU -> gameName?.let { AppScreen.Sudoku(it) } ?: AppScreen.Sudoku()
     else -> AppScreen.GameStub(gameKey, gameName ?: gameKey)
 }
 
@@ -92,6 +107,7 @@ fun AppScreen.backTarget(): AppScreen? = when (this) {
     AppScreen.Connections -> AppScreen.Menu
     is AppScreen.Wordle -> AppScreen.Menu
     is AppScreen.Trails -> AppScreen.Menu
+    is AppScreen.Sudoku -> AppScreen.Menu
     is AppScreen.Hint -> boardFor(gameKey)
     is AppScreen.Leaderboard -> boardFor(gameKey)
     is AppScreen.GameStub -> AppScreen.Menu
@@ -110,5 +126,6 @@ fun AppScreen.isGameplay(gameKey: String): Boolean = when (this) {
     AppScreen.Connections -> gameKey == GAME_KEY_CONNECTIONS
     is AppScreen.Wordle -> gameKey == GAME_KEY_WORDLE
     is AppScreen.Trails -> gameKey == GAME_KEY_TRAILS
+    is AppScreen.Sudoku -> gameKey == GAME_KEY_SUDOKU
     else -> false
 }

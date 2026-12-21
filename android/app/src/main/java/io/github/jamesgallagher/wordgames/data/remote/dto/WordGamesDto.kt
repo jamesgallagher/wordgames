@@ -6,6 +6,7 @@ import io.github.jamesgallagher.wordgames.domain.Hint
 import io.github.jamesgallagher.wordgames.domain.HintEntry
 import io.github.jamesgallagher.wordgames.domain.Puzzle
 import io.github.jamesgallagher.wordgames.domain.ReleaseInfo
+import io.github.jamesgallagher.wordgames.domain.SudokuDay
 import io.github.jamesgallagher.wordgames.domain.TrailsHint
 import io.github.jamesgallagher.wordgames.domain.TrailsHintEntry
 import io.github.jamesgallagher.wordgames.domain.Word
@@ -14,6 +15,7 @@ import io.github.jamesgallagher.wordgames.domain.WordleHintEntry
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.WordleSpoiler
 import io.github.jamesgallagher.wordgames.domain.game.Cell
+import io.github.jamesgallagher.wordgames.domain.game.SudokuPuzzle
 import io.github.jamesgallagher.wordgames.domain.game.TrailsAnswer
 import io.github.jamesgallagher.wordgames.domain.game.TrailsPuzzle
 import kotlinx.serialization.SerialName
@@ -49,6 +51,12 @@ data class LeaderboardEntryResponse(
     val stars: Int,
     val solved: Boolean,
     val seconds: Int,
+    /**
+     * The Sudoku difficulty this entry was played on (S2 server: easy/medium/
+     * hard); null for every non-Sudoku board row. The board renders a tag only
+     * when it is present (A4).
+     */
+    val difficulty: String? = null,
     @SerialName("is_you") val isYou: Boolean = false,
 )
 
@@ -63,10 +71,18 @@ data class LeaderboardSubmitRequest(
     /**
      * Which board the result lands on (W1b server / W2). Absent → the server
      * defaults to ``connections`` (the deployed 0.2.0 app sends no ``game`` and
-     * must keep working); Wordle sends ``"wordle"`` and Trails ``"trails"``
-     * (T5). An unknown key is a 422.
+     * must keep working); Wordle sends ``"wordle"``, Trails ``"trails"`` (T5)
+     * and Sudoku ``"sudoku"`` (A4). An unknown key is a 422.
      */
     val game: String? = null,
+    /**
+     * The Sudoku difficulty the result was played on (S2 server contract, A4):
+     * a ``sudoku`` result MUST carry ``easy``/``medium``/``hard`` (each
+     * completed difficulty is its own board entry) and every other game must
+     * NOT send one — a null stays absent on the wire (encodeDefaults=false),
+     * so the shipped Connections/Wordle/Trails requests are byte-identical.
+     */
+    val difficulty: String? = null,
 )
 
 @Serializable
@@ -218,6 +234,47 @@ data class TrailsHintResponse(
 data class TrailsHintEntryResponse(
     val label: String = "",
     val answer: String = "",
+)
+
+/**
+ * A day's Sudoku payload (``GET /api/sudoku/today`` / ``GET /api/sudoku/{date}``;
+ * S1 server, plan §4.3). All three difficulties ship together in one payload,
+ * so the app can run the day offline (D7) and check/reveal/hint locally — the
+ * solution and the reveal order are served to the client (plan §4.3's design
+ * note; the spoiler gate is UI-level, D47). Defensive defaults mirror
+ * [TrailsPuzzleResponse]: only ``date`` is required, so a payload missing an
+ * optional field never crashes parsing. [dayRollHour] is the server's
+ * ``SCRAPE_HOUR`` (D35), reported like the registry's.
+ */
+@Serializable
+data class SudokuResponse(
+    val date: String,
+    /** The difficulties the server serves, in the server's order (easy, medium, hard). */
+    @SerialName("difficulty_options") val difficultyOptions: List<String> = emptyList(),
+    /** One puzzle per difficulty the server served, keyed by difficulty. */
+    val puzzles: Map<String, SudokuPuzzleResponse> = emptyMap(),
+    /** Hour the puzzle day starts (D35); null when the payload omits it. */
+    @SerialName("day_roll_hour") val dayRollHour: Int? = null,
+)
+
+/**
+ * One difficulty's Sudoku puzzle (plan §4.3). [givens]/[solution] are the 81
+ * board digits (row-major, 0 = blank given); [hints] is NYT's reveal order —
+ * an ordered permutation of every blank-cell index (plan §1), stored so the
+ * in-app hint reveals cells in NYT's exact order (D11 parallel); [nytId]/
+ * [version] are the NYT puzzle identity.
+ */
+@Serializable
+data class SudokuPuzzleResponse(
+    /** 81 digits, row-major; 0 = blank, otherwise a fixed given. */
+    val givens: List<Int> = emptyList(),
+    /** 81 digits — the unique solution; givens equal the solution at their cells. */
+    val solution: List<Int> = emptyList(),
+    /** NYT's reveal order: ordered permutation of the blank-cell indices. */
+    val hints: List<Int> = emptyList(),
+    @SerialName("nyt_id") val nytId: Int? = null,
+    /** NYT correction version (0 when the payload omits it). */
+    val version: Int = 0,
 )
 
 /**
@@ -377,4 +434,26 @@ fun TrailsHintResponse.toDomain(): TrailsHint = TrailsHint(
 fun TrailsHintEntryResponse.toDomain(): TrailsHintEntry = TrailsHintEntry(
     label = label,
     answer = answer,
+)
+
+// ---------------------------------------------------------------------------
+// Sudoku DTO → domain mapping (A1). The day maps onto [SudokuDay], and each
+// puzzle onto the ENGINE's domain type (SudokuPuzzle in domain/game) — the
+// engine is the consumer of the board, so there is no second domain shape to
+// translate into (mirrors the Trails mapping above). The NYT identity
+// (nyt_id/version) rides along in the cache rows, not the engine shape.
+// ---------------------------------------------------------------------------
+
+fun SudokuResponse.toDomain(): SudokuDay = SudokuDay(
+    date = date,
+    difficultyOptions = difficultyOptions,
+    puzzles = puzzles.mapValues { (difficulty, puzzle) ->
+        SudokuPuzzle(
+            date = date,
+            difficulty = difficulty,
+            givens = puzzle.givens,
+            solution = puzzle.solution,
+            hints = puzzle.hints,
+        )
+    },
 )

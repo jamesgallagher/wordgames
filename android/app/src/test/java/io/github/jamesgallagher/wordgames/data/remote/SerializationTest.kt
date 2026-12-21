@@ -222,6 +222,63 @@ class SerializationTest {
         assertFalse(connectionsJson.contains("wordle"))
     }
 
+    @Test
+    fun `the sudoku submit request carries its difficulty and every other game stays without one`() {
+        // Sudoku (S2 server contract, A4): game:"sudoku" + difficulty. Each
+        // completed difficulty is its own board entry, so the wire must carry
+        // which one was played.
+        val sudokuRequest = LeaderboardSubmitRequest(
+            playerId = "player-alex-0001",
+            name = "Alex",
+            stars = 4,
+            solved = true,
+            seconds = 420,
+            game = "sudoku",
+            difficulty = "medium",
+        )
+        val sudokuJson = WordGamesJson.json.encodeToString(
+            LeaderboardSubmitRequest.serializer(),
+            sudokuRequest,
+        )
+        assertTrue(sudokuJson.contains("\"game\":\"sudoku\""))
+        assertTrue(sudokuJson.contains("\"difficulty\":\"medium\""))
+
+        // Every other game leaves the difficulty absent (null default omitted):
+        // the server rejects a difficulty on a non-Sudoku result (422), and the
+        // shipped Connections/Wordle/Trails wires stay byte-identical.
+        val wordleRequest = LeaderboardSubmitRequest(
+            playerId = "player-alex-0001",
+            name = "Alex",
+            stars = 3,
+            solved = true,
+            seconds = 120,
+            game = "wordle",
+        )
+        val wordleJson = WordGamesJson.json.encodeToString(
+            LeaderboardSubmitRequest.serializer(),
+            wordleRequest,
+        )
+        assertFalse(wordleJson.contains("difficulty"))
+
+        // Trails (D40 per-game boards) is explicitly covered too: its wire
+        // carries game:"trails" and never a difficulty — the byte-identical
+        // pre-Sudoku shape must not regress.
+        val trailsRequest = LeaderboardSubmitRequest(
+            playerId = "player-alex-0001",
+            name = "Alex",
+            stars = 5,
+            solved = true,
+            seconds = 300,
+            game = "trails",
+        )
+        val trailsJson = WordGamesJson.json.encodeToString(
+            LeaderboardSubmitRequest.serializer(),
+            trailsRequest,
+        )
+        assertTrue(trailsJson.contains("\"game\":\"trails\""))
+        assertFalse(trailsJson.contains("difficulty"))
+    }
+
     // ------------------------------------------------------------------
     // Trails DTOs (T1d server shape / T2 app foundation): the real parser
     // runs, snake_case keys map, unknown fields are ignored (AGENTS.md
@@ -346,5 +403,76 @@ class SerializationTest {
     fun `a trails hint with an artwork url maps it through`() {
         val domain = TestFixtures.trailsHint().copy(imageUrl = "/api/trails/2026-12-09/image").toDomain()
         assertEquals("/api/trails/2026-12-09/image", domain.imageUrl)
+    }
+
+    // ------------------------------------------------------------------
+    // Sudoku DTOs (S1 server shape / A1 app foundation): the real parser
+    // runs, snake_case keys map, unknown fields are ignored (AGENTS.md
+    // D26). The day maps onto the ENGINE's domain type (SudokuPuzzle) — the
+    // engine is the consumer of the board, so there is no second domain
+    // shape to translate into (mirrors the Trails mapping above).
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `sudoku fixture parses the day payload and maps to the engine domain types`() {
+        val response = TestFixtures.sudoku()
+        assertEquals("2026-12-09", response.date)
+        assertEquals(listOf("easy", "medium", "hard"), response.difficultyOptions)
+        assertEquals(setOf("easy", "medium", "hard"), response.puzzles.keys)
+        assertEquals(3, response.dayRollHour)
+
+        val easy = response.puzzles.getValue("easy")
+        assertEquals(81, easy.givens.size)
+        assertEquals(81, easy.solution.size)
+        assertEquals(2401, easy.nytId)
+        assertEquals(0, easy.version)
+        // Givens match the solution at their cells; blanks are zero (plan §1).
+        easy.givens.forEachIndexed { cell, given ->
+            if (given != 0) assertEquals(easy.solution[cell], given)
+        }
+        // Hints are a permutation of the blank indices (NYT's reveal order).
+        assertEquals(
+            easy.givens.indices.filter { easy.givens[it] == 0 }.sorted(),
+            easy.hints.sorted(),
+        )
+        assertEquals(43, easy.hints.size)
+
+        val day = response.toDomain()
+        assertEquals("2026-12-09", day.date)
+        assertEquals(listOf("easy", "medium", "hard"), day.difficultyOptions)
+        assertEquals(setOf("easy", "medium", "hard"), day.puzzles.keys)
+        val engineEasy = day.puzzles.getValue("easy")
+        assertEquals("2026-12-09", engineEasy.date)
+        assertEquals("easy", engineEasy.difficulty)
+        assertEquals(easy.givens, engineEasy.givens)
+        assertEquals(easy.solution, engineEasy.solution)
+        assertEquals(easy.hints, engineEasy.hints)
+        // Every difficulty ships together — one fetch covers the day.
+        assertEquals(3, day.puzzles.size)
+        assertEquals(57, day.puzzles.getValue("medium").givens.count { it == 0 })
+        assertEquals(58, day.puzzles.getValue("hard").givens.count { it == 0 })
+    }
+
+    @Test
+    fun `a sudoku payload with missing optional fields falls back to defaults`() {
+        // Only `date` + one puzzle's content is present — the defensive style
+        // mirrors the other payloads: a server that stops sending a field
+        // never crashes parsing (coerceInputValues + defaults in WordGamesJson).
+        val minimal = TestFixtures.sudokuMinimal()
+        assertEquals("2026-12-09", minimal.date)
+        assertTrue(minimal.difficultyOptions.isEmpty())
+        assertNull(minimal.dayRollHour)
+        assertEquals(setOf("easy"), minimal.puzzles.keys)
+        val easy = minimal.puzzles.getValue("easy")
+        assertTrue(easy.hints.isEmpty())
+        assertNull(easy.nytId)
+        assertEquals(0, easy.version)
+        assertEquals(81, easy.givens.size)
+
+        val day = minimal.toDomain()
+        assertTrue(day.difficultyOptions.isEmpty())
+        val engineEasy = day.puzzles.getValue("easy")
+        assertEquals(81, engineEasy.givens.size)
+        assertTrue(engineEasy.hints.isEmpty())
     }
 }

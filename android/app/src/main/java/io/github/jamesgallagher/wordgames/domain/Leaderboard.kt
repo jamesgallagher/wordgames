@@ -19,6 +19,12 @@ data class LeaderboardEntry(
     val seconds: Int,
     /** This install's own row. */
     val isYou: Boolean,
+    /**
+     * The Sudoku difficulty this entry was played on (S2 server, A4: one board
+     * tagged easy/medium/hard); null for every non-Sudoku row, so the board
+     * renders a tag only when it is present.
+     */
+    val difficulty: String? = null,
 )
 
 /** "4:05" — minutes and seconds; hours only when a game ran that long ("1:02:03"). */

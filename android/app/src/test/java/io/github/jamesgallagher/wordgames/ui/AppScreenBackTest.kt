@@ -1,6 +1,7 @@
 package io.github.jamesgallagher.wordgames.ui
 
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import org.junit.Assert.assertEquals
@@ -60,11 +61,10 @@ class AppScreenBackTest {
 
     @Test
     fun `boardFor routes the trails key to the real T4 board`() {
-        // T4: trails has a real board. The registry still lists it
-        // available=false → "Coming soon" in the menu until S3; the board
-        // itself is gated like every other gameplay surface. Coming back from
-        // a hint/leaderboard only the key is known, so the title falls back
-        // to "Trails", never the lowercase key.
+        // T4: trails has a real board. The registry lists it
+        // available=true (flipped by Trails S3), so the menu shows it as
+        // playable. Coming back from a hint/leaderboard only the key is
+        // known, so the title falls back to "Trails", never the lowercase key.
         assertEquals(AppScreen.Trails("Trails"), boardFor(GAME_KEY_TRAILS, "Trails"))
         assertEquals(AppScreen.Trails("Trails"), boardFor(GAME_KEY_TRAILS))
         assertEquals(AppScreen.Menu, AppScreen.Trails("Trails").backTarget())
@@ -118,6 +118,28 @@ class AppScreenBackTest {
         assertEquals(board, AppScreen.Leaderboard(GAME_KEY_TRAILS).backTarget())
         assertEquals(AppScreen.Menu, board.backTarget())
         assertFalse(AppScreen.Leaderboard(GAME_KEY_TRAILS).isGameplay(GAME_KEY_TRAILS))
+    }
+
+    @Test
+    fun `boardFor routes the sudoku key to the real A3 board`() {
+        // A3: Sudoku has a real board. The server registry lists it
+        // available=true (flipped by the sudoku server polish card), so the
+        // menu shows it as playable; coming back from a leaderboard only the
+        // key is known, so the title falls back to "Sudoku", never the
+        // lowercase key.
+        assertEquals(AppScreen.Sudoku("Sudoku"), boardFor(GAME_KEY_SUDOKU, "Sudoku"))
+        assertEquals(AppScreen.Sudoku("Sudoku"), boardFor(GAME_KEY_SUDOKU))
+        assertEquals(AppScreen.Menu, AppScreen.Sudoku("Sudoku").backTarget())
+        assertEquals(AppScreen.Sudoku("Sudoku"), AppScreen.Leaderboard(GAME_KEY_SUDOKU).backTarget())
+    }
+
+    @Test
+    fun `the sudoku board is a gameplay surface for its own key only`() {
+        assertTrue(AppScreen.Sudoku("Sudoku").isGameplay(GAME_KEY_SUDOKU))
+        assertTrue(AppScreen.Hint(GAME_KEY_SUDOKU).isGameplay(GAME_KEY_SUDOKU))
+        assertFalse(AppScreen.Sudoku("Sudoku").isGameplay(GAME_KEY_WORDLE))
+        assertFalse(AppScreen.Trails("Trails").isGameplay(GAME_KEY_SUDOKU))
+        assertFalse(AppScreen.Leaderboard(GAME_KEY_SUDOKU).isGameplay(GAME_KEY_SUDOKU))
     }
 
     @Test

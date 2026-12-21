@@ -1,6 +1,7 @@
 package io.github.jamesgallagher.wordgames.ui.menu
 
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 
@@ -46,6 +47,8 @@ object HomeColours {
     private val sky = ButtonPalette(0xFF86EBFFL, 0xFF22C7F2L, 0xFF0B7FA6L)
     private val candy = ButtonPalette(0xFFFFB8DCL, 0xFFFF7DBBL, 0xFFB93478L)
     private val tangerine = ButtonPalette(0xFFFFC38FL, 0xFFFF9142L, 0xFFB9560FL)
+    // A3: Sudoku gets its own violet face (a grid game, distinct from the word games).
+    private val violet = ButtonPalette(0xFFE9C7FFL, 0xFFB87AF0L, 0xFF6E35A8L)
 
     /** Muted face for "coming soon" games. */
     val comingSoon = ButtonPalette(0xFF6B5A99L, 0xFF574784L, 0xFF392C5EL, text = 0xFFFFFFFFL)
@@ -61,6 +64,7 @@ object HomeColours {
         gameKey == GAME_KEY_CONNECTIONS -> sunshine
         gameKey == GAME_KEY_WORDLE -> lime
         gameKey == GAME_KEY_TRAILS -> sky
+        gameKey == GAME_KEY_SUDOKU -> violet
         else -> futureGames[gameKey.hashCode().mod(futureGames.size)]
     }
 }

@@ -1,0 +1,63 @@
+package io.github.jamesgallagher.wordgames.ui.game
+
+import io.github.jamesgallagher.wordgames.domain.game.SudokuGame
+
+/*
+ * Sudoku's wording, kept in one pure file so the UI and the ViewModel cannot
+ * drift apart (and so the locked menu list is unit-testable, D26).
+ */
+
+/**
+ * The `…` hints/reveals menu (§5.3, locked user decision): exactly five
+ * items. Reset Puzzle is deliberately NOT here — it is a free board control
+ * near Undo/erase, because opening this menu costs a star.
+ */
+enum class SudokuMenuAction(val label: String) {
+    Hint("Hint"),
+    CheckCell("Check Cell"),
+    CheckPuzzle("Check Puzzle"),
+    RevealCell("Reveal Cell"),
+    RevealPuzzle("Reveal Puzzle"),
+    ;
+
+    companion object {
+        val items: List<SudokuMenuAction> = entries.toList()
+    }
+}
+
+/** "Easy" / "Medium" / "Hard" — or the raw key for an unknown server option. */
+fun sudokuDifficultyLabel(difficulty: String): String =
+    difficulty.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+
+const val SUDOKU_GAME_NAME = "Sudoku"
+
+/** The `…` button's label. */
+const val HINTS_MENU_DESCRIPTION = "Hints and reveals"
+
+const val SUDOKU_HINT_MESSAGE = "Revealed the next cell."
+const val SUDOKU_HINT_NOTHING = "Nothing left to reveal."
+const val SUDOKU_CHECK_CELL_CORRECT = "That digit is correct."
+const val SUDOKU_CHECK_CELL_WRONG = "That digit is wrong."
+const val SUDOKU_CHECK_CELL_NOTHING = "Select a filled cell to check."
+const val SUDOKU_REVEAL_CELL_MESSAGE = "Cell revealed."
+const val SUDOKU_REVEAL_CELL_NOTHING = "Select a blank cell to reveal."
+const val SUDOKU_RESET_TITLE = "Reset puzzle?"
+const val SUDOKU_RESET_WARNING = "Your entered digits are cleared. Revealed cells and the clock stay."
+const val SUDOKU_RESET_CONFIRM = "Reset"
+const val SUDOKU_RESET_CANCEL = "Keep playing"
+
+fun sudokuCheckPuzzleMessage(wrong: Int): String = when (wrong) {
+    0 -> "Every filled cell looks right."
+    1 -> "1 wrong digit is marked in red."
+    else -> "$wrong wrong digits are marked in red."
+}
+
+/** "You earned all 5 stars!" and friends — no "no mistakes" claim (§0 stars are time + menu). */
+fun sudokuStarsLine(stars: Int): String = when (stars) {
+    SudokuGame.MAX_STARS -> "You earned all 5 stars!"
+    1 -> "You earned 1 star."
+    else -> "You earned $stars stars."
+}
+
+const val SUDOKU_NO_PUZZLE_TITLE = "No Sudoku puzzles for today yet"
+const val SUDOKU_NO_PUZZLE_DETAIL = "Today's three puzzles haven't arrived yet — check back soon."

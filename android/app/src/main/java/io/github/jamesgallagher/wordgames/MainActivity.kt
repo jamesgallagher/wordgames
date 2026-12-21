@@ -17,6 +17,7 @@ import io.github.jamesgallagher.wordgames.BuildConfig
 import io.github.jamesgallagher.wordgames.di.AppContainer
 import io.github.jamesgallagher.wordgames.domain.Appearance
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.update.UpdateChecker
@@ -27,6 +28,9 @@ import io.github.jamesgallagher.wordgames.ui.isGameplay
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsScreen
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsViewModel
 import io.github.jamesgallagher.wordgames.ui.game.ConnectionsViewModelFactory
+import io.github.jamesgallagher.wordgames.ui.game.SudokuScreen
+import io.github.jamesgallagher.wordgames.ui.game.SudokuViewModel
+import io.github.jamesgallagher.wordgames.ui.game.SudokuViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.game.TrailsScreen
 import io.github.jamesgallagher.wordgames.ui.game.TrailsViewModel
 import io.github.jamesgallagher.wordgames.ui.game.TrailsViewModelFactory
@@ -71,9 +75,9 @@ private sealed interface NameGate {
 /**
  * Single activity hosting Compose. Navigation is state-based (B1 card: no
  * navigation library) — menu ↔ game ↔ hint screens. Connections (Stage B2),
- * Wordle (W4) and Trails (T4) open real boards; every other available registry
- * key opens the stub (D13). The hint screen (Stage B3 / D9) opens from the
- * game's light-bulb button and returns to the game on back.
+ * Wordle (W4), Trails (T4) and Sudoku (A3) open real boards; every other
+ * available registry key opens the stub (D13). The hint screen (Stage B3 /
+ * D9) opens from the game's light-bulb button and returns to the game on back.
  */
 class MainActivity : ComponentActivity() {
 
@@ -124,7 +128,8 @@ class MainActivity : ComponentActivity() {
                 val connectionsGameplay = screen.isGameplay(GAME_KEY_CONNECTIONS)
                 val wordleGameplay = screen.isGameplay(GAME_KEY_WORDLE)
                 val trailsGameplay = screen.isGameplay(GAME_KEY_TRAILS)
-                val anyGameplay = connectionsGameplay || wordleGameplay || trailsGameplay
+                val sudokuGameplay = screen.isGameplay(GAME_KEY_SUDOKU)
+                val anyGameplay = connectionsGameplay || wordleGameplay || trailsGameplay || sudokuGameplay
                 LaunchedEffect(screen) {
                     updateViewModel.setGameplayActive(anyGameplay)
                     // D59: every return to the home screen re-checks when stale.
@@ -182,6 +187,13 @@ class MainActivity : ComponentActivity() {
                 val trailsViewModel: TrailsViewModel = viewModel(
                     factory = TrailsViewModelFactory(container.repository, container::player),
                 )
+                // A3: the Sudoku board owns three engines (one per difficulty)
+                // but one play clock per on-screen game, like the siblings.
+                // A4: the player seam feeds the per-difficulty leaderboard
+                // submit (D35).
+                val sudokuViewModel: SudokuViewModel = viewModel(
+                    factory = SudokuViewModelFactory(container.repository, container::player),
+                )
                 // The clock runs only while the game is on screen with the app
                 // in front: leaving the game, minimising or locking stops it.
                 // W4: keyed on each game's gameplay surfaces (board or its
@@ -202,6 +214,13 @@ class MainActivity : ComponentActivity() {
                     trailsViewModel.onGameVisible(trailsGameplay)
                     onPauseOrDispose { trailsViewModel.onGameVisible(false) }
                 }
+                // A3: the Sudoku board (and its future hint surface) is a
+                // gameplay surface for the Sudoku clock — game-aware, so no
+                // other game's clock runs here.
+                LifecycleResumeEffect(sudokuGameplay) {
+                    sudokuViewModel.onGameVisible(sudokuGameplay)
+                    onPauseOrDispose { sudokuViewModel.onGameVisible(false) }
+                }
 
                 // System Back steps back through the app like the on-screen
                 // arrows; on the menu it is not handled, so Back leaves the app.
@@ -214,10 +233,11 @@ class MainActivity : ComponentActivity() {
                     AppScreen.Menu -> GameMenuScreen(
                         state = menuState,
                         onGameClick = { game ->
-                            // Routing rule (W2/W4/T4): the game key selects
-                            // the board — connections, wordle and trails open
-                            // their real screens, every other key opens the
-                            // stub. boardFor() is the single mapping point.
+                            // Routing rule (W2/W4/T4/A3): the game key selects
+                            // the board — connections, wordle, trails and
+                            // sudoku open their real screens, every other key
+                            // opens the stub. boardFor() is the single mapping
+                            // point.
                             screen = boardFor(game.key, game.name)
                         },
                         onRefresh = menuViewModel::refresh,
@@ -321,6 +341,33 @@ class MainActivity : ComponentActivity() {
                                 screen = AppScreen.Leaderboard(GAME_KEY_TRAILS)
                             },
                             onLeaderboardAutoShown = trailsViewModel::onLeaderboardAutoShown,
+                        )
+                    }
+
+                    is AppScreen.Sudoku -> {
+                        val sudokuState by sudokuViewModel.state
+                            .collectAsStateWithLifecycle()
+                        SudokuScreen(
+                            state = sudokuState,
+                            gameName = current.gameName,
+                            onBack = { screen = AppScreen.Menu },
+                            onSelectCell = sudokuViewModel::onSelectCell,
+                            onEnterDigit = sudokuViewModel::onEnterDigit,
+                            onErase = sudokuViewModel::onErase,
+                            onUndo = sudokuViewModel::onUndo,
+                            onResetPuzzle = sudokuViewModel::onResetPuzzle,
+                            onOpenMenu = { sudokuViewModel.onOpenHintsMenu() },
+                            onTick = sudokuViewModel::onTick,
+                            onMenuAction = { sudokuViewModel.onMenuAction(it) },
+                            onGiveUp = sudokuViewModel::onGiveUp,
+                            onDifficulty = sudokuViewModel::onDifficulty,
+                            onRetry = sudokuViewModel::load,
+                            playerName = playerName,
+                            onStarsShown = sudokuViewModel::onStarsShown,
+                            onShowLeaderboard = {
+                                screen = AppScreen.Leaderboard(GAME_KEY_SUDOKU)
+                            },
+                            onLeaderboardAutoShown = sudokuViewModel::onLeaderboardAutoShown,
                         )
                     }
 

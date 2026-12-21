@@ -62,6 +62,8 @@ class RefreshTaskTest {
             db.trailsPuzzleDao(),
             db.trailsHintDao(),
             db.trailsGameStateDao(),
+            db.sudokuPuzzleDao(),
+            db.sudokuGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             clock,
         )
@@ -78,6 +80,13 @@ class RefreshTaskTest {
         // Trails-path tests below override these.
         api.trailsPuzzleResponse = TestFixtures.trails()
         api.trailsHintResponse = TestFixtures.trailsHint()
+        // Sudoku follow-up (A1 §13(b) / D7): the refresh also covers today's
+        // Sudoku puzzles — one fetch for the day's three difficulties
+        // (plan §4.3); Sudoku has no hint endpoint or artwork (plan §1), so
+        // the puzzle boundary is the whole surface. Default it to online so
+        // the existing runs stay green; the Sudoku-path tests below override
+        // these.
+        api.sudokuResponse = TestFixtures.sudoku()
     }
 
     @After
@@ -431,5 +440,66 @@ class RefreshTaskTest {
         api.trailsImageFailure = FakeWordGamesApi.offline()
         assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
         assertTrue(File(artworkDir, "hint-trails-2026-12-09.jpg").isFile)
+    }
+
+    // ------------------------------------------------------------------
+    // Sudoku follow-up (A1 §13(b) / D7): the Sudoku refresh path. One fetch
+    // covers the day's three puzzles (plan §4.3); Sudoku has no hint endpoint
+    // or artwork (plan §1), so the puzzle path is the whole surface and the
+    // rules mirror the other games' puzzle path exactly.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `sudoku refresh caches today's puzzles when online`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        // Sudoku boundary is online by default (setUp).
+
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+        // One fetch for the day; the write-through lands one row per
+        // difficulty (easy/medium/hard) under the Melbourne date.
+        assertEquals(1, api.sudokuCalls)
+        assertEquals(3, db.sudokuPuzzleDao().countByDate("2026-12-09"))
+    }
+
+    @Test
+    fun `sudoku not yet scraped today (404) is success, not an error`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        api.sudokuFailure = FakeWordGamesApi.httpError(404)
+
+        // The server has not scraped Sudoku today — not a failure worth
+        // backing off on; the periodic run tries again later.
+        assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
+        assertEquals(0, db.sudokuPuzzleDao().countByDate("2026-12-09"))
+    }
+
+    @Test
+    fun `sudoku network failure with a cold cache asks for a retry`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        api.sudokuFailure = FakeWordGamesApi.offline()
+
+        // The sibling boundaries stay online (setUp defaults) — the Retry
+        // comes from the Sudoku outcome alone, proving it is recorded.
+        assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
+        assertEquals(0, db.sudokuPuzzleDao().countByDate("2026-12-09"))
+    }
+
+    @Test
+    fun `sudoku served from cache asks for a retry`() = runBlocking {
+        api.gamesResponse = TestFixtures.games()
+        api.puzzleResponse = TestFixtures.puzzle()
+        configureOnline()
+        // Warm the Sudoku cache (online by default), then drop the network.
+        repository.loadTodaySudokuPuzzles()
+
+        api.sudokuFailure = FakeWordGamesApi.offline()
+
+        assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
+        assertEquals(3, db.sudokuPuzzleDao().countByDate("2026-12-09"))
     }
 }

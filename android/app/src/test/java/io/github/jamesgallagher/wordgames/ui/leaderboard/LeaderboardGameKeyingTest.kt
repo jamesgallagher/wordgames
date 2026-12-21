@@ -10,6 +10,7 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
@@ -111,6 +112,8 @@ class LeaderboardGameKeyingTest {
             db.trailsPuzzleDao(),
             db.trailsHintDao(),
             db.trailsGameStateDao(),
+            db.sudokuPuzzleDao(),
+            db.sudokuGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
             clock,
         )
@@ -248,6 +251,27 @@ class LeaderboardGameKeyingTest {
             val trails = mainDispatcherRule.store.leaderboardFor(GAME_KEY_TRAILS)
             val wordle = mainDispatcherRule.store.leaderboardFor(GAME_KEY_WORDLE)
             assertNotSame("each game needs its own leaderboard ViewModel", trails, wordle)
+        }
+
+    // ------------------------------------------------------------------
+    // A4 / D40: the Sudoku board is keyed like every other game's board —
+    // ONE sudoku board, retrieved from the Activity's shared store without
+    // ever fixing another game's gameKey process-wide.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `the sudoku leaderboard key is distinct and per-game`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            assertEquals("leaderboard-sudoku", leaderboardViewModelKey(GAME_KEY_SUDOKU))
+            val sudoku = mainDispatcherRule.store.leaderboardFor(GAME_KEY_SUDOKU)
+            val trails = mainDispatcherRule.store.leaderboardFor(GAME_KEY_TRAILS)
+            assertNotSame("each game needs its own leaderboard ViewModel", sudoku, trails)
+            // The sudoku VM's factory carries the sudoku key, so its load reads
+            // the sudoku board (the read itself is proven in
+            // LeaderboardViewModelTest).
+            sudoku.load()
+            assertTrue(sudoku.awaitSettled() is LeaderboardUiState.Loaded)
+            assertEquals(GAME_KEY_SUDOKU, api.leaderboardGames.last())
         }
 
     @Test

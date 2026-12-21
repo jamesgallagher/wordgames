@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.Game
@@ -159,6 +160,7 @@ private fun GameBadge(game: Game) {
             GAME_KEY_CONNECTIONS -> { { drawConnectionsArt() } }
             GAME_KEY_WORDLE -> { { drawWordleArt() } }
             GAME_KEY_TRAILS -> { { drawTrailsArt() } }
+            GAME_KEY_SUDOKU -> { { drawSudokuArt() } }
             else -> null
         }
         if (art != null) {
@@ -201,6 +203,38 @@ private fun DrawScope.drawWordleArt() {
     val hit = Color(0xFF22A45D)
     val rows = listOf(listOf(miss, near, miss), listOf(hit, miss, near), listOf(hit, hit, hit))
     drawSquares(3) { row, column -> rows[row][column] }
+}
+
+/** A little 3×3 Sudoku box: cream peer cells, one orange selection (A3). */
+private fun DrawScope.drawSudokuArt() {
+    val step = size.width / 3
+    val gap = step * 0.06f
+    val side = step - gap * 2
+    val cream = Color(0xFFF8E8C0)
+    val white = Color(0xFFF8F8F8)
+    val orange = Color(0xFFFB9F00)
+    repeat(3) { row ->
+        repeat(3) { column ->
+            val face = when {
+                row == 1 && column == 1 -> orange
+                row == 1 || column == 1 -> cream
+                else -> white
+            }
+            drawRoundRect(
+                color = face,
+                topLeft = Offset(column * step + gap, row * step + gap),
+                size = Size(side, side),
+                cornerRadius = CornerRadius(step * 0.08f),
+            )
+        }
+    }
+    // The box's mid-grey border, echoing the real 9×9 board.
+    val ink = Color(0xFF989898)
+    val width = step * 0.07f
+    drawLine(ink, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = width)
+    drawLine(ink, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = width)
+    drawLine(ink, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = width)
+    drawLine(ink, Offset(size.width, 0f), Offset(size.width, size.height), strokeWidth = width)
 }
 
 /** A word traced through a letter grid. */

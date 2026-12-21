@@ -5,6 +5,7 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.SudokuResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
@@ -114,6 +115,22 @@ interface WordGamesApi {
      */
     @GET("api/trails/{date}/image")
     suspend fun trailsHintImage(@Path("date") date: String): ResponseBody
+
+    // -- Sudoku (S1 server / A1 app foundation) --------------------------------
+    // Kept on this single interface so the one FakeWordGamesApi boundary covers
+    // every HTTP call the app makes (AGENTS.md D26). Shapes mirror
+    // ``server/app/api.py`` exactly (plan §4.3). Sudoku has no artwork and no
+    // hint endpoint the app calls — the reveal order and the solutions ship in
+    // the puzzle payload so check/reveal/hint run offline (D7); the spoiler
+    // gate is UI-level (D47).
+
+    /** Today's Sudoku puzzles on the server's Melbourne clock; 404 until scraped. */
+    @GET("api/sudoku/today")
+    suspend fun sudokuPuzzleToday(): SudokuResponse
+
+    /** Sudoku puzzles for an explicit ``YYYY-MM-DD``; 404 when missing. */
+    @GET("api/sudoku/{date}")
+    suspend fun sudokuPuzzle(@Path("date") date: String): SudokuResponse
 
     /**
      * Latest release manifest (server contract: ``GET /api/app/version`` →

@@ -69,6 +69,8 @@ class TrailsRepositoryTest {
             db.trailsPuzzleDao(),
             db.trailsHintDao(),
             db.trailsGameStateDao(),
+            db.sudokuPuzzleDao(),
+            db.sudokuGameStateDao(),
             FileArtworkCache(context.filesDir),
             clock,
         )

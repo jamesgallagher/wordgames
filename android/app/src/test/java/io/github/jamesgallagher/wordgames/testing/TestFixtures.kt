@@ -4,6 +4,7 @@ import io.github.jamesgallagher.wordgames.data.WordGamesJson
 import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.SudokuResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
@@ -86,6 +87,22 @@ object TestFixtures {
 
     /** Raw Trails hint JSON text, for cache round-trip assertions. */
     fun trailsHintRaw(): String = json("trails-hint-2026-12-09.json")
+
+    /**
+     * Sudoku day payload (S1 server shape, plan §4.3: date,
+     * difficulty_options, one puzzle per difficulty with givens/solution/
+     * hints/nyt_id/version, day_roll_hour). The puzzle data is a deterministic
+     * valid Sudoku generated for the fixtures — public content only.
+     */
+    fun sudoku(): SudokuResponse =
+        WordGamesJson.json.decodeFromString(json("sudoku-2026-12-09.json"))
+
+    /** Raw Sudoku day JSON text, for cache round-trip assertions. */
+    fun sudokuRaw(): String = json("sudoku-2026-12-09.json")
+
+    /** Sudoku day payload with the optional fields missing (defensive defaults). */
+    fun sudokuMinimal(): SudokuResponse =
+        WordGamesJson.json.decodeFromString(json("sudoku-minimal.json"))
 
     /** Latest release manifest (``GET /api/app/version``; Stage B4). */
     fun appVersion(): VersionResponse =

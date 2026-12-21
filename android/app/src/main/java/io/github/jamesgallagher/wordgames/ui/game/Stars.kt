@@ -33,7 +33,16 @@ import kotlin.math.sin
 
 private val StarGold = Color(0xFFF5B800)
 private val StarGoldEdge = Color(0xFFC98F00)
-private val StarEmpty = Color(0x33888888)
+
+/**
+ * The outline of an empty slot. A4 polish: the old 20%-alpha grey was almost
+ * invisible on a light surface, so a zero-star result (the five outlines on
+ * every game's loss screen) read as nothing at all. Solid mid-grey clears the
+ * 3:1 non-text contrast floor on BOTH the light and dark game surfaces (D58);
+ * [StarsTest] guards the class.
+ */
+internal const val STAR_EMPTY_ARGB = 0xFF909090L
+private val StarEmpty = Color(STAR_EMPTY_ARGB)
 private val CrackColour = Color(0xFF5A3E00)
 
 /** How long one star takes to crack and fall, and the gap between stars. */
@@ -150,12 +159,17 @@ private fun DrawScope.drawWholeStar(path: Path) {
  */
 private fun DrawScope.drawStarSlot(p: Float) {
     val path = starPath()
-    drawPath(path, StarEmpty, style = Stroke(width = size.minDimension * 0.05f))
-    if (p >= 1f) return
+    // A whole gold star has no grey outline behind it; the visible empty-slot
+    // rim only belongs to an empty (or cracking) slot.
+    if (p >= 1f) {
+        drawPath(path, StarEmpty, style = Stroke(width = size.minDimension * 0.05f))
+        return
+    }
     if (p <= 0f) {
         drawWholeStar(path)
         return
     }
+    drawPath(path, StarEmpty, style = Stroke(width = size.minDimension * 0.05f))
     val crackPhase = (p / 0.3f).coerceIn(0f, 1f)
     val fall = ((p - 0.3f) / 0.7f).coerceIn(0f, 1f)
     val alpha = 1f - fall

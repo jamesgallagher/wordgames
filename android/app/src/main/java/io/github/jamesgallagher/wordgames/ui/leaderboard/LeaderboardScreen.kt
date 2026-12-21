@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.jamesgallagher.wordgames.domain.LeaderboardEntry
@@ -170,14 +171,41 @@ private fun EntryRow(entry: LeaderboardEntry) {
         )
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = if (entry.isYou) "${entry.name} (you)" else entry.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (entry.isYou) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (entry.isYou) "${entry.name} (you)" else entry.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (entry.isYou) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                // A4 (S2 board): the Sudoku board tags each entry with the
+                // difficulty it was played on; every other game's rows carry
+                // no difficulty and show no tag.
+                difficultyLabel(entry.difficulty)?.let { tag ->
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = tag,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .background(
+                                MaterialTheme.colorScheme.surface,
+                                RoundedCornerShape(6.dp),
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             StarRow(stars = entry.stars, startStars = entry.stars, onShown = {}, starSize = 16.dp)
+        }
+        // A4 polish: the Sudoku chip needs a gap from the solve time, or a row
+        // reads "Medium5:05". Only a row WITH a chip gets the spacer, so every
+        // non-Sudoku board keeps its old layout exactly.
+        val timeGap = entryTimeGap(entry.difficulty)
+        if (timeGap > 0.dp) {
+            Spacer(Modifier.width(timeGap))
         }
         Text(
             text = resultTime(entry),
@@ -199,6 +227,21 @@ fun rankBadge(rank: Int): String = when (rank) {
     else -> "$rank"
 }
 
+/**
+ * The entry's difficulty tag as the board shows it (A4/S2: "Easy" / "Medium" /
+ * "Hard" on the Sudoku board); null when the entry carries no difficulty —
+ * every non-Sudoku row — so those boards render exactly as before.
+ */
+fun difficultyLabel(difficulty: String?): String? =
+    difficulty?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }
+
+/** The gap between the difficulty chip and the trailing time (8 dp only on Sudoku rows). */
+const val DIFFICULTY_TIME_GAP_DP = 8
+
+/** How much room the chip leaves before the time; 0 dp on every non-Sudoku row. */
+fun entryTimeGap(difficulty: String?): Dp =
+    if (difficultyLabel(difficulty) != null) DIFFICULTY_TIME_GAP_DP.dp else 0.dp
+
 /** The solve time, or "Didn't solve" for a lost game. */
 fun resultTime(entry: LeaderboardEntry): String =
     if (entry.solved) formatPlayTime(entry.seconds.toLong()) else DID_NOT_SOLVE
@@ -208,5 +251,10 @@ fun entryDescription(entry: LeaderboardEntry): String {
     val who = if (entry.isYou) "${entry.name} (you)" else entry.name
     val stars = if (entry.stars == 1) "1 star" else "${entry.stars} stars"
     val result = if (entry.solved) "solved in ${formatPlayTime(entry.seconds.toLong())}" else "did not solve"
-    return "Rank ${entry.rank}, $who, $stars, $result"
+    // A4/S2: the Sudoku board's rows say which difficulty they were played on.
+    val difficulty = entry.difficulty
+        ?.takeIf { it.isNotBlank() }
+        ?.let { ", on ${it.lowercase()}" }
+        ?: ""
+    return "Rank ${entry.rank}, $who, $stars, $result$difficulty"
 }
