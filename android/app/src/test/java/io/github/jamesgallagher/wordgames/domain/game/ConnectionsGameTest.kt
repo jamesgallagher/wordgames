@@ -617,4 +617,14 @@ class ConnectionsGameTest {
         assertEquals(SubmitResult.Solved(0), game.submit())
         assertEquals(listOf("GLIMPSE"), game.state.solved.map { it.title })
     }
+
+    @Test
+    fun `isOneAway is true only for exactly three words of one group`() {
+        val puzzle = TestFixtures.puzzle().toDomain()
+        val groups = puzzle.categories.map { c -> c.words.map { it.boardPosition } }
+        val (a, b) = groups[0] to groups[1]
+        assertTrue(ConnectionsGame.isOneAway(puzzle, (a.take(3) + b.first()).toSet()))
+        assertFalse(ConnectionsGame.isOneAway(puzzle, (a.take(2) + b.take(2)).toSet()))
+        assertFalse(ConnectionsGame.isOneAway(puzzle, groups.map { it.first() }.toSet()))
+    }
 }

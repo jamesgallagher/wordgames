@@ -401,6 +401,91 @@ class ConnectionsViewModelTest {
             assertEquals(listOf(2, 9, 6, 3), game.selected)
         }
 
+    @Test
+    fun `each repeat of a wrong guess raises a new feedback token and points at that guess`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+
+            // Guess 1: one away. Guess 2: a plain miss (2+2).
+            listOf(3, 6, 9, 2).forEach(vm::onTileTap)
+            vm.onSubmit()
+            vm.onTileTap(9)
+            vm.onTileTap(4)
+            vm.onSubmit()
+            val afterMisses = gameOf(vm.state.value).feedbackToken
+            assertNull(gameOf(vm.state.value).repeatedGuessIndex)
+
+            // Back to guess 1's words: already tried, pointing at guess 1.
+            vm.onDeselectAll()
+            listOf(2, 3, 6, 9).forEach(vm::onTileTap)
+            vm.onSubmit()
+            var game = gameOf(vm.state.value)
+            assertEquals(GameFeedback.AlreadyGuessed, game.feedback)
+            assertEquals(0, game.repeatedGuessIndex)
+            assertEquals(afterMisses + 1, game.feedbackToken)
+
+            // Submitting the very same repeat again still bumps the token, so
+            // the screen replays the animation although nothing else changed.
+            vm.onSubmit()
+            game = gameOf(vm.state.value)
+            assertEquals(afterMisses + 2, game.feedbackToken)
+            assertEquals(2, game.mistakes)
+
+            // Any other action clears the flash and the pointer.
+            vm.onShuffle()
+            game = gameOf(vm.state.value)
+            assertNull(game.feedback)
+            assertNull(game.repeatedGuessIndex)
+        }
+
+    @Test
+    fun `previous guesses list only wrong guesses and colour only solved groups`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            assertTrue(gameOf(vm.state.value).previousGuesses.isEmpty())
+
+            // Wrong (one away: three SCUBA GEAR + one ZODIAC), then a correct
+            // guess, which must never appear in the list.
+            listOf(9, 3, 6, 2).forEach(vm::onTileTap)
+            vm.onSubmit()
+            vm.onDeselectAll()
+            listOf(0, 10, 12, 15).forEach(vm::onTileTap)
+            vm.onSubmit()
+
+            var guesses = gameOf(vm.state.value).previousGuesses
+            assertEquals(1, guesses.size)
+            assertTrue(guesses[0].oneAway)
+            // Board order, and nothing coloured: SCUBA GEAR is not solved yet.
+            val words = guesses[0].words
+            assertEquals(4, words.size)
+            assertTrue(words.all { it.colourIndex == null })
+
+            // Solve SCUBA GEAR: its three words in the old guess now show its colour.
+            listOf(3, 6, 9, 14).forEach(vm::onTileTap)
+            vm.onSubmit()
+            guesses = gameOf(vm.state.value).previousGuesses
+            assertEquals(1, guesses.size)
+            assertEquals(3, guesses[0].words.count { it.colourIndex != null })
+            assertEquals(1, guesses[0].words.count { it.colourIndex == null })
+        }
+
+    @Test
+    fun `previous guesses survive ViewModel recreation`() =
+        runTest(mainDispatcherRule.testDispatcher) {
+            val first = viewModel()
+            advanceUntilIdle()
+            listOf(3, 6, 9, 2).forEach(first::onTileTap)
+            first.onSubmit()
+            val before = gameOf(first.state.value).previousGuesses
+            awaitSavedGame(melbourneToday) { it.wrongGuesses.size == 1 }
+
+            val second = viewModel()
+            advanceUntilIdle()
+            assertEquals(before, gameOf(settled(second)).previousGuesses)
+        }
+
     /**
      * Cycle-2 regression (stale-feedback class, AGENTS.md rule 6): a rejected
      * fifth-tile tap used to reset the ViewModel's suppression flag and

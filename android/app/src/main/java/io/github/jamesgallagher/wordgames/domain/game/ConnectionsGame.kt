@@ -273,11 +273,7 @@ class ConnectionsGame(val puzzle: Puzzle) {
         // holds exactly three of the four selected words (research §2); a 2+2
         // split or four different categories is a plain miss.
         val mistakes = state.mistakes + 1
-        val oneAway = puzzle.categories
-            .filterNot { it.colourIndex in solvedIndices }
-            .any { category ->
-                category.words.count { it.boardPosition in selectedSet } == 3
-            }
+        val oneAway = isOneAway(puzzle, selectedSet)
         state = state.copy(
             mistakes = mistakes,
             wrongGuesses = state.wrongGuesses + listOf(selectedSet),
@@ -308,6 +304,19 @@ class ConnectionsGame(val puzzle: Puzzle) {
 
         /** Stars at the start of a game; hint and wrong guesses crack them. */
         const val MAX_STARS = 5
+
+        /**
+         * True when exactly three of the four [guess] positions belong to one
+         * category ("One away…"). Checking every category, solved or not, gives
+         * the same answer the player saw at submit time: a guess can only hold
+         * tiles still on the board, so a category with three of them was
+         * unsolved then. That lets the previous-guesses list recompute it from
+         * the stored guess alone.
+         */
+        fun isOneAway(puzzle: Puzzle, guess: Set<Int>): Boolean =
+            puzzle.categories.any { category ->
+                category.words.count { it.boardPosition in guess } == 3
+            }
 
         /** The star rule, shared with the saved-game leaderboard result. */
         fun starsFor(lost: Boolean, mistakes: Int, hintUsed: Boolean): Int =

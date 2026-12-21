@@ -1,5 +1,10 @@
 package io.github.jamesgallagher.wordgames.ui.game
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,17 +39,26 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import io.github.jamesgallagher.wordgames.R
 import io.github.jamesgallagher.wordgames.domain.formatPlayTime
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
@@ -66,10 +80,12 @@ import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
  *   on top.
  * - **Mistake counter**: four dots, filled left-to-right as mistakes are used
  *   (NYT-style), plus a compact "n / 4" label for clarity.
- * - **Feedback flash**: state-driven — "One away…" for [GameFeedback.OneAway],
- *   "You've already tried that!" for [GameFeedback.AlreadyGuessed]; the
- *   engine clears it on the next
- *   player action, so no timer is needed.
+ * - **Feedback**: "One away…" and "Already tried that!" pop up as a pill
+ *   floating above the grid (see ConnectionsGuessFeedback.kt); a repeated
+ *   guess also shakes the selected tiles and buzzes. The pill hides after a
+ *   few seconds or on the next action, which clears the feedback in the engine.
+ * - **Previous guesses**: a top-bar button (badge = wrong guesses so far)
+ *   opens a sheet with this puzzle's wrong guesses; no answers are shown.
  * - **Submit enablement**: enabled only when exactly 4 tiles are selected
  *   (the engine also rejects <4 submissions as Invalid).
  */
@@ -89,6 +105,13 @@ fun ConnectionsScreen(
     onShowLeaderboard: () -> Unit = {},
     onLeaderboardAutoShown: () -> Unit = {},
 ) {
+    val game = when (state) {
+        is ConnectionsUiState.Playing -> state.game
+        is ConnectionsUiState.Ended -> state.game
+        else -> null
+    }
+    var showPreviousGuesses by rememberSaveable { mutableStateOf(false) }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -102,6 +125,12 @@ fun ConnectionsScreen(
                     }
                 },
                 actions = {
+                    if (game != null) {
+                        PreviousGuessesButton(
+                            count = game.previousGuesses.size,
+                            onClick = { showPreviousGuesses = true },
+                        )
+                    }
                     // Light-bulb hint button (Stage B3 / PLAN §6); the hint glyph
                     // is separate from the launcher icon (Stage B4).
                     IconButton(onClick = onHint) {
@@ -134,6 +163,7 @@ fun ConnectionsScreen(
                     onDeselectAll = onDeselectAll,
                     onSubmit = onSubmit,
                     onStarsShown = onStarsShown,
+                    onSeeGuesses = { showPreviousGuesses = true },
                 )
 
                 is ConnectionsUiState.Ended -> {
@@ -152,6 +182,14 @@ fun ConnectionsScreen(
                 }
             }
         }
+    }
+
+    if (showPreviousGuesses && game != null) {
+        PreviousGuessesSheet(
+            guesses = game.previousGuesses,
+            repeatedIndex = game.repeatedGuessIndex,
+            onDismiss = { showPreviousGuesses = false },
+        )
     }
 }
 
@@ -226,7 +264,59 @@ private fun PlayingContent(
     onDeselectAll: () -> Unit,
     onSubmit: () -> Unit,
     onStarsShown: (Int) -> Unit,
+    onSeeGuesses: () -> Unit,
 ) {
+    val reduceMotion = rememberReducedMotion()
+    val view = LocalView.current
+    val accessibility = LocalAccessibilityManager.current
+    val shakeProgress = remember { Animatable(0f) }
+    var toast by remember { mutableStateOf<GameFeedback?>(null) }
+    // The last feedback token this screen has played, saved across rotation so
+    // turning the phone never replays an old pill or shake.
+    var playedToken by rememberSaveable { mutableLongStateOf(game.feedbackToken) }
+
+    // A new submission raised feedback: show the pill, and for a repeated
+    // guess shake the selected tiles and buzz. Keyed on the token so the same
+    // repeat submitted twice in a row plays again.
+    LaunchedEffect(game.feedbackToken) {
+        if (game.feedbackToken == playedToken) return@LaunchedEffect
+        playedToken = game.feedbackToken
+        val kind = game.feedback ?: return@LaunchedEffect
+        if (feedbackToastTitle(kind) == null) return@LaunchedEffect
+        toast = kind
+        if (kind == GameFeedback.AlreadyGuessed) {
+            view.performHapticFeedback(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    HapticFeedbackConstants.REJECT
+                } else {
+                    HapticFeedbackConstants.LONG_PRESS
+                },
+            )
+            if (!reduceMotion) {
+                launch {
+                    shakeProgress.snapTo(0f)
+                    shakeProgress.animateTo(1f, tween(TILE_SHAKE_MS, easing = LinearEasing))
+                    shakeProgress.snapTo(0f)
+                }
+            }
+        }
+        val hold = feedbackToastMillis(kind)
+        delay(
+            accessibility?.calculateRecommendedTimeoutMillis(
+                originalTimeoutMillis = hold,
+                containsIcons = kind == GameFeedback.AlreadyGuessed,
+                containsText = true,
+                containsControls = kind == GameFeedback.AlreadyGuessed,
+            ) ?: hold,
+        )
+        toast = null
+    }
+    // Any player action clears the feedback in the engine: hide the pill at once.
+    LaunchedEffect(game.feedback) {
+        if (game.feedback == null) toast = null
+    }
+    val shakePx = with(LocalDensity.current) { TILE_SHAKE_AMPLITUDE.toPx() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -249,24 +339,6 @@ private fun PlayingContent(
             Spacer(Modifier.size(6.dp))
         }
 
-        // Transient feedback (state-driven; engine clears it on next action).
-        val feedbackText = when (game.feedback) {
-            GameFeedback.OneAway -> "One away…"
-            GameFeedback.AlreadyGuessed -> ALREADY_TRIED_MESSAGE
-            GameFeedback.Miss, null -> null
-        }
-        if (feedbackText != null) {
-            Text(
-                text = feedbackText,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                textAlign = TextAlign.Center,
-            )
-        }
-
         GuessesLeft(guessesLeft = game.guessesLeft)
 
         PlayClock(
@@ -280,28 +352,50 @@ private fun PlayingContent(
         // 4×4 grid — tiles in display order (board_position order initially;
         // shuffle permutes the display only). Solved tiles have left the board.
         // The width cap keeps the square tiles sensible on tablets and in landscape.
-        Column(
+        // The feedback pill floats above the grid, over the stars and clock, so
+        // the board never moves and no tile is covered.
+        Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .widthIn(max = 480.dp)
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            game.tiles.chunked(4).forEach { rowTiles ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    rowTiles.forEach { tile ->
-                        WordTile(
-                            tile = tile,
-                            selected = game.selected.contains(tile.position),
-                            onClick = { onTileTap(tile.position) },
-                            modifier = Modifier.weight(1f),
-                        )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                game.tiles.chunked(4).forEach { rowTiles ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowTiles.forEach { tile ->
+                            val selected = game.selected.contains(tile.position)
+                            WordTile(
+                                tile = tile,
+                                selected = selected,
+                                onClick = { onTileTap(tile.position) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .graphicsLayer {
+                                        if (selected) {
+                                            translationX = shakeWave(shakeProgress.value) * shakePx
+                                        }
+                                    },
+                            )
+                        }
                     }
                 }
             }
+            FeedbackToast(
+                feedback = toast,
+                reduceMotion = reduceMotion,
+                onSeeGuesses = onSeeGuesses,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .floatAboveParent()
+                    .padding(horizontal = 4.dp),
+            )
         }
 
         Spacer(Modifier.size(12.dp))
@@ -574,5 +668,8 @@ const val LEADERBOARD_AUTO_SHOW_DELAY_MS = 3_000L
 /** "Solved in 4:05". */
 fun solvedInLine(elapsedMs: Long): String = "Solved in ${formatPlayTime(elapsedMs / 1000)}"
 
-/** Shown when the player re-submits four words they already tried. */
-const val ALREADY_TRIED_MESSAGE = "You've already tried that!"
+/** How long the selected tiles shake when a guess is repeated. */
+private const val TILE_SHAKE_MS = 500
+
+/** Peak sideways movement of the shaking tiles. */
+private val TILE_SHAKE_AMPLITUDE = 10.dp

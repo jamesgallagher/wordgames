@@ -36,6 +36,21 @@ data class RevealedCategory(
     val solved: Boolean,
 )
 
+/**
+ * One word of a previous wrong guess. [colourIndex] is set only when the
+ * player already knows the word's group — its category is solved, or the game
+ * is over and everything is revealed — so the list never gives away an answer.
+ */
+data class GuessWord(val content: String, val colourIndex: Int? = null)
+
+/** One earlier wrong guess for this puzzle, as the previous-guesses sheet lists it. */
+data class PreviousGuess(
+    /** The four words in board order. */
+    val words: List<GuessWord>,
+    /** The guess was "One away…" (already shown to the player at the time). */
+    val oneAway: Boolean,
+)
+
 /** Everything the playing/ended screen needs, mapped from the engine snapshot. */
 data class GameUiState(
     val puzzleDate: String,
@@ -48,6 +63,19 @@ data class GameUiState(
     val solvedBanners: List<SolvedBanner>,
     /** Transient feedback flash; null when there is nothing to show. */
     val feedback: GameFeedback?,
+    /**
+     * Goes up by one every time a submission raises [feedback], so the screen
+     * replays its animation even when the state is otherwise identical (the
+     * same four words resubmitted twice in a row).
+     */
+    val feedbackToken: Long = 0,
+    /** This puzzle's wrong guesses, oldest first (never the correct ones). */
+    val previousGuesses: List<PreviousGuess> = emptyList(),
+    /**
+     * Index in [previousGuesses] of the guess the player just tried again
+     * ([GameFeedback.AlreadyGuessed]); null otherwise.
+     */
+    val repeatedGuessIndex: Int? = null,
     /** Stars earned so far (0–5): the hint and each wrong guess crack one. */
     val stars: Int = ConnectionsGame.MAX_STARS,
     /** Wrong guesses left before the game is lost. */
@@ -128,6 +156,9 @@ class ConnectionsViewModel(
 
     /** See [GameUiState.starsShown]. */
     private var starsShown: Int = ConnectionsGame.MAX_STARS
+
+    /** See [GameUiState.feedbackToken]. */
+    private var feedbackToken: Long = 0
 
     // Play timer (D35): it runs only while the game is on screen (the board or
     // its hint) with the app in front, and stops for good when the game ends.
@@ -295,6 +326,7 @@ class ConnectionsViewModel(
         val engine = game ?: return
         val wasOngoing = engine.state.outcome == GameOutcome.Ongoing
         engine.submit()
+        if (engine.state.feedback != null) feedbackToken += 1
         val finished = wasOngoing && engine.state.outcome != GameOutcome.Ongoing
         if (finished) {
             // The clock stops at the final guess; the result goes to the board.
@@ -345,6 +377,13 @@ class ConnectionsViewModel(
             )
         }
 
+        val previous = previousGuesses(snapshot)
+        val repeatedIndex = if (snapshot.feedback == GameFeedback.AlreadyGuessed) {
+            snapshot.wrongGuesses.indexOf(snapshot.selected.toSet()).takeIf { it >= 0 }
+        } else {
+            null
+        }
+
         val playing = GameUiState(
             puzzleDate = snapshot.puzzle.date,
             tiles = tiles,
@@ -352,6 +391,9 @@ class ConnectionsViewModel(
             mistakes = snapshot.mistakes,
             solvedBanners = banners,
             feedback = snapshot.feedback,
+            feedbackToken = feedbackToken,
+            previousGuesses = previous,
+            repeatedGuessIndex = repeatedIndex,
             stars = snapshot.stars,
             guessesLeft = snapshot.guessesLeft,
             starsShown = starsShown,
@@ -383,6 +425,32 @@ class ConnectionsViewModel(
                     solved = category.colourIndex in solvedIndices,
                 )
             }
+    }
+}
+
+/**
+ * This puzzle's wrong guesses for the previous-guesses sheet, oldest first.
+ * Words are in board order. A word is coloured only when its group is already
+ * known to the player (solved, or the game is over), so nothing is spoiled.
+ */
+internal fun previousGuesses(snapshot: ConnectionsGameState): List<PreviousGuess> {
+    val revealAll = snapshot.outcome != GameOutcome.Ongoing
+    val solvedIndices = snapshot.solved.map { it.colourIndex }.toSet()
+    val wordAt = snapshot.puzzle.categories
+        .flatMap { category -> category.words.map { word -> word to category.colourIndex } }
+        .associateBy { (word, _) -> word.boardPosition }
+    return snapshot.wrongGuesses.map { guess ->
+        PreviousGuess(
+            words = guess.sorted().mapNotNull { position ->
+                wordAt[position]?.let { (word, colourIndex) ->
+                    GuessWord(
+                        content = word.content,
+                        colourIndex = colourIndex.takeIf { revealAll || it in solvedIndices },
+                    )
+                }
+            },
+            oneAway = ConnectionsGame.isOneAway(snapshot.puzzle, guess),
+        )
     }
 }
 
