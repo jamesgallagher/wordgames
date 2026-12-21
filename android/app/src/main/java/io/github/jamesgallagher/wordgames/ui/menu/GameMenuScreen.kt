@@ -30,6 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -39,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -47,7 +52,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import androidx.core.view.WindowCompat
+import io.github.jamesgallagher.wordgames.R
+import io.github.jamesgallagher.wordgames.domain.Appearance
 import io.github.jamesgallagher.wordgames.domain.Game
+import io.github.jamesgallagher.wordgames.ui.theme.isAppInDarkTheme
 
 private val Ink = Color(HomeColours.INK)
 private val OnBackground = Color(HomeColours.ON_BACKGROUND)
@@ -82,8 +91,12 @@ fun GameMenuScreen(
     footer: @Composable () -> Unit = {},
     /** The Christmas look while it is in season (D56). */
     season: HomeSeason = HomeSeason.STANDARD,
+    /** The games' light/dark choice (D58); the home screen itself never changes. */
+    appearance: Appearance = Appearance.DEFAULT,
+    onAppearanceChange: (Appearance) -> Unit = {},
 ) {
     val christmas = season == HomeSeason.CHRISTMAS_EVE
+    var showAppearance by rememberSaveable { mutableStateOf(false) }
     HomeSystemBars(christmas)
     MaterialTheme(colorScheme = HomeScheme) {
         Surface(color = Color.Transparent, contentColor = OnBackground) {
@@ -110,6 +123,8 @@ fun GameMenuScreen(
                                 refreshing = state.refreshing,
                                 onRefresh = onRefresh,
                                 christmas = christmas,
+                                appearance = appearance,
+                                onAppearance = { showAppearance = true },
                             )
                         }
                         if (state.fromCache) {
@@ -145,6 +160,15 @@ fun GameMenuScreen(
             }
         }
     }
+    // Outside the home look on purpose: drawn in the games' theme, so it turns
+    // light or dark as soon as a choice is made.
+    if (showAppearance) {
+        AppearanceDialog(
+            current = appearance,
+            onChoose = onAppearanceChange,
+            onDismiss = { showAppearance = false },
+        )
+    }
 }
 
 /** Blends the system bars into the backdrop while the menu is on screen. */
@@ -152,9 +176,18 @@ fun GameMenuScreen(
 @Composable
 private fun HomeSystemBars(christmas: Boolean) {
     val window = (LocalContext.current as? Activity)?.window ?: return
-    DisposableEffect(window, christmas) {
+    // Keyed on the games' theme too: changing Appearance here re-paints the
+    // app bars underneath (D58), so these must go back on top afterwards.
+    val gamesDark = isAppInDarkTheme()
+    DisposableEffect(window, christmas, gamesDark) {
         val statusBar = window.statusBarColor
         val navigationBar = window.navigationBarColor
+        val insets = WindowCompat.getInsetsController(window, window.decorView)
+        val lightStatusIcons = insets.isAppearanceLightStatusBars
+        val lightNavigationIcons = insets.isAppearanceLightNavigationBars
+        // The backdrop is dark in every season: light icons on it.
+        insets.isAppearanceLightStatusBars = false
+        insets.isAppearanceLightNavigationBars = false
         if (christmas) {
             window.statusBarColor = ChristmasColours.background.first().toInt()
             window.navigationBarColor = ChristmasColours.background.first().toInt()
@@ -165,29 +198,47 @@ private fun HomeSystemBars(christmas: Boolean) {
         onDispose {
             window.statusBarColor = statusBar
             window.navigationBarColor = navigationBar
+            insets.isAppearanceLightStatusBars = lightStatusIcons
+            insets.isAppearanceLightNavigationBars = lightNavigationIcons
         }
     }
 }
 
 /** "WORD GAMES" in tumbling letter tiles, with the refresh button. */
 @Composable
-private fun HomeTitle(refreshing: Boolean, onRefresh: () -> Unit, christmas: Boolean) {
+private fun HomeTitle(
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    christmas: Boolean,
+    appearance: Appearance,
+    onAppearance: () -> Unit,
+) {
     val look = if (christmas) ChristmasTitle else StandardTitle
+    val pill = if (christmas) Color(ChristmasColours.PILL) else Ink.copy(alpha = 0.45f)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(
-            onClick = onRefresh,
-            enabled = !refreshing,
-            modifier = Modifier
-                .align(Alignment.End)
-                .background(
-                    if (christmas) Color(ChristmasColours.PILL) else Ink.copy(alpha = 0.45f),
-                    CircleShape,
-                ),
+        Row(
+            modifier = Modifier.align(Alignment.End),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = "Refresh game list",
-            )
+            IconButton(
+                onClick = onAppearance,
+                modifier = Modifier.background(pill, CircleShape),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_appearance),
+                    contentDescription = appearanceButtonDescription(appearance),
+                )
+            }
+            IconButton(
+                onClick = onRefresh,
+                enabled = !refreshing,
+                modifier = Modifier.background(pill, CircleShape),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Refresh game list",
+                )
+            }
         }
         BoxWithConstraints(
             contentAlignment = Alignment.Center,

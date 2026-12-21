@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.jamesgallagher.wordgames.BuildConfig
 import io.github.jamesgallagher.wordgames.di.AppContainer
+import io.github.jamesgallagher.wordgames.domain.Appearance
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
@@ -83,7 +84,11 @@ class MainActivity : ComponentActivity() {
         container.triggerLaunchRefresh()
 
         setContent {
-            WordGamesTheme {
+            // D58: the player's light/dark choice for every game. Nothing is
+            // drawn until it is read, so a dark choice never flashes light.
+            val appearance by container.preferences.appearance
+                .collectAsStateWithLifecycle(initialValue = null)
+            WordGamesTheme(appearance = appearance ?: return@setContent) {
                 val menuViewModel: GameMenuViewModel = viewModel(
                     factory = GameMenuViewModelFactory(container.repository),
                 )
@@ -211,6 +216,10 @@ class MainActivity : ComponentActivity() {
                         },
                         onRefresh = menuViewModel::refresh,
                         season = rememberHomeSeason(container.clock),
+                        appearance = appearance ?: Appearance.DEFAULT,
+                        onAppearanceChange = { choice ->
+                            scope.launch { container.preferences.setAppearance(choice) }
+                        },
                         footer = {
                             VersionFooter(
                                 installedVersionName = BuildConfig.VERSION_NAME,

@@ -2,8 +2,8 @@ package io.github.jamesgallagher.wordgames.ui.game
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.foundation.isSystemInDarkTheme
 import io.github.jamesgallagher.wordgames.domain.game.WordleTile
+import io.github.jamesgallagher.wordgames.ui.theme.isAppInDarkTheme
 
 /**
  * The Wordle tile/keyboard feedback colours (W4) — a single source of truth,
@@ -84,6 +84,6 @@ object WordleColours {
  */
 @Composable
 fun rememberWordlePalette(): WordleColours.Palette {
-    val isDark = isSystemInDarkTheme()
+    val isDark = isAppInDarkTheme()
     return remember(isDark) { WordleColours.palette(isDark) }
 }

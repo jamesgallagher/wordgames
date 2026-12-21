@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import io.github.jamesgallagher.wordgames.domain.Appearance
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -165,5 +166,24 @@ class AppPreferencesTest {
         assertEquals(5, prefs.dayRollHour())
         prefs.setDayRollHour(24) // not an hour: ignored
         assertEquals(5, prefs.dayRollHour())
+    }
+
+    @Test
+    fun `appearance matches the phone until the player picks one`() = runBlocking {
+        val prefs = AppPreferences(newDataStore(prefsFile))
+        assertEquals(Appearance.System, prefs.appearance.first())
+    }
+
+    @Test
+    fun `chosen appearance is stored on disk and survives a reopen`() = runBlocking {
+        val prefs = AppPreferences(newDataStore(prefsFile))
+        prefs.setAppearance(Appearance.Dark)
+        assertEquals(Appearance.Dark, prefs.appearance.first())
+
+        val reopened = AppPreferences(newDataStore(copyOfPreferencesFile()))
+        assertEquals(Appearance.Dark, reopened.appearance.first())
+
+        prefs.setAppearance(Appearance.Light)
+        assertEquals(Appearance.Light, prefs.appearance.first())
     }
 }

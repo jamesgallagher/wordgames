@@ -1,0 +1,19 @@
+<!--
+  Appearance (light/dark) icon for the home screen: a circle, half filled.
+  Tinted at the call site.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Outline -->
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:pathData="M12,3A9,9 0,1 1,12 21A9,9 0,1 1,12 3Z" />
+    <!-- Filled left half -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M12,3A9,9 0,0 0,12 21Z" />
+</vector>

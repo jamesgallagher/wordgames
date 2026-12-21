@@ -1,8 +1,8 @@
 package io.github.jamesgallagher.wordgames.ui.game
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import io.github.jamesgallagher.wordgames.ui.theme.isAppInDarkTheme
 
 /**
  * The Trails palette (T4 designer card). Our own colours, **not** the
@@ -104,6 +104,6 @@ object TrailsColours {
 /** The current theme's [TrailsColours.Palette]. */
 @Composable
 fun rememberTrailsPalette(): TrailsColours.Palette {
-    val isDark = isSystemInDarkTheme()
+    val isDark = isAppInDarkTheme()
     return remember(isDark) { TrailsColours.palette(isDark) }
 }

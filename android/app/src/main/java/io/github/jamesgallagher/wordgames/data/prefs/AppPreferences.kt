@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import io.github.jamesgallagher.wordgames.domain.Appearance
 import io.github.jamesgallagher.wordgames.domain.DEFAULT_DAY_ROLL_HOUR
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -81,11 +82,19 @@ class AppPreferences internal constructor(
         store.edit { prefs -> prefs[Keys.DAY_ROLL_HOUR] = hour }
     }
 
+    /** Light, dark or match the phone, for every game (D58). Defaults to matching the phone. */
+    val appearance: Flow<Appearance> = store.data.map { Appearance.fromStorage(it[Keys.APPEARANCE]) }
+
+    suspend fun setAppearance(appearance: Appearance) {
+        store.edit { prefs -> prefs[Keys.APPEARANCE] = appearance.storageValue }
+    }
+
     private object Keys {
         val SELECTED_GAME_KEY = stringPreferencesKey("selected_game_key")
         val PLAYER_NAME = stringPreferencesKey("player_name")
         val PLAYER_ID = stringPreferencesKey("player_id")
         val DAY_ROLL_HOUR = intPreferencesKey("day_roll_hour")
+        val APPEARANCE = stringPreferencesKey("appearance")
     }
 }
 
