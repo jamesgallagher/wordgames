@@ -1,5 +1,6 @@
 """Async SQLAlchemy engine/session factory and DB initialisation."""
 
+import logging
 from collections.abc import AsyncIterator
 
 from sqlalchemy.ext.asyncio import (
@@ -11,6 +12,8 @@ from sqlalchemy.ext.asyncio import (
 
 from app import models  # noqa: F401  (ensure mappers are registered)
 from app.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 def make_engine(database_url: str | None = None) -> AsyncEngine:
@@ -110,18 +113,81 @@ def _rebuild_leaderboard(sync_conn, copy_sql: str) -> None:
     sync_conn.exec_driver_sql("DROP TABLE leaderboard_entries_old")
 
 
+def _rename_table(sync_conn, old: str, new: str) -> None:
+    """Rename ``old`` → ``new`` in place (game/table renames).
+
+    ``init_db`` runs ``create_all`` BEFORE ``_migrate``, so on a deployed old
+    database the NEW table already exists (empty, from the current metadata)
+    while the old table holds the real rows:
+
+    - old missing → nothing to do (fresh database: ``create_all`` made *new*).
+    - new missing → plain rename.
+    - BOTH exist and *new* is EMPTY → drop the empty new table, then rename.
+    - BOTH exist and *new* has rows → ambiguous state (two histories merged);
+      log a warning and leave both tables alone — deterministic and safe:
+      no data is ever dropped or merged by guesswork.
+    """
+    if not _table_exists(sync_conn, old):
+        return
+    if not _table_exists(sync_conn, new):
+        sync_conn.exec_driver_sql(f'ALTER TABLE "{old}" RENAME TO "{new}"')
+        return
+    row_count = sync_conn.exec_driver_sql(
+        f'SELECT COUNT(*) FROM "{new}"'
+    ).fetchone()[0]
+    if row_count == 0:
+        sync_conn.exec_driver_sql(f'DROP TABLE "{new}"')
+        sync_conn.exec_driver_sql(f'ALTER TABLE "{old}" RENAME TO "{new}"')
+    else:
+        logger.warning(
+            "migration: both %s and %s exist and %s holds rows — leaving both "
+            "tables untouched (ambiguous state; inspect manually)",
+            old, new, new,
+        )
+
+
+def _rename_column(sync_conn, table: str, old: str, new: str) -> None:
+    """Rename a column in place (``ALTER TABLE ... RENAME COLUMN``, SQLite ≥
+    3.25), guarded so a current database is a no-op."""
+    if not _table_exists(sync_conn, table):
+        return
+    columns = _table_columns(sync_conn, table)
+    if old in columns and new not in columns:
+        sync_conn.exec_driver_sql(
+            f'ALTER TABLE "{table}" RENAME COLUMN "{old}" TO "{new}"'
+        )
+
+
+def _update_values(sync_conn, table: str, column: str, old: str, new: str) -> None:
+    """``UPDATE table SET column=new WHERE column=old``, guarded."""
+    if not _table_exists(sync_conn, table):
+        return
+    if column not in _table_columns(sync_conn, table):
+        return
+    sync_conn.exec_driver_sql(
+        f'UPDATE "{table}" SET "{column}" = ? WHERE "{column}" = ?', (new, old)
+    )
+
+
 def _migrate(sync_conn) -> None:
-    """Lightweight in-place migrations for databases created before W1a/S1/S2.
+    """Lightweight in-place migrations for deployed databases.
 
     ``create_all`` only creates missing tables; it never ALTERs existing ones.
-    The deployed Unraid DB has ``leaderboard_entries`` (old unique constraint,
-    no ``game``), ``scrape_runs`` (no ``game``) and ``trails_puzzles`` (no
-    ``source``/artwork columns), so:
+    A deployed Unraid DB may predate any of these changes, so:
 
+    - **Strands rename (2026-12):** the game formerly keyed under the old
+      name is keyed ``strands``. The old puzzle/theme tables are RENAMED to
+      ``strands_puzzles``/``strands_themes`` (``_rename_table``), the old
+      source-branded column names are renamed to ``source_id``/
+      ``source_print_date`` (``_rename_column``), and the stored scraped-day
+      sentinels and game keys are updated to their new values
+      (``_update_values``). The statements below name the old identifiers —
+      that is what performs the rename.
     - ``scrape_runs``: ``ADD COLUMN game`` is enough (constraint unchanged).
-    - ``trails_puzzles``: ``ADD COLUMN source`` (+ nullable artwork columns)
-      for S1's NYT Strands days (D43); existing rows keep the ``generated``
-      default.
+    - ``strands_puzzles``: ``ADD COLUMN source`` (+ nullable artwork columns)
+      for the scraped source days (D43); existing rows keep the ``generated``
+      default. Runs AFTER the table rename, so it targets whichever name the
+      table ended up with.
     - ``leaderboard_entries``: the unique constraint changed twice — W1a to
       (puzzle_date, game, player_id), S2 to (puzzle_date, game, player_id,
       difficulty) for Sudoku's per-difficulty entries. SQLite cannot ALTER a
@@ -137,10 +203,11 @@ def _migrate(sync_conn) -> None:
     explicit indexes of the old table (whatever they are) before recreating
     makes the rebuild succeed for any pre-W1a schema, not just this one.
 
-    Idempotent: a current DB (``difficulty`` present) only gets the S2
-    follow-up partial unique index if it is missing — ``_ensure_null_dedup_index``
-    guards on index absence, dedupes any pre-existing NULL-difficulty
-    duplicates (keeping the first result), and re-running is a no-op.
+    Idempotent: every step is guarded (table/column presence, row counts), so
+    a current DB only gets the S2 follow-up partial unique index if it is
+    missing — ``_ensure_null_dedup_index`` guards on index absence, dedupes
+    any pre-existing NULL-difficulty duplicates (keeping the first result),
+    and re-running is a no-op.
     """
     if _table_exists(sync_conn, "scrape_runs") and "game" not in _table_columns(
         sync_conn, "scrape_runs"
@@ -149,26 +216,47 @@ def _migrate(sync_conn) -> None:
             "ALTER TABLE scrape_runs ADD COLUMN game VARCHAR(20) DEFAULT 'connections'"
         )
 
-    # S1 (D43): NYT Strands days live in trails_puzzles too. ``source``
-    # distinguishes scraped ("nyt") from generated ("generated") rows; the
+    # Strands rename: the old table names are renamed in place BEFORE the
+    # column-add step below, which then targets ``strands_puzzles`` whatever
+    # name the table ended up with (see ``_rename_table`` for the both-exist
+    # rules).
+    _rename_table(sync_conn, "trails_puzzles", "strands_puzzles")
+    _rename_table(sync_conn, "trails_themes", "strands_themes")
+
+    # S1 (D43): scraped source days live in strands_puzzles too. ``source``
+    # distinguishes scraped ("scraped") from generated ("generated") rows; the
     # artwork columns are best-effort Sidekick artwork (nullable). Same
     # guarded ADD COLUMN pattern as scrape_runs above — new DBs get all
     # three from create_all, deployed DBs gain them here.
-    if _table_exists(sync_conn, "trails_puzzles"):
-        trails_columns = _table_columns(sync_conn, "trails_puzzles")
-        if "source" not in trails_columns:
+    if _table_exists(sync_conn, "strands_puzzles"):
+        strands_columns = _table_columns(sync_conn, "strands_puzzles")
+        if "source" not in strands_columns:
             sync_conn.exec_driver_sql(
-                "ALTER TABLE trails_puzzles ADD COLUMN source "
+                "ALTER TABLE strands_puzzles ADD COLUMN source "
                 "VARCHAR(10) NOT NULL DEFAULT 'generated'"
             )
-        if "artwork_path" not in trails_columns:
+        if "artwork_path" not in strands_columns:
             sync_conn.exec_driver_sql(
-                "ALTER TABLE trails_puzzles ADD COLUMN artwork_path TEXT"
+                "ALTER TABLE strands_puzzles ADD COLUMN artwork_path TEXT"
             )
-        if "artwork_rendition" not in trails_columns:
+        if "artwork_rendition" not in strands_columns:
             sync_conn.exec_driver_sql(
-                "ALTER TABLE trails_puzzles ADD COLUMN artwork_rendition VARCHAR(40)"
+                "ALTER TABLE strands_puzzles ADD COLUMN artwork_rendition VARCHAR(40)"
             )
+
+    # Column renames (source-branded names → neutral ones): the stored column
+    # names followed the source's branding; the game's own vocabulary is
+    # neutral now. The old names appear only in these statements.
+    _rename_column(sync_conn, "puzzles", "nyt_id", "source_id")
+    _rename_column(sync_conn, "wordle_puzzles", "nyt_id", "source_id")
+    _rename_column(sync_conn, "sudoku_puzzles", "nyt_id", "source_id")
+    _rename_column(sync_conn, "sudoku_puzzles", "nyt_print_date", "source_print_date")
+
+    # Stored sentinel values from the old naming (guarded, idempotent).
+    _update_values(sync_conn, "strands_puzzles", "source", "nyt", "scraped")
+    _update_values(sync_conn, "strands_puzzles", "theme_slug", "nyt", "scraped")
+    _update_values(sync_conn, "leaderboard_entries", "game", "trails", "strands")
+    _update_values(sync_conn, "scrape_runs", "game", "trails", "strands")
 
     if not _table_exists(sync_conn, "leaderboard_entries"):
         return  # create_all will make it with the new schema.

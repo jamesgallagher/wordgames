@@ -6,8 +6,8 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.SudokuResponse
-import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
-import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.StrandsHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.StrandsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
@@ -81,40 +81,40 @@ interface WordGamesApi {
     @GET("api/wordle/{date}/image")
     suspend fun wordleHintImage(@Path("date") date: String): ResponseBody
 
-    // -- Trails (T1d server / T2 app foundation / T5 hint artwork) ------------
+    // -- Strands (T1d server / T2 app foundation / T5 hint artwork) ------------
     // Kept on this single interface so the one FakeWordGamesApi boundary covers
     // every HTTP call the app makes (AGENTS.md D26). Shapes mirror
-    // ``server/app/trails/api.py`` exactly. T5 wires the Sidekick artwork
-    // endpoint below (S2 added ``GET /api/trails/{date}/image`` + the hint
+    // ``server/app/strands/api.py`` exactly. T5 wires the Sidekick artwork
+    // endpoint below (S2 added ``GET /api/strands/{date}/image`` + the hint
     // payload's non-null ``image_url`` when an image exists, D43).
 
-    /** Today's Trails puzzle on the server's Melbourne clock; 404 until made. */
-    @GET("api/trails/today")
-    suspend fun trailsPuzzleToday(): TrailsPuzzleResponse
+    /** Today's Strands puzzle on the server's Melbourne clock; 404 until made. */
+    @GET("api/strands/today")
+    suspend fun strandsPuzzleToday(): StrandsPuzzleResponse
 
-    /** Trails puzzle for an explicit ``YYYY-MM-DD``; 404 when missing. */
-    @GET("api/trails/{date}")
-    suspend fun trailsPuzzle(@Path("date") date: String): TrailsPuzzleResponse
+    /** Strands puzzle for an explicit ``YYYY-MM-DD``; 404 when missing. */
+    @GET("api/strands/{date}")
+    suspend fun strandsPuzzle(@Path("date") date: String): StrandsPuzzleResponse
 
     /**
-     * The four Trails lightbulb rows + artwork URL for a date; 404 missing.
-     * [TrailsHintResponse.imageUrl] is null until the server has artwork for
+     * The four Strands lightbulb rows + artwork URL for a date; 404 missing.
+     * [StrandsHintResponse.imageUrl] is null until the server has artwork for
      * the date (no artwork → the hint screen hides the block).
      */
-    @GET("api/trails/{date}/hint")
-    suspend fun trailsHint(@Path("date") date: String): TrailsHintResponse
+    @GET("api/strands/{date}/hint")
+    suspend fun strandsHint(@Path("date") date: String): StrandsHintResponse
 
     /**
      * The day's Sidekick artwork bytes for a date (S2 server contract:
-     * ``GET /api/trails/{date}/image`` → FileResponse, 404 when the article
+     * ``GET /api/strands/{date}/image`` → FileResponse, 404 when the article
      * was missing or the artwork file is gone, D43). A raw [ResponseBody] —
      * Retrofit handles it natively, no JSON converter involved. The repository
-     * caches the bytes under the **trails** key in the game-prefixed
+     * caches the bytes under the **strands** key in the game-prefixed
      * [io.github.jamesgallagher.wordgames.data.artwork.ArtworkCache], so a
-     * date's Connections/Wordle/Trails images never collide (T2-N1).
+     * date's Connections/Wordle/Strands images never collide (T2-N1).
      */
-    @GET("api/trails/{date}/image")
-    suspend fun trailsHintImage(@Path("date") date: String): ResponseBody
+    @GET("api/strands/{date}/image")
+    suspend fun strandsHintImage(@Path("date") date: String): ResponseBody
 
     // -- Sudoku (S1 server / A1 app foundation) --------------------------------
     // Kept on this single interface so the one FakeWordGamesApi boundary covers

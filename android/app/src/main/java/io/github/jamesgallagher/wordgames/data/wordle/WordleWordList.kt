@@ -11,9 +11,9 @@ import android.content.Context
  * `^[a-z]{5}$` (five lowercase letters), sorted and de-duplicated:
  * **15,920 words**, LF line endings, no BOM. One entry was removed before the
  * first push because it matched a private term in the privacy gate (the term is
- * not recorded here). It is deliberately **not**
- * NYT-derived, so bundling it carries no NYT ToS risk (the D1 scraping rules
- * cover NYT content only; a public-domain word list is safe to ship).
+ * not recorded here). It is deliberately **not** derived from the source,
+ * so bundling it carries no source ToS risk (the D1 scraping rules cover
+ * source content only; a public-domain word list is safe to ship).
  *
  * **Defensive loading (criterion 5):** git may normalise the asset to CRLF on
  * a Windows checkout, and a `\r` left on a word would make every guess of

@@ -4,7 +4,7 @@ import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import java.util.Locale
 
 /**
- * One tile's feedback colour after a submitted guess — NYT's three states:
+ * One tile's feedback colour after a submitted guess — the source's three states:
  * [Correct] (green: the letter is in the word at this position), [Present]
  * (yellow: the letter is in the word elsewhere) and [Absent] (gray: the
  * letter is not in the word, or its only occurrences are already matched).
@@ -21,7 +21,7 @@ sealed interface WordleSubmitResult {
     /**
      * The guess was not accepted — wrong length or not a valid word (and not
      * the day's solution). **No row is consumed** and the typed guess is kept
-     * so the player can fix it (NYT parity).
+     * so the player can fix it (source parity).
      */
     data object Rejected : WordleSubmitResult
 
@@ -99,7 +99,7 @@ data class WordleGameState(
 }
 
 /**
- * NYT-standard feedback for one guess (card criterion 2), with correct
+ * source-standard feedback for one guess (card criterion 2), with correct
  * duplicate-letter handling:
  *
  * 1. **Exact matches** ([WordleTile.Correct]): guess[i] == solution[i]. Those
@@ -153,7 +153,7 @@ fun wordleFeedback(guess: String, solution: String): List<WordleTile> {
 /**
  * Wordle game engine — pure Kotlin, zero Android dependencies, fully
  * unit-testable with zero mocks (AGENTS.md D26; mirrors [ConnectionsGame]).
- * NYT rules verbatim: **five-letter words, six guesses** (card criterion 1).
+ * the source's rules verbatim: **five-letter words, six guesses** (card criterion 1).
  *
  * Guess acceptance goes through the injected [GuessValidator] (the bundled
  * word list + the day's solution — the solution is always accepted even when
@@ -214,7 +214,7 @@ class WordleGame(
     }
 
     /**
-     * Submit the in-progress guess (NYT rules, card criterion 3):
+     * Submit the in-progress guess (the source's rules, card criterion 3):
      *
      * - **Not accepted** (wrong length or not a valid word — [GuessValidator])
      *   → [WordleSubmitResult.Rejected]: **no row consumed**, the typed guess
@@ -290,10 +290,10 @@ class WordleGame(
     }
 
     companion object {
-        /** NYT parity: five-letter words (card criterion 1). */
+        /** source parity: five-letter words (card criterion 1). */
         const val WORD_LENGTH = 5
 
-        /** NYT parity: six guesses ends the game (card criterion 1). */
+        /** source parity: six guesses ends the game (card criterion 1). */
         const val MAX_GUESSES = 6
 
         /** Stars at the start of a game; the hint and wrong guesses crack them (D50). */

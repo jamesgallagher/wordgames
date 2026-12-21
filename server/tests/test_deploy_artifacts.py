@@ -39,7 +39,8 @@ DEPLOY_DATABASE_PATH = "/data/wordgames.db"
 EXPECTED_UID = 1000
 EXPECTED_GID = 1000
 
-# The 15 env vars the Unraid template must expose (card Stage A5, D15/D24).
+# The 16 env vars the Unraid template must expose (card Stage A5, D15/D24;
+# PUZZLE_SOURCE_URL added with the puzzle-source config move).
 ENV_VARS = (
     "DATABASE_URL",
     "SMTP_HOST",
@@ -52,6 +53,7 @@ ENV_VARS = (
     "JWT_SECRET",
     "SCHEDULER_ENABLED",
     "PUZZLE_TIMEZONE",
+    "PUZZLE_SOURCE_URL",
     "SCRAPE_MAX_ATTEMPTS",
     "SCRAPE_RETRY_DELAYS",
     "SCRAPE_HOUR",

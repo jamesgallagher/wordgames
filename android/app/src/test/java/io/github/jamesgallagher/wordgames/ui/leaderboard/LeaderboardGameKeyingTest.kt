@@ -11,12 +11,12 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
-import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_STRANDS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.PlayerIdentity
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
-import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
+import io.github.jamesgallagher.wordgames.domain.game.StrandsGame
 import io.github.jamesgallagher.wordgames.domain.game.WordleGameState
 import io.github.jamesgallagher.wordgames.testing.FakeWordGamesApi
 import io.github.jamesgallagher.wordgames.testing.FixedAppClock
@@ -109,9 +109,9 @@ class LeaderboardGameKeyingTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
-            db.trailsPuzzleDao(),
-            db.trailsHintDao(),
-            db.trailsGameStateDao(),
+            db.strandsPuzzleDao(),
+            db.strandsHintDao(),
+            db.strandsGameStateDao(),
             db.sudokuPuzzleDao(),
             db.sudokuGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
@@ -202,7 +202,7 @@ class LeaderboardGameKeyingTest {
                 puzzleNumber = 2001,
                 editor = "Sam",
                 solution = "ZILCH",
-                nytId = 2383,
+                sourceId = 2383,
             )
             val won = WordleGameState(
                 puzzle = puzzle,
@@ -236,21 +236,21 @@ class LeaderboardGameKeyingTest {
         }
 
     // ------------------------------------------------------------------
-    // T5 / D40: the Trails board is keyed like every other game's board
+    // T5 / D40: the Strands board is keyed like every other game's board
     // ------------------------------------------------------------------
 
     @Test
-    fun `the trails leaderboard key is distinct and per-game`() =
+    fun `the strands leaderboard key is distinct and per-game`() =
         runTest(mainDispatcherRule.testDispatcher) {
-            assertEquals("leaderboard-trails", leaderboardViewModelKey(GAME_KEY_TRAILS))
+            assertEquals("leaderboard-strands", leaderboardViewModelKey(GAME_KEY_STRANDS))
             assertEquals(
-                listOf("leaderboard-connections", "leaderboard-wordle", "leaderboard-trails"),
-                listOf(GAME_KEY_CONNECTIONS, GAME_KEY_WORDLE, GAME_KEY_TRAILS)
+                listOf("leaderboard-connections", "leaderboard-wordle", "leaderboard-strands"),
+                listOf(GAME_KEY_CONNECTIONS, GAME_KEY_WORDLE, GAME_KEY_STRANDS)
                     .map(::leaderboardViewModelKey),
             )
-            val trails = mainDispatcherRule.store.leaderboardFor(GAME_KEY_TRAILS)
+            val strands = mainDispatcherRule.store.leaderboardFor(GAME_KEY_STRANDS)
             val wordle = mainDispatcherRule.store.leaderboardFor(GAME_KEY_WORDLE)
-            assertNotSame("each game needs its own leaderboard ViewModel", trails, wordle)
+            assertNotSame("each game needs its own leaderboard ViewModel", strands, wordle)
         }
 
     // ------------------------------------------------------------------
@@ -264,8 +264,8 @@ class LeaderboardGameKeyingTest {
         runTest(mainDispatcherRule.testDispatcher) {
             assertEquals("leaderboard-sudoku", leaderboardViewModelKey(GAME_KEY_SUDOKU))
             val sudoku = mainDispatcherRule.store.leaderboardFor(GAME_KEY_SUDOKU)
-            val trails = mainDispatcherRule.store.leaderboardFor(GAME_KEY_TRAILS)
-            assertNotSame("each game needs its own leaderboard ViewModel", sudoku, trails)
+            val strands = mainDispatcherRule.store.leaderboardFor(GAME_KEY_STRANDS)
+            assertNotSame("each game needs its own leaderboard ViewModel", sudoku, strands)
             // The sudoku VM's factory carries the sudoku key, so its load reads
             // the sudoku board (the read itself is proven in
             // LeaderboardViewModelTest).
@@ -275,40 +275,40 @@ class LeaderboardGameKeyingTest {
         }
 
     @Test
-    fun `the trails leaderboard reads the current day's trails board`() =
+    fun `the strands leaderboard reads the current day's strands board`() =
         runTest(mainDispatcherRule.testDispatcher) {
-            val trails = mainDispatcherRule.store.leaderboardFor(GAME_KEY_TRAILS)
-            trails.load()
-            assertTrue(trails.awaitSettled() is LeaderboardUiState.Loaded)
-            // D40/D35: the read carries the trails key; the server's
+            val strands = mainDispatcherRule.store.leaderboardFor(GAME_KEY_STRANDS)
+            strands.load()
+            assertTrue(strands.awaitSettled() is LeaderboardUiState.Loaded)
+            // D40/D35: the read carries the strands key; the server's
             // /api/leaderboard/today endpoint only serves the current day.
-            assertEquals(listOf<String?>(GAME_KEY_TRAILS), api.leaderboardGames)
+            assertEquals(listOf<String?>(GAME_KEY_STRANDS), api.leaderboardGames)
             assertEquals(listOf<String?>("player-alex-0001"), api.leaderboardPlayers)
         }
 
     @Test
-    fun `the trails leaderboard sends its own finished result on the trails board`() =
+    fun `the strands leaderboard sends its own finished result on the strands board`() =
         runTest(mainDispatcherRule.testDispatcher) {
-            // Warm the trails puzzle cache the submit branch reads to rebuild
+            // Warm the strands puzzle cache the submit branch reads to rebuild
             // the engine, then save a REAL won game through the real codec.
-            api.trailsPuzzleResponse = TestFixtures.trails()
-            repository.loadTodayTrailsPuzzle()
-            val puzzle = TestFixtures.trails().toDomain()
-            val engine = TrailsGame(puzzle)
+            api.strandsPuzzleResponse = TestFixtures.strands()
+            repository.loadTodayStrandsPuzzle()
+            val puzzle = TestFixtures.strands().toDomain()
+            val engine = StrandsGame(puzzle)
             puzzle.answers.forEach { answer ->
                 answer.cells.forEach { engine.dragTo(it) }
                 engine.release()
             }
             assertEquals(GameOutcome.Won, engine.state.outcome)
-            repository.saveTrailsGame(melbourneToday, engine.state, elapsedMs = 95_400)
+            repository.saveStrandsGame(melbourneToday, engine.state, elapsedMs = 95_400)
 
-            val trails = mainDispatcherRule.store.leaderboardFor(GAME_KEY_TRAILS)
-            trails.load()
-            trails.awaitSettled()
+            val strands = mainDispatcherRule.store.leaderboardFor(GAME_KEY_STRANDS)
+            strands.load()
+            strands.awaitSettled()
             awaitSubmissions(1)
             val (date, sent) = api.submissions.single()
             assertEquals(melbourneToday, date) // current day only
-            assertEquals(GAME_KEY_TRAILS, sent.game)
+            assertEquals(GAME_KEY_STRANDS, sent.game)
             assertEquals(5, sent.stars)
             assertTrue(sent.solved)
             assertEquals(95, sent.seconds)

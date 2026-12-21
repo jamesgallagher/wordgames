@@ -1,5 +1,6 @@
 package io.github.jamesgallagher.wordgames.data.repo
 
+import io.github.jamesgallagher.wordgames.data.WordGamesJson
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.domain.Puzzle
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGameState
@@ -8,6 +9,7 @@ import io.github.jamesgallagher.wordgames.testing.TestFixtures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -102,7 +104,7 @@ class GameStateCodecTest {
         return copy(categories = recoloured)
     }
 
-    private fun savedStateFor(puzzle: Puzzle, nytId: Int? = puzzle.nytId): SavedGameState {
+    private fun savedStateFor(puzzle: Puzzle, sourceId: Int? = puzzle.sourceId): SavedGameState {
         val state = ConnectionsGameState(
             puzzle = puzzle,
             selected = listOf(0, 10),
@@ -111,7 +113,7 @@ class GameStateCodecTest {
             outcome = GameOutcome.Ongoing,
             feedback = null,
         )
-        return state.toSaved().copy(nytId = nytId)
+        return state.toSaved().copy(sourceId = sourceId)
     }
 
     // ------------------------------------------------------------------
@@ -180,44 +182,66 @@ class GameStateCodecTest {
     @Test
     fun `a row written for this puzzle matches it`() {
         val saved = savedStateFor(puzzle)
-        assertEquals(1399, saved.nytId)
+        assertEquals(1399, saved.sourceId)
         assertEquals(fingerprint(puzzle), saved.contentChecksum)
         assertTrue(saved.matchesPuzzle(puzzle))
     }
 
     @Test
-    fun `a same-nytId content edit does not match — the id is never a shortcut`() {
+    fun `a same-sourceId content edit does not match — the id is never a shortcut`() {
         val saved = savedStateFor(puzzle)
         val edited = puzzle.editWord("FINS", "FLIPPERS")
-        assertEquals(saved.nytId, edited.nytId) // genuinely the same nyt_id
+        assertEquals(saved.sourceId, edited.sourceId) // genuinely the same source_id
         assertFalse(saved.matchesPuzzle(edited))
     }
 
     @Test
     fun `a row without a fingerprint never matches — even with equal ids`() {
-        val preChangeRow = SavedGameState(mistakes = 1, nytId = 1399, contentChecksum = null)
+        val preChangeRow = SavedGameState(mistakes = 1, sourceId = 1399, contentChecksum = null)
         assertFalse(preChangeRow.matchesPuzzle(puzzle))
         assertFalse(SavedGameState().matchesPuzzle(puzzle)) // both fields null
     }
 
     @Test
     fun `equal structure with different ids does not match`() {
-        assertFalse(savedStateFor(puzzle).matchesPuzzle(puzzle.copy(nytId = 4242)))
+        assertFalse(savedStateFor(puzzle).matchesPuzzle(puzzle.copy(sourceId = 4242)))
     }
 
     @Test
     fun `the fingerprint decides when the served puzzle carries no id`() {
         val saved = savedStateFor(puzzle)
-        val noId = puzzle.copy(nytId = null)
+        val noId = puzzle.copy(sourceId = null)
         assertTrue(saved.matchesPuzzle(noId))
         assertFalse(saved.matchesPuzzle(noId.editWord("FINS", "FLIPPERS")))
     }
 
     @Test
     fun `the fingerprint decides when the saved row carries no id`() {
-        val noIdRow = savedStateFor(puzzle, nytId = null)
+        val noIdRow = savedStateFor(puzzle, sourceId = null)
         assertTrue(noIdRow.matchesPuzzle(puzzle))
         assertFalse(noIdRow.matchesPuzzle(puzzle.editWord("FINS", "FLIPPERS")))
+    }
+
+    @Test
+    fun `a row saved with the pre-rename id key still restores — the tolerant codec ignores it`() {
+        // A saved row written by the OLD app carried the puzzle id under the
+        // pre-rename wire key. The payload field is renamed, and the tolerant
+        // Json config (ignoreUnknownKeys) is the mechanism — no legacy alias
+        // is kept: the old key is an unknown key on decode, so it is ignored
+        // and the id field stays null. The structure fingerprint (always
+        // written by toSaved) then decides the restore.
+        val current = savedStateFor(puzzle) // carries sourceId + fingerprint
+        val encoded = WordGamesJson.json.encodeToString(SavedGameState.serializer(), current)
+        // Simulate the old writer: the id rides under the pre-rename key.
+        val oldRowJson = encoded.replace("\"sourceId\"", "\"nytId\"")
+        assertTrue(oldRowJson.contains("\"nytId\""))
+        val oldRow = WordGamesJson.json.decodeFromString(SavedGameState.serializer(), oldRowJson)
+        assertNull(oldRow.sourceId) // the old key was ignored, not mapped
+        assertEquals(current.contentChecksum, oldRow.contentChecksum)
+        // Fingerprint fallback: the served puzzle is the same board → restore.
+        assertTrue(oldRow.matchesPuzzle(puzzle))
+        // A content edit → fresh game (the fingerprint is the structure).
+        assertFalse(oldRow.matchesPuzzle(puzzle.editWord("FINS", "FLIPPERS")))
     }
 
     @Test

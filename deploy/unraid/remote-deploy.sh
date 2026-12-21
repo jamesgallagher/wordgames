@@ -22,8 +22,8 @@
 #     a deliberate, documented deviation from the GUI updater.
 #
 # Verbs: ping | backup | current-image | update <sha> | publish <file> <code>
-# <name> <sha256> | scrape-all | verify | rollback <sha> <backup>. Anything
-# else (including the empty command a normal-shell attempt arrives as) is a
+# <name> <sha256> | scrape-all | verify | rollback <sha> <backup>. Any other
+# command (including the empty command a normal-shell attempt arrives as) is a
 # usage error: exit 2.
 
 set -u

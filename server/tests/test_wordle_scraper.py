@@ -2,7 +2,7 @@
 
 Only the HTTP boundary is mocked (``httpx.MockTransport`` serving the recorded
 fixture bytes); the temp-file SQLite and the parsers are real (AGENTS.md D26).
-Tests never hit live NYT.
+Tests never hit live source endpoints.
 """
 
 import json
@@ -82,11 +82,11 @@ def _fixture_client(
 
 def test_wordle_urls():
     assert wordle_puzzle_url(PUZZLE_DATE) == (
-        "https://www.nytimes.com/svc/wordle/v2/2026-12-11.json"
+        "https://example.test/svc/wordle/v2/2026-12-11.json"
     )
     # Canonical slash form, URL date = puzzle date − 1, number from svc.
     assert wordle_review_url(2001, PUZZLE_DATE) == (
-        "https://www.nytimes.com/2026/12/10/crosswords/wordle-review-2001.html"
+        "https://example.test/2026/12/10/crosswords/wordle-review-2001.html"
     )
 
 
@@ -201,7 +201,7 @@ async def test_scrape_wordle_date_writes_then_updates(session_factory, tmp_path)
         ).scalar_one()
         assert row.solution == "ZILCH"
         assert row.puzzle_number == 2001
-        assert row.nyt_id == 2383
+        assert row.source_id == 2383
         assert row.editor == "Sam"
         assert row.artwork_rendition == "mediumSquareAt3X"
         assert row.artwork_credit == "Sam"
@@ -269,7 +269,7 @@ async def test_scrape_wordle_date_artwork_url_without_filename_raises(
     assert match is not None, "fixture has no JSON-LD mediumSquareAt3X artwork URL"
     real_url = match.group(1)
     review_html = review_html.replace(
-        real_url, "https://static01.nyt.com/?mediumSquareAt3X"
+        real_url, "https://example.test/?mediumSquareAt3X"
     )
 
     wordle_json = json.dumps(_wordle_payload()).encode("utf-8")

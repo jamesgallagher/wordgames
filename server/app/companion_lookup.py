@@ -3,13 +3,13 @@
 Research §5c step 4: the companion article number increments daily from an
 anchor, so drift is possible. When the canonical companion URL fetch fails or
 the page title does not mention the puzzle date (``CompanionMismatch``), the
-NYT spotlight collection page ``/spotlight/connections-companion`` lists the
-last 10 companions as a JSON-LD ``ItemList``; we locate the entry whose
-canonical URL **date path** is ``date − 1`` (D27) and fetch that instead.
+source's spotlight collection page (``{source_base()}/spotlight/connections-companion``)
+lists the last 10 companions as a JSON-LD ``ItemList``; we locate the entry
+whose canonical URL **date path** is ``date − 1`` (D27) and fetch that instead.
 
 Matching is by date, never by companion number: the fallback exists for when
-NYT's numbering has drifted, so the predicted number would miss the very entry
-we need. The companion number in the URL is ignored entirely.
+the source's numbering has drifted, so the predicted number would miss the
+very entry we need. The companion number in the URL is ignored entirely.
 
 If the spotlight also lacks the date, the *original* error is re-raised.
 """
@@ -24,10 +24,20 @@ from urllib.parse import urlparse
 import httpx
 
 from app import scraper
+from app.scraper import source_base
 
 logger = logging.getLogger(__name__)
 
-SPOTLIGHT_URL = "https://www.nytimes.com/spotlight/connections-companion"
+
+def spotlight_url() -> str:
+    """The source's spotlight collection page for companion numbering.
+
+    A FUNCTION, not a module constant: ``source_base()`` raises when
+    ``PUZZLE_SOURCE_URL`` is unconfigured, and importing this module must
+    never fail — an unconfigured deployment still serves cached puzzles (the
+    error only fires when the fallback is actually fetched).
+    """
+    return f"{source_base()}/spotlight/connections-companion"
 
 _LD_JSON_RE = re.compile(
     r"""<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>""",
@@ -118,10 +128,11 @@ def find_companion_url_via_spotlight(html: str, date: date) -> str | None:
 
 async def fetch_spotlight_html(client: httpx.AsyncClient) -> str:
     """Fetch the spotlight collection page."""
-    response = await client.get(SPOTLIGHT_URL)
+    url = spotlight_url()
+    response = await client.get(url)
     if not response.is_success:
         raise scraper.ScraperError(
-            f"spotlight fetch failed: HTTP {response.status_code} for {SPOTLIGHT_URL}"
+            f"spotlight fetch failed: HTTP {response.status_code} for {url}"
         )
     return response.text
 

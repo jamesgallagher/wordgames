@@ -21,7 +21,7 @@ data class Game(
 /** A Connections puzzle (``GET /api/puzzle/today`` or ``GET /api/puzzle/{date}``). */
 data class Puzzle(
     val date: String,
-    val nytId: Int?,
+    val sourceId: Int?,
     val editor: String?,
     /** Categories ordered by colour index (0=Yellow … 3=Purple, D5). */
     val categories: List<Category>,
@@ -46,7 +46,7 @@ data class Hint(
     val imageUrl: String?,
 )
 
-/** One colour's reveal word; ``word == null`` means NYT has not published it. */
+/** One colour's reveal word; ``word == null`` means the source has not published it. */
 data class HintEntry(
     val colourIndex: Int,
     val word: String?,
@@ -57,7 +57,7 @@ data class HintEntry(
  * W1b server / W2 app foundation). The [solution] is exposed UPPERCASE for
  * client-side guess validation — the same trust model as the Connections
  * categories (the app holds the puzzle either way). The W3 engine keys guess
- * correctness off [solution]; [puzzleNumber] and [nytId] identify the puzzle.
+ * correctness off [solution]; [puzzleNumber] and [sourceId] identify the puzzle.
  */
 data class WordlePuzzle(
     val date: String,
@@ -65,7 +65,7 @@ data class WordlePuzzle(
     val editor: String?,
     /** UPPERCASE solution word (server contract). */
     val solution: String,
-    val nytId: Int?,
+    val sourceId: Int?,
 )
 
 /**
@@ -96,22 +96,22 @@ data class WordleSpoiler(
 )
 
 /**
- * A day's Trails lightbulb hints + artwork (``GET /api/trails/{date}/hint``;
+ * A day's Strands lightbulb hints + artwork (``GET /api/strands/{date}/hint``;
  * T2 app foundation, hint screen lands in T5). [hints] are the four rows
  * gentle → strong in the server's document order (plan §8.3); [imageUrl] is
  * ``null`` when the server has no artwork for the date — the UI hides the
  * artwork block then (never a crash), exactly like [WordleHint.imageUrl].
  */
-data class TrailsHint(
+data class StrandsHint(
     val date: String,
     /** The four lightbulb rows, gentle → strong, in the server's order. */
-    val hints: List<TrailsHintEntry>,
+    val hints: List<StrandsHintEntry>,
     /** Artwork URL, or null when there is no artwork (hide the block). */
     val imageUrl: String?,
 )
 
 /** One lightbulb hint row: a label ("Word lengths") and its reveal text. */
-data class TrailsHintEntry(
+data class StrandsHintEntry(
     val label: String,
     val answer: String,
 )
@@ -139,7 +139,7 @@ data class ReleaseInfo(
  * hard — the difficulty picker's source); [puzzles] is keyed by difficulty and
  * maps onto the ENGINE's play shape ([SudokuPuzzle], A2) — the engine is the
  * consumer of the board, so there is no second domain shape (mirrors the
- * Trails puzzle mapping).
+ * Strands puzzle mapping).
  */
 data class SudokuDay(
     val date: String,

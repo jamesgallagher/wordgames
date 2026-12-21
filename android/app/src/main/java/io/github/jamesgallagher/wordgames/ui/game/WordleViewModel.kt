@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-/** One submitted guess row as the board shows it: the word + its NYT feedback. */
+/** One submitted guess row as the board shows it: the word + its source feedback. */
 data class WordleRowUi(val guess: String, val feedback: List<WordleTile>)
 
 /** Transient submit feedback shown above the keyboard (never persisted). */
@@ -75,7 +75,7 @@ data class WordleGameUiState(
      * reset — a monotonic token, not a flag.
      */
     val shakeToken: Long = 0,
-    /** Best feedback seen per letter (keyboard key colours), NYT behaviour. */
+    /** Best feedback seen per letter (keyboard key colours), source behaviour. */
     val letterStates: Map<Char, WordleTile> = emptyMap(),
     /**
      * The row index the screen should play the flip reveal on (the most
@@ -117,7 +117,7 @@ sealed interface WordleUiState {
 
 /**
  * The best feedback seen so far for each letter, across all submitted rows —
- * the keyboard's key colours (NYT behaviour). Hierarchy:
+ * the keyboard's key colours (source behaviour). Hierarchy:
  * Correct > Present > Absent; a letter that was gray can upgrade to yellow
  * or green on a later guess. Pure function (AGENTS.md D26 — unit-tested with
  * real inputs, no mocks).
@@ -434,7 +434,7 @@ class WordleViewModel(
         val snapshot = engine.state
         val solution = snapshot.puzzle.solution.trim().uppercase(Locale.ROOT)
         // The engine stores guesses, not feedback (by design): recompute each
-        // row's NYT feedback with the pure function, then derive the keyboard's
+        // row's source feedback with the pure function, then derive the keyboard's
         // best-feedback map from it.
         val rows = snapshot.guesses.map { guess ->
             WordleRowUi(

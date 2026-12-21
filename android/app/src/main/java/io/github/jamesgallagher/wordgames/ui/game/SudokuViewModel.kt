@@ -90,7 +90,7 @@ sealed interface SudokuUiState {
 
 /**
  * Sudoku game ViewModel (A3) — a faithful mirror of [WordleViewModel] /
- * [TrailsViewModel]: loads the day's three puzzles through the repository
+ * [StrandsViewModel]: loads the day's three puzzles through the repository
  * (offline-first; "today" is the injected clock's **Melbourne** date — the
  * repository owns that decision) and drives [SudokuGame], mapping its
  * snapshot onto [SudokuUiState]. Digit acceptance, the star rule, the outcome

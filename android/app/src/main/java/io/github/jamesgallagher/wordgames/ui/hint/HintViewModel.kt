@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 /**
  * One hint row on the screen (D9): a colour swatch from [GameColours] plus
- * the reveal state. [word] is NYT's exact stored word — `null` means NYT has
+ * the reveal state. [word] is the source's exact stored word - `null` means the source has
  * not published it (documented state: the row is present, tapping shows a
  * "not published yet" message). [revealed] is persisted per date through the
  * D30 mechanism (the `hint_reveals` Room table), so reopening the screen the
@@ -67,7 +67,7 @@ sealed interface HintUiState {
  *   (re-tapping keeps it revealed), no penalty, no gating; all four are
  *   revealable every day.
  * - The revealed set persists per puzzle date (D30 mechanism).
- * - A null word (NYT has not published it) shows a "not published yet"
+ * - A null word (the source has not published it) shows a "not published yet"
  *   message and persists nothing — there is no word to reveal.
  *
  * **Never exposes category titles** — the words only (D9 / §5b).
@@ -142,7 +142,7 @@ class HintViewModel(
 
     /**
      * Tap a colour row: reveal that colour's word (one-way, persisted per
-     * date) or — when NYT has not published the word — show the documented
+     * date) or — when the source has not published the word — show the documented
      * "not published yet" state without persisting anything.
      */
     fun onRevealTap(colourIndex: Int) {

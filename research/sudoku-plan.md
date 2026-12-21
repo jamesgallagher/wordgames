@@ -10,12 +10,12 @@ against a fixed contract.
 | Topic | Decision |
 |---|---|
 | **Name / key** | Game is **Sudoku** (standard spelling S‑U‑D‑O‑K‑U). Registry key `sudoku`, table `sudoku_puzzles`, endpoints `/api/sudoku/{date}`. (User first wrote "Suduco", then "Suduko"; the standard spelling "Sudoku" was confirmed back to them and not objected to. Display name can be changed in one place if they ever want a brand name.) |
-| **Scrape timing** | Scraped in the **existing daily job at the configured `SCRAPE_HOUR`** (default 03:00 Melbourne), alongside Connections/Wordle/Trails. See §2 — this means our "date D" Sudoku is NYT's **date D−1** puzzle. **User explicitly accepts this**: "in our app it will still be a new puzzle … that doesn't matter that we're getting that data late." |
+| **Scrape timing** | Scraped in the **existing daily job at the configured `SCRAPE_HOUR`** (default 03:00 Melbourne), alongside Connections/Wordle/Strands. See §2 — this means our "date D" Sudoku is the source's **date D−1** puzzle. **User explicitly accepts this**: "in our app it will still be a new puzzle … that doesn't matter that we're getting that data late." |
 | **Stars — start** | Every game starts at **5 stars**. |
 | **Stars — time bands** (user-approved refinement) | ≤5 min = **5★**, 6–7 min = **4★**, 8–10 min = **3★**, 11–14 min = **2★**, ≥15 min = **1★**. Tunable later. |
 | **Stars — menu cost** | **Opening the hints/reveals menu costs 1★ (one-time).** After that, hint / check cell / check puzzle / reveal cell are all **free** (covered by that one star). (User chose the simple model over charging each reveal.) |
 | **Stars — floor** | A **solved** puzzle never scores below **1★**, regardless of time/hints/mistakes. (Matches D35's leaderboard rule: solved ⇒ 1–5★.) |
-| **Reveal puzzle** | = **give up / "did not solve"**: 0★, recorded as **Gave up**, **nothing sent to the leaderboard**, wording copied from Wordle/Trails/Connections (D47/D48). |
+| **Reveal puzzle** | = **give up / "did not solve"**: 0★, recorded as **Gave up**, **nothing sent to the leaderboard**, wording copied from Wordle/Strands/Connections (D47/D48). |
 | **Reset puzzle** | **NOT in the hints menu** — it is a board control (with erase/undo), and it is **free** (erasing your own progress is not assistance). |
 | **Leaderboard** | **ONE Sudoku board** (game key `sudoku`). A player may appear **once per difficulty they completed** (easy / medium / hard) — so up to 3 entries per player-day, each tagged with its level. **Difficulty is a tiebreaker**: at equal stars, the harder level ranks above the easier, "regardless how long they took". |
 
@@ -31,9 +31,9 @@ Unsolved / gave up ⇒ 0★ (and not submitted).
 > solve time, which the time bands already capture. If the user wants wrong digits to cost
 > stars directly, that is a small engine change. Tracked in §9.
 
-## 1. NYT data source — verified live 2026-12-21
+## 1. The source's data — verified live 2026-12-21
 
-One fetch of `https://www.nytimes.com/puzzles/sudoku` embeds **all three** puzzles in
+One fetch of `GET /puzzles/sudoku` on the configured source (`PUZZLE_SOURCE_URL`) embeds **all three** puzzles in
 `window.gameData = {...}` — a **JS object literal** (same D28 parse pattern as Connections'
 `__preloadedData`: `json.JSONDecoder().raw_decode`, tolerate a trailing `;`, value-position
 `undefined`/`NaN`/`Infinity` → `null`). No auth/cookies; a plain browser-UA request succeeds
@@ -61,23 +61,23 @@ Verified facts:
 - `puzzle` / `solution` are 81 ints; `solution` is a valid sudoku (rows/cols/boxes 1–9) and the
   givens equal the solution at those cells.
 - `hints` is an **ordered permutation of the blank-cell indices** (easy 43, medium 57, hard 58
-  blanks today) — NYT's **cell-reveal order**. This drives the in-app "hint" (reveal next blank
-  in NYT order) and is stored so the order is NYT's exact one (parallel to D11).
-- All three difficulties ship **together**, dated by NYT `print_date` (a New York date).
+  blanks today) — the source's **cell-reveal order**. This drives the in-app "hint" (reveal next blank
+  in the source's order) and is stored so the order is the source's exact one (parallel to D11).
+- All three difficulties ship **together**, dated by the source's `print_date` (an Eastern-Time date).
 - There is **no artwork** for Sudoku (no companion/sidekick/review article) — hints are
   grid-based, not image-based. No image download step.
 
 ## 2. Timing finding & the accepted offset
 
-NYT Help Center (cross-verified by 6+ independent sources): Sudoku releases **the night before
+The source's Help Center (cross-verified by 6+ independent sources): Sudoku releases **the night before
 in Eastern Time** — **10:00 PM ET** for Tue–Sat puzzles, **6:00 PM ET** for Sun–Mon puzzles.
 Melbourne is ~15–16 h ahead, so a puzzle date D becomes available at **10:00 (Sun/Mon) or
 14:00 (Tue–Sat) Melbourne time on date D** — i.e. **after** our 03:00 day-roll.
 
 Consequence: at 03:00 Melbourne on date D, the page still shows **date D−1**. Our scraper
-therefore stores NYT's **D−1** puzzle as our **date D**. The user accepts this (§0). The
+therefore stores the source's **D−1** puzzle as our **date D**. The user accepts this (§0). The
 scraper **validates `print_date`** and retries on mismatch, so it never silently stores a
-malformed/empty day; it just means the stored puzzle is NYT's previous print date.
+malformed/empty day; it just means the stored puzzle is the source's previous print date.
 
 > The `published` field ("2026-12-20 13:00") does not match the Help-Center release time in any
 > timezone — it appears to be a backend ingestion stamp, not public availability. Exact web
@@ -89,7 +89,7 @@ malformed/empty day; it just means the stored puzzle is NYT's previous print dat
 - **Board:** 9×9, 81 cells. Givens are fixed; the player fills blanks 1–9.
 - **Inputs:** tap a cell → number pad (1–9) → enter; erase/undo; **reset puzzle** (board
   control, free, clears entered digits only).
-- **Hints/reveals menu** (opening costs 1★ once): **hint** (reveal next blank in NYT `hints`
+- **Hints/reveals menu** (opening costs 1★ once): **hint** (reveal next blank in the source's `hints`
   order), **check cell** (is the digit in the selected cell correct?), **check puzzle** (flag
   any wrong digits), **reveal cell** (reveal a chosen blank), **reveal puzzle** (give up).
   After the menu is opened once, hint/check/reveal-cell are free.
@@ -105,7 +105,7 @@ malformed/empty day; it just means the stored puzzle is NYT's previous print dat
 
 ### 4.1 Scraper — `server/app/sudoku.py` (new)
 Mirrors `wordle.py` structure. Only the HTTP boundary is mocked in tests (D26).
-- `sudoku_page_url()` → `https://www.nytimes.com/puzzles/sudoku`.
+- `sudoku_page_url()` → `GET /puzzles/sudoku` on the configured source (`PUZZLE_SOURCE_URL`).
 - `fetch_sudoku_html(client)` → page HTML; non-2xx → `ScraperError`.
 - `parse_game_data(html)` → extract `window.gameData = {...}` via the **D28 preloaded-data
   helper** (`scraper._extract_preloaded_data` or a sibling `raw_decode` walker); return
@@ -115,7 +115,7 @@ Mirrors `wordle.py` structure. Only the HTTP boundary is mocked in tests (D26).
   `PermanentScrapeError` (D55 — invalid published data is final, no retry).
 - `scrape_sudoku_date(session, client, puzzle_date, images_dir)` → fetch + parse all three,
   upsert three `SudokuPuzzle` rows (idempotent, like `wordle.py`). **No image download.**
-  Note: the stored row's `print_date` is NYT's (D−1 at scrape time); the app-facing
+  Note: the stored row's `print_date` is the source's (D−1 at scrape time); the app-facing
   `puzzle_date` is the Melbourne date D. Both are stored.
 
 ### 4.2 Storage — `sudoku_puzzles` table (models.py) + migration (db.py)
@@ -124,9 +124,9 @@ One row per **(Melbourne puzzle_date, difficulty)**:
 id PK
 puzzle_date   String(10)   -- Melbourne date D (our canonical day)
 difficulty    String(10)   -- easy | medium | hard
-nyt_print_date String(10)  -- NYT's print_date (D−1 at scrape time)
-nyt_id        Integer      -- puzzle_id
-version       Integer      -- NYT correction version
+source_print_date String(10) -- the source's print_date (D−1 at scrape time)
+source_id     Integer      -- the source's puzzle_id
+version       Integer      -- the source's correction version
 givens_json   Text         -- puzzle[81]
 solution_json Text         -- solution[81]
 hints_json    Text         -- ordered blank-cell reveal order
@@ -138,13 +138,13 @@ UniqueConstraint(puzzle_date, difficulty)
 ### 4.3 Registry + API — `api.py`
 - Append to `GAMES_REGISTRY`: `{key:"sudoku", name:"Sudoku", description:"Fill the 9×9 grid …",
   available:False, endpoints:{puzzle:"/api/sudoku/{date}", hint:"/api/sudoku/{date}/hint"}}`.
-  `available` stays **False** until the app screens ship (Trails pattern), then flip to True.
+  `available` stays **False** until the app screens ship (Strands pattern), then flip to True.
 - `REGISTRY_VERSION` 4 → **5**.
 - `KNOWN_GAMES` derives from the registry, so `sudoku` becomes a valid leaderboard key automatically.
 - **API contract** (the front-end agent builds against this):
-  - `GET /api/sudoku/{date}` → `{date, difficulty_options:[easy,medium,hard], puzzles:{easy:{givens[81], solution[81], hints[...], nyt_id, version}, medium:{…}, hard:{…}}, day_roll_hour}`.
+  - `GET /api/sudoku/{date}` → `{date, difficulty_options:[easy,medium,hard], puzzles:{easy:{givens[81], solution[81], hints[...], source_id, version}, medium:{…}, hard:{…}}, day_roll_hour}`.
     - **Design note:** the solution + hints order are served to the client so the game can run
-      **offline** (D7) and power check/reveal/hint locally — this mirrors NYT, whose own
+      **offline** (D7) and power check/reveal/hint locally — this mirrors the source, whose own
       `gameData` ships the solution to the browser. The spoiler **gate is UI-level** (D47): the
       app must not display the solution/reveal until the player confirms give-up or the game ends.
       (Alternative — keep the solution server-side and add check/reveal endpoints — was rejected
@@ -169,14 +169,14 @@ per day. Sudoku needs **one row per (player, difficulty)**. Change:
 
 ### 4.5 Jobs wiring — `jobs.py`
 - Add `("sudoku", sudoku.scrape_sudoku_date)` to `GAMES`.
-- No fallback generator (Sudoku has no theme-bank fallback like Trails); on final failure it is
+- No fallback generator (Sudoku has no theme-bank fallback like Strands); on final failure it is
   the single D8 alert naming the game. `wipe_before` already clears old leaderboard days across
   all games.
 
 ## 5. App design (Kotlin/Compose — package `io.github.jamesgallagher.wordgames`)
 
 ### 5.1 Engine — `domain/game/SudokuGame.kt` (new, pure Kotlin)
-Mirrors `WordleGame`/`TrailsGame`: board state, digit entry, erase/undo/reset, the
+Mirrors `WordleGame`/`StrandsGame`: board state, digit entry, erase/undo/reset, the
 hint/check/reveal actions, the **star formula (§0)**, give-up, elapsed clock, win/lose outcome.
 `starsFor` is the single source of truth (D39 pattern). Deterministic; injectable clock (D41).
 
@@ -184,16 +184,16 @@ hint/check/reveal actions, the **star formula (§0)**, give-up, elapsed clock, w
 - Room migration **4 → 5**: add `sudoku_puzzles` cache table (mirror the day's three puzzles) +
   in-progress game state per (date, difficulty) (D30 persistence pattern: selections, entered
   digits, mistakes, revealed cells, stars, elapsedMs, outcome).
-- Repository + offline-first cache + background refresh (D7), mirroring the Wordle/Trails repos.
+- Repository + offline-first cache + background refresh (D7), mirroring the Wordle/Strands repos.
 - Registry entry + routing (`/sudoku`), menu tile (D44 home screen; a Sudoku button — the
   designer picks its colour/placement).
 
-### 5.3 UI — based on the NYT Sudoku reference (designer analysed the three mockups 2026-12-21)
+### 5.3 UI — based on the source's Sudoku reference (designer analysed the three mockups 2026-12-21)
 
-The three "mockups" are **Android Chrome screenshots of the NYT Sudoku web game** — the same Easy
+The three "mockups" are **Android Chrome screenshots of the source's Sudoku web game** — the same Easy
 puzzle in three states (#1 a conflicting 3 with red error dots; #2 the `…` menu open; #3 a clean
 board with an empty cell selected). No hand-drawn annotations. We match this reference and add our
-own chrome (stars, clock, difficulty) that NYT's web game does not show.
+own chrome (stars, clock, difficulty) that the source's web game does not show.
 
 **Board (9×9):** thick near-black outer border; thick mid-grey `#989898` lines between the 3×3
 boxes; thin light-grey lines between cells. Cell states: white `#F8F8F8` (empty), light grey
@@ -203,24 +203,24 @@ boxes; thin light-grey lines between cells. Cell states: white `#F8F8F8` (empty)
 duplicate digit. Givens and entered digits look identical (heavy black bold sans) — distinguished
 only by background and error marks.
 
-**Controls below the board (NYT reference):** a `Normal` / `Candidate` segmented toggle (Normal
+**Controls below the board (source reference):** a `Normal` / `Candidate` segmented toggle (Normal
 active = black fill / white text); an `Undo` button; a **5×2 keypad** (row 1 `1 2 3 4 5`, row 2
 `6 7 8 9 ✕`) in light-grey `#D8DDE2` rounded keys; a `☐ Auto Candidate Mode` checkbox (the
 pencil-mark / notes mechanism). `✕` = erase.
 
-**Hints/reveals menu (NYT `…` overflow):** NYT lists six items — Hint, Check Cell, Check Puzzle,
+**Hints/reveals menu (the source's `…` overflow):** the source lists six items — Hint, Check Cell, Check Puzzle,
 Reveal Cell, Reveal Puzzle, **Reset Puzzle**.
 - **Our deviation (locked user decision):** opening our hints/reveals menu costs 1★, so **Reset
   Puzzle is NOT in that menu** — it is a free board control (near Undo/erase). Our menu therefore
   has **five** items: Hint, Check Cell, Check Puzzle, Reveal Cell, Reveal Puzzle. *(Flagged to the
-  user: the NYT reference shows Reset inside the menu; we move it out because of the star cost.
-  One-line change if they would rather match NYT exactly.)*
+  user: the source reference shows Reset inside the menu; we move it out because of the star cost.
+  One-line change if they would rather match the source exactly.)*
 - **Reveal Puzzle** = give up (0★, "Gave up", nothing submitted — D47/D48 spoiler gate).
 
-**Our app's additions (not in the NYT reference):** a top bar with **stars** (5, cracking per §0) +
+**Our app's additions (not in the source reference):** a top bar with **stars** (5, cracking per §0) +
 **elapsed clock** + **difficulty** (easy/medium/hard — the player picks which of the day's three
 puzzles to play); our app chrome (back/home, theme per D58). The designer places these consistently
-with Connections/Wordle/Trails.
+with Connections/Wordle/Strands.
 
 **Open design questions for the designer (A3):** where stars/clock sit in the top bar; how the
 difficulty picker works (pre-game choice vs an in-game selector); how `Normal`/`Candidate` +
@@ -245,14 +245,14 @@ two failed review cycles ⇒ escalate to the user.
 ## 7. Tests & review gate (D26)
 - Server: `pytest`. Mock **only** the HTTP boundary (`httpx.MockTransport`) + clock. Real SQLite
   (temp file) + recorded fixtures under `server/tests/fixtures/` (sanitised — no real person
-  names, per the privacy rules; the puzzle data itself is public NYT content).
+  names, per the privacy rules; the puzzle data itself is public source content).
 - App: `./gradlew test`. ViewModel tests use `MainDispatcherRule` only (D41); engine tests are
   pure Kotlin. Robolectric for DB-backed tests.
 - The leaderboard migration (S2) must be tested by running it against a **copy of the deployed
   schema** (old unique constraint) and asserting old rows survive with `difficulty=NULL`.
 
 ## 8. Privacy (public repo)
-No real names, domains, IPs, local user paths, or secrets in code/tests/fixtures/docs. The NYT
+No real names, domains, IPs, local user paths, or secrets in code/tests/fixtures/docs. The source's
 puzzle data (givens/solution/hints) is public content and fine to store. Admin email etc. stay in
 git-ignored `.env` / Unraid env vars. Do not bypass the pre-push privacy hook.
 
@@ -317,7 +317,7 @@ git-ignored `.env` / Unraid env vars. Do not bypass the pre-push privacy hook.
   once-only guard, engine-final stars, 3 s auto-open, difficulty chips, byte-identical non-Sudoku
   requests all verified load-bearing). Non-blocking notes → polish pass: give-up test lacks the
   `showLeaderboardSoon == false` assertion the siblings have; no Hint/RevealCell win-path test;
-  old-date cached-board retry relies on the server 409; no Trails serialization case; the 3 s
+  old-date cached-board retry relies on the server 409; no Strands serialization case; the 3 s
   constant is not pinned for Sudoku; `submitSudokuResultLocked` doesn't re-check `matchesPuzzle`
   (same as the sibling pattern). Designer visual check viewed all four A4 screenshots: win result,
   leaderboard with Easy/Medium/Hard chips + "(you)" row, give-up screen all render correctly.
@@ -345,19 +345,19 @@ git-ignored `.env` / Unraid env vars. Do not bypass the pre-push privacy hook.
     past the contrast guard).
   - queued: app engine/test polish (A2 §10 reset-clock test + stale undo step, A1 §13 clock-fold
     clamp, A4 test additions: give-up `showLeaderboardSoon` assertion, Hint/RevealCell win-path
-    test, Trails serialization case) **+ the stale Sudoku "Coming soon" comments
+    test, Strands serialization case) **+ the stale Sudoku "Coming soon" comments
     (`GameKeys.kt:28-33`, `AppScreen.kt:44,93`)** **+ the StarsTest alpha guard** — built
     (fixer; **816/0/1**, +4 tests; undo-purge class fix in engine `reveal()` + codec
     `toEngineState`; no user-visible surface so no emulator pass, stated per the standing rule).
-    Builder flagged the same stale-comment class for **Trails** (`GameKeys.kt:20-26`,
+    Builder flagged the same stale-comment class for **Strands** (`GameKeys.kt:20-26`,
     `AppScreen.kt:32-38`, `boardFor`, `AppScreenBackTest.kt:65,127`) → sweep completed by the
-    same fixer (rule 6): Trails + adjacent stale routing comments (`MainActivity`,
+    same fixer (rule 6): Strands + adjacent stale routing comments (`MainActivity`,
     `GameStubScreen`, `AppScreen` KDoc) fixed comment-only, 816/0/1 unchanged, test names
     kept; generic "Coming soon" UI text + synthetic-fixture descriptions deliberately left
     (justified). **Review dispatched** over the whole batch.
 - **App engine/test polish batch** (A2 §10 reset-clock test, undo-step class fix in engine
   `reveal()` + codec `toEngineState`, A1 §13 clock-fold clamp, A4 test additions, StarsTest
-  alpha guard, stale-comment sweep incl. Trails + routing comments) — **PASS** (reviewer re-ran
+  alpha guard, stale-comment sweep incl. Strands + routing comments) — **PASS** (reviewer re-ran
   816/0/1 on a forced rerun; undo purge verified correct — a revealed cell can never un-reveal;
   Hint-win star arithmetic 5−1=4★ verified against D39; alpha guard fails a `0x33909090`
   regression; comment sweep verified by independent full-tree scan). Non-blocking notes tracked:
@@ -368,7 +368,7 @@ git-ignored `.env` / Unraid env vars. Do not bypass the pre-push privacy hook.
   updated (D60 + verified Sudoku fact + stage checklist + file map). Final emulator smoke pass on
   the 0.5.0 APK — **PASS** (designer: `versionCode=14`/`versionName=0.5.0` on device; Sudoku tile
   playable — registry flip end-to-end; version footer "Version 0.5.0 (build 14)"; Christmas menu
-  expected (D56); full flow — star crack 5→4, NYT hint order, free hint, give-up → Whomp (stars
+  expected (D56); full flow — star crack 5→4, the source's hint order, free hint, give-up → Whomp (stars
   visible, button above fold) → leaderboard (37 px chip gap, "(you)" row, **0 POSTs on give-up**);
   Connections shared-StarRow spot-check; D30 survives process death; logcat 0 FATAL/0 Room; tree
   clean of scaffolding). Release-prep review gate — **PASS** (reviewer re-ran both suites:
@@ -394,7 +394,7 @@ Deviations — all **acceptable**:
 - **(b)** `RefreshTask` (WorkManager periodic background refresh) NOT wired — acceptable for A1
   (scope forbids it; wiring would alter shared `RefreshOutcome` semantics). **D7 periodic refresh
   for Sudoku is still a gap → follow-up card.** Online loads already cache/refresh.
-- **(c)** restore identity = structure fingerprint (givens+solution+hints), no nytId/version in the
+- **(c)** restore identity = structure fingerprint (givens+solution+hints), no sourceId/version in the
   saved state — semantically complete (content correction fails it; identical-content version bump
   correctly does not).
 - **(d)** `fetchedAt` cache column — was in the card's column list; mirrors sibling cache tables.

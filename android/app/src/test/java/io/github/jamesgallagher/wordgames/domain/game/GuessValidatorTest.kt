@@ -67,7 +67,7 @@ class GuessValidatorTest {
 
     @Test
     fun `the solution is accepted when it is absent from the dictionary`() {
-        // The specific test this card exists for: NYT's daily solution may be
+        // The specific test this card exists for: the source's daily solution may be
         // missing from words_alpha.txt — a guess equal to the solution must
         // still be accepted.
         val validator = GuessValidator(emptySet(), solution)

@@ -27,8 +27,8 @@
       "description": "Find the hidden theme words",
       "available": true,
       "endpoints": {
-        "puzzle": "/api/puzzle/{date}",
-        "hint": "/api/hint/{date}"
+        "puzzle": "/api/strands/{date}",
+        "hint": "/api/strands/{date}/hint"
       },
       "release_date": "2027-03-01",
       "extra_field": 42

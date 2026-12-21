@@ -5,7 +5,7 @@ fixed UTC offset — so the schedule stays DST-safe (AGENTS.md: zone-based).
 
 The lifespan tests inject an **inert** scheduler stub and a MockTransport
 client, and spy on the job callback: a test can never fire the 03:00 scrape
-nor make a live NYT request (AGENTS.md no-live-network rule).
+nor make a live source request (AGENTS.md no-live-network rule).
 """
 
 from zoneinfo import ZoneInfo
@@ -89,7 +89,7 @@ def test_build_scheduler_honours_custom_puzzle_timezone(make_settings):
 
 
 async def test_lifespan_does_not_start_scheduler_when_disabled(tmp_path, monkeypatch):
-    """Default (scheduler_enabled=false): create_app() must not start anything."""
+    """Default (scheduler_enabled=false): create_app() must start no job."""
     monkeypatch.delenv("SCHEDULER_ENABLED", raising=False)
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'wg.db'}")
     # Required at startup (config._jwt_secret); this test exercises the scheduler.
@@ -117,7 +117,7 @@ async def test_lifespan_starts_inert_scheduler_and_never_runs_job(tmp_path, monk
 
     The real ``build_scheduler`` cron trigger is covered by the tests above;
     here the seam proves the lifespan wires the scheduler and client, and that
-    no job callback runs during a test (no live NYT request possible).
+    no job callback runs during a test (no live source request possible).
     """
     monkeypatch.setenv("SCHEDULER_ENABLED", "true")
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'wg.db'}")

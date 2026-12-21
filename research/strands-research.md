@@ -1,8 +1,8 @@
-# Trails content: scraping NYT Strands
+# Strands content: scraping the source's daily board
 
-Research notes for the change that makes Trails serve **NYT's daily Strands board**,
+Research notes for the change that makes **Strands serve the source's daily board**,
 the same way Connections and Wordle are scraped. Decision: **D43** (supersedes D42's
-content-source clause; the rest of D42 stands). Generator plan: `research/trails-plan.md`.
+content-source clause; the rest of D42 stands). Generator plan: `research/strands-plan.md`.
 
 All endpoint facts below were verified live on **2026-12-12** against the public
 endpoints. No puzzle content is reproduced beyond what is needed to document a field.
@@ -12,16 +12,17 @@ endpoints. No puzzle content is reproduced beyond what is needed to document a f
 ## 1. The endpoint
 
 ```
-GET https://www.nytimes.com/svc/strands/v2/YYYY-MM-DD.json
+GET /svc/strands/v2/YYYY-MM-DD.json
 ```
 
+- **On the configured source** (`PUZZLE_SOURCE_URL`; D63 — no domain literal in the repo).
 - **No authentication and no cookies.** Same class of endpoint as
   `/svc/connections/v2/…` and `/svc/wordle/v2/…`.
-- **`YYYY-MM-DD` is the puzzle day** (the date NYT prints on the game screen).
-- NYT also exposes `/svc/games/state/strands/latests` (a player's own saved games,
-  needs the `NYT-S` cookie) and `/svc/strands/v2/bonus/{slug}.json` (bonus puzzles).
+- **`YYYY-MM-DD` is the puzzle day** (the date the source prints on the game screen).
+- The source also exposes `/svc/games/state/strands/latests` (a player's own saved games,
+  needs the source's signed-in session cookie) and `/svc/strands/v2/bonus/{slug}.json` (bonus puzzles).
   **Neither is used.**
-- The older `https://www.nytimes.com/games-assets/strands/{date}.json` path is retired
+- The older `/games-assets/strands/{date}.json` path on the source is retired
   (third-party re-implementations still note it as dead); do not use it.
 
 ### 1.1 Availability and error shapes
@@ -38,7 +39,7 @@ scrape failure, and the failure path is the existing retry → admin alert (D8).
 ### 1.2 Pre-publication (why the 3 AM scrape always finds the day)
 
 Probed on 2026-12-12: the **next** day's puzzle (`2026-12-13`) already returned `200`
-with a full board. NYT loads the upcoming board before the day rolls for users whose
+with a full board. The source loads the upcoming board before the day rolls for users whose
 time zone is ahead of US Eastern. **D2's finding for Connections holds for Strands.**
 This is why the retired 7-day pre-queue is not needed (§6).
 
@@ -62,10 +63,10 @@ Verified on 2026-12-11, 2026-12-12 and 2026-12-13.
 | `spangramCoords` | `[[row, col], …]` | its cells, in spelling order | yes → `crossing.cells` |
 | `clue` | string | the clue shown above the board | yes → `clue` |
 | `solutions` | string[] | **every** valid word traceable on the board (~690–1,360), 4+ letters | yes → `valid_words` |
-| `editor`, `constructors` | string | NYT staff credits | **no — parsed and discarded (D43)** |
+| `editor`, `constructors` | string | the source's staff credits | **no — parsed and discarded (D43)** |
 | `id` | int | internal catalogue key, not monotonic | no |
 | `themeEmojis` | `{word: emoji}` | share-grid emojis | no |
-| `makeFree` | bool | NYT promo flag | no |
+| `makeFree` | bool | the source's promo flag | no |
 
 ### 2.1 Shape checks enforced by the scraper
 
@@ -84,7 +85,7 @@ rejection if it fails (a wrong board must never be served):
    `solutions`** while **the spangram is not** (verified, both days). The engine checks
    answer cells before the word list, so the spangram's absence is harmless.
    **Not a rejection rule (D55):** on 2026-12-16 the theme word `PENNYSAVER` was missing
-   from NYT's `solutions`, and the strict check failed every attempt. A missing theme word
+   from the source's `solutions`, and the strict check failed every attempt. A missing theme word
    is now appended to `valid_words` with a warning; rules 2–5 already prove the board.
 7. `printDate` equals the requested date.
 
@@ -94,7 +95,7 @@ rejection if it fails (a wrong board must never be served):
 (obscure ones too — the same behaviour the generator's `words_alpha` list produces), so:
 
 - the app needs **no dictionary** (already true of the stored payload), and
-- classification matches NYT's exactly, with **no blocklist filtering** on NYT days.
+- classification matches the source's exactly, with **no blocklist filtering** on source days.
 
 The blocklist stays relevant only to fallback-generated boards (§6).
 
@@ -104,41 +105,41 @@ The blocklist stays relevant only to fallback-generated boards (§6).
 
 `number` = **1 + (puzzle_date − 2024-03-04).days**. Strands #1 is 2024-03-04.
 
-Cross-checks: 2026-01-22 → 690 (NYT's own article is "Strands Sidekick No. 690"),
+Cross-checks: 2026-01-22 → 690 (the source's own article is "Strands Sidekick No. 690"),
 2026-12-11 → 1013, 2026-12-12 → 1014. The `id` field is **not** used.
 
 ---
 
 ## 4. Hints
 
-Trails has **two** hint layers. Only one is scraped.
+Strands has **two** hint layers. Only one is scraped.
 
 ### 4.1 Earned hints — no scraping, already implemented
 
 Every **3 unique non-theme words** earn one hint; two levels per hint (circle the
 letters, then show their order); shortest unfound theme word first, ties in the puzzle's
 own `themeWords` order, spangram last; hints bank and are capped at what can still be
-spent. This is NYT's mechanic ("Every 3 non-theme words will unlock a hint!" — NYT help
-page) and is **already in `TrailsGame.kt`** (card T3, 15 tests) and documented in
-`research/trails-plan.md` §2.
+spent. This is the source's mechanic ("Every 3 non-theme words will unlock a hint!" — the
+source's help page) and is **already in `StrandsGame.kt`** (card T3, 15 tests) and documented in
+`research/strands-plan.md` §2.
 
 **One ordering note:** the current generator sorts themes shortest-first with
-*alphabetical* ties (handover doc, "How the daily letters are stored"). For NYT days the
-tie-break must be **NYT's `themeWords` order**, i.e. a stable sort of `themeWords` by
-length. That is what NYT's own hint targeting follows (plan §2.3).
+*alphabetical* ties (handover doc, "How the daily letters are stored"). For source days the
+tie-break must be **the source's `themeWords` order**, i.e. a stable sort of `themeWords` by
+length. That is what the source's own hint targeting follows (plan §2.3).
 
 **Fidelity check on classification:** the engine treats an answer word traced on
 *different* cells as `NotAWord` (the generator guaranteed answers are traceable only on
-their own cells). NYT's `solutions` list contains every traceable word, so such a trace
-may be in `solutions` on an NYT board. Sampled boards do not show this happening, but it
+their own cells). The source's `solutions` list contains every traceable word, so such a trace
+may be in `solutions` on a source board. Sampled boards do not show this happening, but it
 is **not guaranteed**. Open item O1 (§9).
 
 ### 4.2 Lightbulb screen — Sidekick artwork + derived rows
 
-NYT publishes a daily **"Strands Sidekick"** column: hints plus a comments thread.
+The source publishes a daily **"Strands Sidekick"** column: hints plus a comments thread.
 
 ```
-https://www.nytimes.com/{puzzle_date − 1, slash form}/crosswords/strands-sidekick-{number}.html
+/{puzzle_date − 1, slash form}/crosswords/strands-sidekick-{number}.html
 ```
 
 - **Slash date form only** (`/2026/12/11/…` → 200). The hyphen form (`/2026-12-11/…`)
@@ -146,8 +147,8 @@ https://www.nytimes.com/{puzzle_date − 1, slash form}/crosswords/strands-sidek
 - Article date = **puzzle date − 1**; article number = **puzzle number** (`#1014` ↔
   published 2026-12-11 11:00 UTC = **22:00 Melbourne**, i.e. ~5 h before the 03:00
   Melbourne scrape, so it is always available in the same daily run).
-- **Artwork:** the page carries the usual `static01.nyt.com/images/.../<slug>-{rendition}.jpg`
-  set including **`mediumSquareAt3X`** (1800×1800 square) as JSON-LD `contentUrl` plus an
+- **Artwork:** the page carries the usual image-CDN set `images/.../<slug>-{rendition}.jpg`
+  on the configured source, including **`mediumSquareAt3X`** (1800×1800 square) as JSON-LD `contentUrl` plus an
   `og:image`. The existing `_artwork_from_ld_json` / `_og_image` / `download_image`
   helpers in `app/scraper.py` handle it unchanged — artwork is **best-effort**: if the
   article is missing or malformed the puzzle is still stored, with `image_url: null`.
@@ -168,13 +169,13 @@ Derived rows, **gentle → strong** (user decision):
 | First letters | first letters, sorted A–Z | "A, D, E, L, P, T" |
 | Crossing word | `spangram` | "HIGHANDDRY" |
 
-There is no "The theme" row on NYT days because the JSON ships no plain-language theme
+There is no "The theme" row on source days because the JSON ships no plain-language theme
 explanation (`explain` exists only on generated themes). Fallback-generated days keep
 today's four rows, which include "The theme".
 
 ### 4.3 Spangram display
 
-NYT's own screen never renders a spaced form: the solved spangram is highlighted on the
+The source's own screen never renders a spaced form: the solved spangram is highlighted on the
 board (yellow) under a **"SPANGRAM!"** banner, and no word text is shown. So
 `crossing.display` = the concatenated `spangram` (`HIGHANDDRY`). The app's own look and
 colours are unchanged (D42).
@@ -186,24 +187,25 @@ colours are unchanged (D42).
 The scraped board maps 1:1 onto the existing payload, so **the app contract does not
 change** — engine T3 and the planned T2/T4/T5 screens are unaffected.
 
-| Ours (`board_json`) | NYT |
+| Ours (`board_json`) | Source |
 |---|---|
 | `clue` | `clue` |
 | `rows` | `startingBoard` |
 | `crossing.word` | `spangram` |
 | `crossing.display` | `spangram` (no spaces exist in the source) |
 | `crossing.cells` | `spangramCoords` |
-| `themes[]` | `themeWords` sorted by length, stable (NYT order breaks ties) |
+| `themes[]` | `themeWords` sorted by length, stable (source order breaks ties) |
 | `themes[].cells` | `themeCoords[word]` |
 | `valid_words` | `solutions` (unfiltered) |
 | `author` | `null` (credits not stored, D43) |
 
-`trails_puzzles` needs one small schema change (SQLite `ADD COLUMN`, the pattern already
+`strands_puzzles` needs one small schema change (SQLite `ADD COLUMN`, the pattern already
 in `app/db.py::_migrate`):
 
-- **`source`** `VARCHAR(10) NOT NULL DEFAULT 'generated'`; NYT rows store `'nyt'`.
-- `theme_slug`, `seed`, `generator_version` are NOT NULL and meaningless for NYT rows, so
-  NYT rows store sentinels (`theme_slug = 'nyt'`, `seed = <date>`, `generator_version = 0`).
+- **`source`** `VARCHAR(10) NOT NULL DEFAULT 'generated'`; scraped rows store `'scraped'`
+  (the sentinel value was renamed with the source scrub — D63).
+- `theme_slug`, `seed`, `generator_version` are NOT NULL and meaningless for scraped rows, so
+  scraped rows store sentinels (`theme_slug = 'scraped'`, `seed = <date>`, `generator_version = 0`).
   A nullable rebuild is the alternative; sentinels avoid rebuilding a live table.
 
 Retention: a served day is frozen (existing rule). An **unserved** generated fallback row
@@ -217,14 +219,14 @@ must be replaceable by a later successful scrape for the same date.
 03:00 Melbourne (SCRAPE_HOUR)
   ├── connections scrape        (unchanged)
   ├── wordle scrape             (unchanged)
-  └── trails:
-        scrape Strands JSON → validate (§2.1) → Sidekick artwork (best effort) → upsert
+  └── strands:
+        scrape the source's JSON → validate (§2.1) → Sidekick artwork (best effort) → upsert
         on final failure → generate that day from the theme bank (fallback) → alert (D8)
 ```
 
-- `trails` joins `jobs.GAMES`, so retry/backoff, one `ScrapeRun` row and the failure
+- `strands` joins `jobs.GAMES`, so retry/backoff, one `ScrapeRun` row and the failure
   alert come for free; the admin manual trigger covers it automatically.
-- **The `trails-top-up` scheduled job is retired** (it pre-generated 7 days). The theme
+- **The 7-day theme-bank top-up job is retired** (it pre-generated 7 days). The theme
   bank, generator, admin pages and their tests stay: they are the fallback, and they run
   on demand.
 - The fallback daily board is generated and then served exactly like a normal board, so
@@ -232,18 +234,18 @@ must be replaceable by a later successful scrape for the same date.
 
 ---
 
-## 7. Why not mimic NYT's construction
+## 7. Why not mimic the source's construction
 
-NYT's boards are built by credited human constructors with internal tooling; the
-algorithm is not public. (The attribution fields are parsed and discarded, so no NYT
-staff names enter the repository.) We consume the finished JSON, which is exactly the
+The source's boards are built by credited human constructors with internal tooling; the
+algorithm is not public. (The attribution fields are parsed and discarded, so no source-staff
+names enter the repository.) We consume the finished JSON, which is exactly the
 Connections/Wordle pattern and satisfies D1's personal/non-commercial acceptance.
 
 ---
 
 ## 8. Decisions (D43)
 
-1. **Content:** scrape NYT Strands daily; the generator is the fallback when a day's
+1. **Content:** scrape the source's daily Strands board; the generator is the fallback when a day's
    scrape fails. The 7-day pre-queue is retired.
 2. **Hints:** Sidekick artwork (best effort) + four derived rows (word count, lengths,
    first letters, crossing word).
@@ -255,13 +257,14 @@ Connections/Wordle pattern and satisfies D1's personal/non-commercial acceptance
 ## 9. Open items
 
 - **O1 — answer traced on other cells.** If an answer word is also traceable on
-  different cells on an NYT board, `solutions` will list it, and our engine currently
+  different cells on a source board, `solutions` will list it, and our engine currently
   answers `NotAWord` for that trace. Decide at app-card review whether to accept a
-  same-spelling word as the answer (NYT-like) or keep the current strict cell match.
+  same-spelling word as the answer (source-like) or keep the current strict cell match.
   Needs a scan of several real boards first; not blocking the server work.
 - **O2 — schema style.** Sentinels on the three NOT NULL columns vs a nullable rebuild
   (§5). Decided in S1 after review.
-- **O3 — name.** "Trails" remains a working name (unchanged from D42).
+- **O3 — name.** RESOLVED 2026-12-21 (D62): the game is named **Strands**; the previous
+  working name is deliberately not written anywhere in the repo (privacy rules).
 
 ---
 
@@ -269,7 +272,7 @@ Connections/Wordle pattern and satisfies D1's personal/non-commercial acceptance
 
 | Card | Scope |
 |---|---|
-| **S1** | Server: `app/strands.py` (URLs, fetch+validate, parse, artwork, persist) + sanitised fixtures + tests |
-| **S2** | Server: `trails` in `jobs.GAMES`, generator fallback on failure, retire the top-up job, admin surface |
+| **S1** | Server: scrape module — now `app/strands/scraper.py` in the `app/strands/` package (merged there by D62): URLs, fetch+validate, parse, artwork, persist + sanitised fixtures + tests |
+| **S2** | Server: `strands` in `jobs.GAMES`, generator fallback on failure, retire the top-up job, admin surface |
 | **S3** | Server: registry `available: True` + version bump when the app screens ship; API/leaderboard checks |
-| **T2, T4–T6** | App: data layer, board, end flow, release (unchanged from `trails-plan.md` §9) |
+| **T2, T4–T6** | App: data layer, board, end flow, release (unchanged from `strands-plan.md` §9) |

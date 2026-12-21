@@ -32,11 +32,11 @@ import java.util.Locale
  * derives stars from the saved mistakes/hintUsed rather than storing them).
  *
  * **Puzzle identity (W4):** the payload also carries the identity of the
- * puzzle it was played against — [solution] (normalised UPPERCASE), [nytId]
+ * puzzle it was played against — [solution] (normalised UPPERCASE), [sourceId]
  * and [puzzleNumber]. The restore path validates the saved identity against
  * the served puzzle with [SavedWordleGameState.matchesPuzzle] before
  * restoring; a mismatch (server-side puzzle replacement or *edit* for the
- * same date — NYT correction/rescue puzzle, scraper re-run) discards the
+ * same date — source correction/rescue puzzle, scraper re-run) discards the
  * saved state and starts a fresh game. The JSON payload evolves only — the
  * `wordle_game_states` table schema is unchanged, so no Room migration is
  * needed; rows written before this change decode with all three identity
@@ -72,8 +72,8 @@ data class SavedWordleGameState(
      * before the W4 identity change.
      */
     val solution: String? = null,
-    /** NYT puzzle id from the served payload; null when the payload omits it. */
-    val nytId: Int? = null,
+    /** source puzzle id from the served payload; null when the payload omits it. */
+    val sourceId: Int? = null,
     /** The puzzle number from the served payload (0 when the payload omits it). */
     val puzzleNumber: Int? = null,
 )
@@ -93,7 +93,7 @@ fun WordleGameState.toSaved(): SavedWordleGameState = SavedWordleGameState(
     hintUsed = hintUsed,
     gaveUp = gaveUp,
     solution = puzzle.solution.trim().uppercase(Locale.ROOT),
-    nytId = puzzle.nytId,
+    sourceId = puzzle.sourceId,
     puzzleNumber = puzzle.puzzleNumber,
 )
 
@@ -124,10 +124,10 @@ fun SavedWordleGameState.matchesPuzzle(puzzle: WordlePuzzle): Boolean {
     val servedSolution = puzzle.solution.trim().uppercase(Locale.ROOT)
     if (savedSolution != servedSolution) return false
     // 3. Additionally, when both sides carry an id, they must agree.
-    val savedNytId = nytId
-    val puzzleNytId = puzzle.nytId
-    if (savedNytId != null && puzzleNytId != null && savedNytId != puzzleNytId) return false
-    // puzzleNumber defaults to 0 as an "omitted" sentinel (like a null nytId):
+    val savedSourceId = sourceId
+    val puzzleSourceId = puzzle.sourceId
+    if (savedSourceId != null && puzzleSourceId != null && savedSourceId != puzzleSourceId) return false
+    // puzzleNumber defaults to 0 as an "omitted" sentinel (like a null sourceId):
     // only compare it when both sides carry a real number, so a payload that
     // stops sending it never over-invalidates an otherwise-identical puzzle.
     val savedNumber = puzzleNumber

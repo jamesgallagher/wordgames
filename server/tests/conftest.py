@@ -8,6 +8,31 @@ import pytest
 from app import db
 from app.main import create_app
 
+#: The test puzzle source base URL every URL-construction test asserts
+#: against. Tests never hit a live source (AGENTS.md D26); the MockTransport
+#: handlers serve the recorded fixtures at these URLs.
+SOURCE_BASE = "https://example.test"
+
+
+@pytest.fixture(autouse=True)
+def source_url_and_signing_secret(monkeypatch):
+    """Point every test at the test source base URL + a throwaway secret.
+
+    ``scraper.source_base()`` reads ``PUZZLE_SOURCE_URL`` from the FULL
+    settings (``get_settings()``) at call time, so the suite must never
+    depend on a real source being configured: an autouse fixture supplies the
+    test base for ALL tests (including the ones that do not use the ``client``
+    fixture), and a test that needs it absent can ``monkeypatch.delenv`` it
+    itself (the fixture uses the same monkeypatch instance).
+
+    ``JWT_SECRET`` is fatal when absent (config._jwt_secret), and every URL
+    builder now loads settings through ``get_settings()`` — so a test run also
+    needs a throwaway signing secret (the same pattern as the ``client``
+    fixture below). Tests that manage JWT_SECRET themselves (test_config,
+    test_config_blanks) override or delenv it via the same monkeypatch."""
+    monkeypatch.setenv("PUZZLE_SOURCE_URL", SOURCE_BASE)
+    monkeypatch.setenv("JWT_SECRET", "test-signing-secret-32-characters-min")
+
 
 @pytest.fixture
 async def engine(tmp_path):
@@ -48,6 +73,7 @@ def make_settings():
             admin_email="",
             jwt_secret="",
             puzzle_timezone="Australia/Melbourne",
+            puzzle_source_url=SOURCE_BASE,
             scheduler_enabled=False,
             scrape_max_attempts=5,
             scrape_retry_delays=(60, 120, 300, 600),

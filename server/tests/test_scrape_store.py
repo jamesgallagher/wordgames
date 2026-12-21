@@ -49,7 +49,7 @@ async def test_scrape_date_persists_puzzle_categories_words_hints_image(
 
     # Result summary.
     assert result.date == PUZZLE_DATE
-    assert result.nyt_id == 1399
+    assert result.source_id == 1399
     assert result.hint_words == ("GLANCE", "REGULATOR", "SCALES", "STRING")
     assert result.image_path.parent == images_dir
     assert result.image_path.exists() and result.image_path.stat().st_size > 0
@@ -57,7 +57,7 @@ async def test_scrape_date_persists_puzzle_categories_words_hints_image(
     async with session_factory() as session:
         puzzle = (await session.execute(select(models.Puzzle))).scalar_one()
         assert puzzle.print_date == "2026-12-09"
-        assert puzzle.nyt_id == 1399
+        assert puzzle.source_id == 1399
         assert puzzle.editor == "Sam"
         assert json.loads(puzzle.raw_json)["id"] == 1399
 
@@ -108,7 +108,7 @@ async def test_scrape_date_is_idempotent(session_factory, tmp_path):
         second = await scraper.scrape_date(session, _client(), PUZZLE_DATE, images_dir)
 
     # Same logical result both times.
-    assert second.nyt_id == first.nyt_id
+    assert second.source_id == first.source_id
     assert second.hint_words == first.hint_words
 
     async with session_factory() as session:

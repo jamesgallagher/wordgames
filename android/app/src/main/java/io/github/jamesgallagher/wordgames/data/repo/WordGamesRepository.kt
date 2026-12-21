@@ -18,12 +18,12 @@ import io.github.jamesgallagher.wordgames.data.db.WordleHintDao
 import io.github.jamesgallagher.wordgames.data.db.WordleHintEntity
 import io.github.jamesgallagher.wordgames.data.db.WordlePuzzleDao
 import io.github.jamesgallagher.wordgames.data.db.WordlePuzzleEntity
-import io.github.jamesgallagher.wordgames.data.db.TrailsGameStateDao
-import io.github.jamesgallagher.wordgames.data.db.TrailsGameStateEntity
-import io.github.jamesgallagher.wordgames.data.db.TrailsHintDao
-import io.github.jamesgallagher.wordgames.data.db.TrailsHintEntity
-import io.github.jamesgallagher.wordgames.data.db.TrailsPuzzleDao
-import io.github.jamesgallagher.wordgames.data.db.TrailsPuzzleEntity
+import io.github.jamesgallagher.wordgames.data.db.StrandsGameStateDao
+import io.github.jamesgallagher.wordgames.data.db.StrandsGameStateEntity
+import io.github.jamesgallagher.wordgames.data.db.StrandsHintDao
+import io.github.jamesgallagher.wordgames.data.db.StrandsHintEntity
+import io.github.jamesgallagher.wordgames.data.db.StrandsPuzzleDao
+import io.github.jamesgallagher.wordgames.data.db.StrandsPuzzleEntity
 import io.github.jamesgallagher.wordgames.data.db.SudokuGameStateDao
 import io.github.jamesgallagher.wordgames.data.db.SudokuGameStateEntity
 import io.github.jamesgallagher.wordgames.data.db.SudokuPuzzleDao
@@ -35,8 +35,8 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.SudokuResponse
-import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
-import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.StrandsHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.StrandsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
@@ -44,7 +44,7 @@ import io.github.jamesgallagher.wordgames.domain.AppClock
 import io.github.jamesgallagher.wordgames.domain.DEFAULT_DAY_ROLL_HOUR
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
-import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_STRANDS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.Leaderboard
 import io.github.jamesgallagher.wordgames.domain.LeaderboardEntry
@@ -53,7 +53,7 @@ import io.github.jamesgallagher.wordgames.domain.Game
 import io.github.jamesgallagher.wordgames.domain.Hint
 import io.github.jamesgallagher.wordgames.domain.Puzzle
 import io.github.jamesgallagher.wordgames.domain.SudokuDay
-import io.github.jamesgallagher.wordgames.domain.TrailsHint
+import io.github.jamesgallagher.wordgames.domain.StrandsHint
 import io.github.jamesgallagher.wordgames.domain.WordleHint
 import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.game.ConnectionsGame
@@ -62,9 +62,9 @@ import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
 import io.github.jamesgallagher.wordgames.domain.game.SudokuGame
 import io.github.jamesgallagher.wordgames.domain.game.SudokuGameState
 import io.github.jamesgallagher.wordgames.domain.game.SudokuPuzzle
-import io.github.jamesgallagher.wordgames.domain.game.TrailsGame
-import io.github.jamesgallagher.wordgames.domain.game.TrailsGameState
-import io.github.jamesgallagher.wordgames.domain.game.TrailsPuzzle
+import io.github.jamesgallagher.wordgames.domain.game.StrandsGame
+import io.github.jamesgallagher.wordgames.domain.game.StrandsGameState
+import io.github.jamesgallagher.wordgames.domain.game.StrandsPuzzle
 import io.github.jamesgallagher.wordgames.domain.game.WordleGame
 import io.github.jamesgallagher.wordgames.domain.game.WordleGameState
 import io.github.jamesgallagher.wordgames.domain.puzzleDay
@@ -154,32 +154,32 @@ sealed interface WordleHintLoad {
 }
 
 /**
- * Outcome of a Trails puzzle load for one date (T2) — mirrors
+ * Outcome of a Strands puzzle load for one date (T2) — mirrors
  * [WordlePuzzleLoad] exactly (offline-first; 404 is authoritative,
  * 429/IOException keep the cache).
  */
-sealed interface TrailsPuzzleLoad {
-    data class Found(val puzzle: TrailsPuzzle, val fromCache: Boolean) : TrailsPuzzleLoad
+sealed interface StrandsPuzzleLoad {
+    data class Found(val puzzle: StrandsPuzzle, val fromCache: Boolean) : StrandsPuzzleLoad
 
-    /** Server answered 404: no Trails puzzle for that date has been made yet. */
-    data object NotFound : TrailsPuzzleLoad
+    /** Server answered 404: no Strands puzzle for that date has been made yet. */
+    data object NotFound : StrandsPuzzleLoad
 
     /** Network failed and nothing is cached for that date. */
-    data class Failed(val message: String) : TrailsPuzzleLoad
+    data class Failed(val message: String) : StrandsPuzzleLoad
 }
 
 /**
- * Outcome of a Trails hint load for one date (T2) — mirrors [WordleHintLoad]
+ * Outcome of a Strands hint load for one date (T2) — mirrors [WordleHintLoad]
  * exactly.
  */
-sealed interface TrailsHintLoad {
-    data class Found(val hint: TrailsHint, val fromCache: Boolean) : TrailsHintLoad
+sealed interface StrandsHintLoad {
+    data class Found(val hint: StrandsHint, val fromCache: Boolean) : StrandsHintLoad
 
-    /** Server answered 404: no Trails hints for that date (nothing made yet). */
-    data object NotFound : TrailsHintLoad
+    /** Server answered 404: no Strands hints for that date (nothing made yet). */
+    data object NotFound : StrandsHintLoad
 
     /** Network failed and nothing is cached for that date. */
-    data class Failed(val message: String) : TrailsHintLoad
+    data class Failed(val message: String) : StrandsHintLoad
 }
 
 /**
@@ -218,9 +218,9 @@ class WordGamesRepository(
     private val wordlePuzzleDao: WordlePuzzleDao,
     private val wordleHintDao: WordleHintDao,
     private val wordleGameStateDao: WordleGameStateDao,
-    private val trailsPuzzleDao: TrailsPuzzleDao,
-    private val trailsHintDao: TrailsHintDao,
-    private val trailsGameStateDao: TrailsGameStateDao,
+    private val strandsPuzzleDao: StrandsPuzzleDao,
+    private val strandsHintDao: StrandsHintDao,
+    private val strandsGameStateDao: StrandsGameStateDao,
     private val sudokuPuzzleDao: SudokuPuzzleDao,
     private val sudokuGameStateDao: SudokuGameStateDao,
     private val artworkCache: ArtworkCache,
@@ -247,8 +247,8 @@ class WordGamesRepository(
     /** Wordle saves read the row they replace (W3), so they run one at a time, in order. */
     private val wordleGameLock = Mutex()
 
-    /** Trails saves read the row they replace (T2), so they run one at a time, in order. */
-    private val trailsGameLock = Mutex()
+    /** Strands saves read the row they replace (T2), so they run one at a time, in order. */
+    private val strandsGameLock = Mutex()
 
     /** Sudoku saves read the row they replace (A1), keyed by (date, difficulty). */
     private val sudokuGameLock = Mutex()
@@ -543,119 +543,119 @@ class WordGamesRepository(
     }
 
     // ------------------------------------------------------------------
-    // Trails (T2 puzzle + hint; T5 Sidekick artwork) — mirroring the Wordle
+    // Strands (T2 puzzle + hint; T5 Sidekick artwork) — mirroring the Wordle
     // paths exactly: offline-first (network → write-through to Room → cache
     // fallback); 404 → NotFound (authoritative); 429/IOException → keep
     // serving cache, never crash. Artwork is game-prefixed in the cache so a
-    // date's Connections/Wordle/Trails images never collide (T2-N1/D43).
+    // date's Connections/Wordle/Strands images never collide (T2-N1/D43).
     // ------------------------------------------------------------------
 
-    /** Today's Trails puzzle; "today" is the **Melbourne** date from the clock. */
-    suspend fun loadTodayTrailsPuzzle(): TrailsPuzzleLoad {
+    /** Today's Strands puzzle; "today" is the **Melbourne** date from the clock. */
+    suspend fun loadTodayStrandsPuzzle(): StrandsPuzzleLoad {
         val today = today()
-        return fetchTrailsPuzzle(today) { api.trailsPuzzleToday() }
+        return fetchStrandsPuzzle(today) { api.strandsPuzzleToday() }
     }
 
-    /** Trails puzzle for an explicit ``YYYY-MM-DD``. */
-    suspend fun loadTrailsPuzzle(date: String): TrailsPuzzleLoad =
-        fetchTrailsPuzzle(date) { api.trailsPuzzle(date) }
+    /** Strands puzzle for an explicit ``YYYY-MM-DD``. */
+    suspend fun loadStrandsPuzzle(date: String): StrandsPuzzleLoad =
+        fetchStrandsPuzzle(date) { api.strandsPuzzle(date) }
 
-    private suspend fun fetchTrailsPuzzle(
+    private suspend fun fetchStrandsPuzzle(
         date: String,
-        call: suspend () -> TrailsPuzzleResponse,
-    ): TrailsPuzzleLoad {
+        call: suspend () -> StrandsPuzzleResponse,
+    ): StrandsPuzzleLoad {
         return try {
             val response = call()
-            trailsPuzzleDao.upsert(response.toEntity(clock.now().toEpochMilli()))
-            TrailsPuzzleLoad.Found(response.toDomain(), fromCache = false)
+            strandsPuzzleDao.upsert(response.toEntity(clock.now().toEpochMilli()))
+            StrandsPuzzleLoad.Found(response.toDomain(), fromCache = false)
         } catch (e: HttpException) {
             if (e.code() == HTTP_NOT_FOUND) {
                 // 404 is authoritative — the server has not made this date.
-                TrailsPuzzleLoad.NotFound
+                StrandsPuzzleLoad.NotFound
             } else {
                 // 429 and everything else: keep serving cache, do not crash.
-                cachedTrailsPuzzleOr(date, e)
+                cachedStrandsPuzzleOr(date, e)
             }
         } catch (e: IOException) {
-            cachedTrailsPuzzleOr(date, e)
+            cachedStrandsPuzzleOr(date, e)
         }
     }
 
-    private suspend fun cachedTrailsPuzzleOr(date: String, cause: Exception): TrailsPuzzleLoad {
-        val cached = trailsPuzzleDao.getByDate(date) ?: return TrailsPuzzleLoad.Failed(
+    private suspend fun cachedStrandsPuzzleOr(date: String, cause: Exception): StrandsPuzzleLoad {
+        val cached = strandsPuzzleDao.getByDate(date) ?: return StrandsPuzzleLoad.Failed(
             cause.message ?: "network error",
         )
         return try {
-            val parsed = WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(cached.rawJson)
-            TrailsPuzzleLoad.Found(parsed.toDomain(), fromCache = true)
+            val parsed = WordGamesJson.json.decodeFromString<StrandsPuzzleResponse>(cached.rawJson)
+            StrandsPuzzleLoad.Found(parsed.toDomain(), fromCache = true)
         } catch (e: Exception) {
-            TrailsPuzzleLoad.Failed("cached trails puzzle for $date could not be decoded")
+            StrandsPuzzleLoad.Failed("cached strands puzzle for $date could not be decoded")
         }
     }
 
-    /** Today's Trails hints; "today" is the **Melbourne** date from the clock. */
-    suspend fun loadTodayTrailsHint(): TrailsHintLoad {
+    /** Today's Strands hints; "today" is the **Melbourne** date from the clock. */
+    suspend fun loadTodayStrandsHint(): StrandsHintLoad {
         val today = today()
-        return fetchTrailsHint(today) { api.trailsHint(today) }
+        return fetchStrandsHint(today) { api.strandsHint(today) }
     }
 
-    /** Trails hints for an explicit ``YYYY-MM-DD``. */
-    suspend fun loadTrailsHint(date: String): TrailsHintLoad =
-        fetchTrailsHint(date) { api.trailsHint(date) }
+    /** Strands hints for an explicit ``YYYY-MM-DD``. */
+    suspend fun loadStrandsHint(date: String): StrandsHintLoad =
+        fetchStrandsHint(date) { api.strandsHint(date) }
 
-    private suspend fun fetchTrailsHint(
+    private suspend fun fetchStrandsHint(
         date: String,
-        call: suspend () -> TrailsHintResponse,
-    ): TrailsHintLoad {
+        call: suspend () -> StrandsHintResponse,
+    ): StrandsHintLoad {
         return try {
             val response = call()
-            trailsHintDao.upsert(response.toEntity(clock.now().toEpochMilli()))
-            TrailsHintLoad.Found(response.toDomain(), fromCache = false)
+            strandsHintDao.upsert(response.toEntity(clock.now().toEpochMilli()))
+            StrandsHintLoad.Found(response.toDomain(), fromCache = false)
         } catch (e: HttpException) {
             if (e.code() == HTTP_NOT_FOUND) {
-                TrailsHintLoad.NotFound
+                StrandsHintLoad.NotFound
             } else {
-                cachedTrailsHintOr(date, e)
+                cachedStrandsHintOr(date, e)
             }
         } catch (e: IOException) {
-            cachedTrailsHintOr(date, e)
+            cachedStrandsHintOr(date, e)
         }
     }
 
-    private suspend fun cachedTrailsHintOr(date: String, cause: Exception): TrailsHintLoad {
-        val cached = trailsHintDao.getByDate(date) ?: return TrailsHintLoad.Failed(
+    private suspend fun cachedStrandsHintOr(date: String, cause: Exception): StrandsHintLoad {
+        val cached = strandsHintDao.getByDate(date) ?: return StrandsHintLoad.Failed(
             cause.message ?: "network error",
         )
         return try {
-            val parsed = WordGamesJson.json.decodeFromString<TrailsHintResponse>(cached.rawJson)
-            TrailsHintLoad.Found(parsed.toDomain(), fromCache = true)
+            val parsed = WordGamesJson.json.decodeFromString<StrandsHintResponse>(cached.rawJson)
+            StrandsHintLoad.Found(parsed.toDomain(), fromCache = true)
         } catch (e: Exception) {
-            TrailsHintLoad.Failed("cached trails hints for $date could not be decoded")
+            StrandsHintLoad.Failed("cached strands hints for $date could not be decoded")
         }
     }
 
     /**
-     * Today's Trails Sidekick artwork (T5 / T2-N1); "today" is the Melbourne
+     * Today's Strands Sidekick artwork (T5 / T2-N1); "today" is the Melbourne
      * date from the clock. The server only advertises ``image_url`` when the
      * article's image exists, so callers gate the request on that (D43).
      * Bytes over HTTP → game-prefixed file cache → local path for the UI.
      */
-    suspend fun loadTodayTrailsArtwork(): ArtworkLoad {
+    suspend fun loadTodayStrandsArtwork(): ArtworkLoad {
         val today = today()
-        return fetchTrailsArtwork(today) { api.trailsHintImage(today) }
+        return fetchStrandsArtwork(today) { api.strandsHintImage(today) }
     }
 
-    /** Trails artwork for an explicit ``YYYY-MM-DD``. */
-    suspend fun loadTrailsArtwork(date: String): ArtworkLoad =
-        fetchTrailsArtwork(date) { api.trailsHintImage(date) }
+    /** Strands artwork for an explicit ``YYYY-MM-DD``. */
+    suspend fun loadStrandsArtwork(date: String): ArtworkLoad =
+        fetchStrandsArtwork(date) { api.strandsHintImage(date) }
 
-    private suspend fun fetchTrailsArtwork(
+    private suspend fun fetchStrandsArtwork(
         date: String,
         call: suspend () -> ResponseBody,
     ): ArtworkLoad {
         return try {
             val bytes = call().bytes()
-            val path = artworkCache.save(date, bytes, GAME_KEY_TRAILS)
+            val path = artworkCache.save(date, bytes, GAME_KEY_STRANDS)
             ArtworkLoad.Found(path, fromCache = false)
         } catch (e: HttpException) {
             if (e.code() == HTTP_NOT_FOUND) {
@@ -663,21 +663,21 @@ class WordGamesRepository(
                 // consulted (404 is authoritative, same rule as puzzles).
                 ArtworkLoad.NotFound
             } else {
-                cachedTrailsArtworkOr(date, e)
+                cachedStrandsArtworkOr(date, e)
             }
         } catch (e: IOException) {
-            cachedTrailsArtworkOr(date, e)
+            cachedStrandsArtworkOr(date, e)
         }
     }
 
-    private suspend fun cachedTrailsArtworkOr(date: String, cause: Exception): ArtworkLoad {
-        val cached = artworkCache.path(date, GAME_KEY_TRAILS)
+    private suspend fun cachedStrandsArtworkOr(date: String, cause: Exception): ArtworkLoad {
+        val cached = artworkCache.path(date, GAME_KEY_STRANDS)
             ?: return ArtworkLoad.Failed(cause.message ?: "network error")
         return ArtworkLoad.Found(cached, fromCache = true)
     }
 
     // ------------------------------------------------------------------
-    // Sudoku (A1): the day's three puzzles — mirroring the Wordle/Trails
+    // Sudoku (A1): the day's three puzzles — mirroring the Wordle/Strands
     // paths exactly: offline-first (network → write-through to Room → cache
     // fallback); 404 → NotFound (authoritative); 429/IOException → keep
     // serving cache, never crash. One fetch covers the whole day (the server
@@ -851,46 +851,46 @@ class WordGamesRepository(
     }
 
     // ------------------------------------------------------------------
-    // Trails local user state (T2 / D30): the in-progress Trails game, per
+    // Strands local user state (T2 / D30): the in-progress Strands game, per
     // date — mirrors the Wordle saved-game pattern exactly (opaque JSON
-    // payload in trails_game_states; the resultSubmitted flag is kept from the
+    // payload in strands_game_states; the resultSubmitted flag is kept from the
     // row being replaced so a finished game is sent to the leaderboard once).
-    // T5 closed the dormant submit seam (with markTrailsSubmitted) — exactly
+    // T5 closed the dormant submit seam (with markStrandsSubmitted) — exactly
     // as W3 closed W2's dormant Wordle seam; an unknown game key still
     // submits nothing.
     // ------------------------------------------------------------------
 
-    /** The persisted in-progress Trails game for [date], or null when none exists. */
-    suspend fun loadTrailsGame(date: String): SavedTrailsGameState? {
-        val stored = trailsGameStateDao.getByDate(date) ?: return null
+    /** The persisted in-progress Strands game for [date], or null when none exists. */
+    suspend fun loadStrandsGame(date: String): SavedStrandsGameState? {
+        val stored = strandsGameStateDao.getByDate(date) ?: return null
         return runCatching {
-            WordGamesJson.json.decodeFromString(SavedTrailsGameState.serializer(), stored.stateJson)
+            WordGamesJson.json.decodeFromString(SavedStrandsGameState.serializer(), stored.stateJson)
         }.getOrNull()
     }
 
     /**
-     * Persists the Trails engine snapshot for [date] with the play time so far
+     * Persists the Strands engine snapshot for [date] with the play time so far
      * (D35); whether the result already reached the leaderboard is kept from
      * the row being replaced (mirrors [saveWordleGame]). Transient engine
      * state (the path being traced, the last submission's feedback) is dropped
-     * by [TrailsGameState.toSaved] — a restore never resurrects a flash.
+     * by [StrandsGameState.toSaved] — a restore never resurrects a flash.
      */
-    suspend fun saveTrailsGame(date: String, state: TrailsGameState, elapsedMs: Long = 0) {
-        trailsGameLock.withLock {
-            val submitted = loadTrailsGame(date)?.resultSubmitted ?: false
-            writeSavedTrails(
+    suspend fun saveStrandsGame(date: String, state: StrandsGameState, elapsedMs: Long = 0) {
+        strandsGameLock.withLock {
+            val submitted = loadStrandsGame(date)?.resultSubmitted ?: false
+            writeSavedStrands(
                 date,
                 state.toSaved().copy(elapsedMs = elapsedMs, resultSubmitted = submitted),
             )
         }
     }
 
-    private suspend fun writeSavedTrails(date: String, saved: SavedTrailsGameState) {
-        trailsGameStateDao.upsert(
-            TrailsGameStateEntity(
+    private suspend fun writeSavedStrands(date: String, saved: SavedStrandsGameState) {
+        strandsGameStateDao.upsert(
+            StrandsGameStateEntity(
                 date = date,
                 stateJson = WordGamesJson.json.encodeToString(
-                    SavedTrailsGameState.serializer(),
+                    SavedStrandsGameState.serializer(),
                     saved,
                 ),
                 savedAt = clock.now().toEpochMilli(),
@@ -898,18 +898,18 @@ class WordGamesRepository(
         )
     }
 
-    /** Marks the latest saved Trails row for [date] as sent to the leaderboard. */
-    private suspend fun markTrailsSubmitted(date: String) {
-        trailsGameLock.withLock {
-            val latest = loadTrailsGame(date) ?: return
-            writeSavedTrails(date, latest.copy(resultSubmitted = true))
+    /** Marks the latest saved Strands row for [date] as sent to the leaderboard. */
+    private suspend fun markStrandsSubmitted(date: String) {
+        strandsGameLock.withLock {
+            val latest = loadStrandsGame(date) ?: return
+            writeSavedStrands(date, latest.copy(resultSubmitted = true))
         }
     }
 
     // ------------------------------------------------------------------
     // Sudoku local user state (A1 / D30): the in-progress Sudoku game, per
     // (Melbourne date, difficulty) — a day carries three puzzles, so the row
-    // is keyed by the pair. Mirrors the Wordle/Trails saved-game pattern:
+    // is keyed by the pair. Mirrors the Wordle/Strands saved-game pattern:
     // opaque JSON payload in sudoku_game_state; the resultSubmitted flag is
     // kept from the row being replaced so a finished game is sent to the
     // leaderboard once (A4 submits per difficulty). The play clock is folded
@@ -976,8 +976,8 @@ class WordGamesRepository(
      * connections — the deployed 0.2.0 behaviour). **Wordle** (W3): the result
      * is derived from the saved Wordle state in `wordle_game_states` and the
      * request carries `game = GAME_KEY_WORDLE`, so it lands on the Wordle board.
-     * **Trails** (T5): the result is derived from the saved Trails state in
-     * `trails_game_states` and the request carries `game = GAME_KEY_TRAILS`.
+     * **Strands** (T5): the result is derived from the saved Strands state in
+     * `strands_game_states` and the request carries `game = GAME_KEY_STRANDS`.
      *
      * **Sudoku** (A4): the saved row is keyed by (date, **difficulty**) — a day
      * carries three puzzles and each completed difficulty is its own board
@@ -1025,7 +1025,7 @@ class WordGamesRepository(
 
                 GAME_KEY_WORDLE -> submitWordleResultLocked(date, player)
 
-                GAME_KEY_TRAILS -> submitTrailsResultLocked(date, player)
+                GAME_KEY_STRANDS -> submitStrandsResultLocked(date, player)
 
                 GAME_KEY_SUDOKU -> submitSudokuResultsLocked(date, player, difficulty)
 
@@ -1081,28 +1081,28 @@ class WordGamesRepository(
     }
 
     /**
-     * Trails leaderboard submit (T5 — closes T2's dormant seam). Reads the
-     * saved Trails state AND the cached puzzle for [date], then restores the
-     * real [TrailsGame] engine so its **derived** outcome and stars (D39's
-     * single source of truth, [TrailsGame.starsFor]) decide the payload — the
+     * Strands leaderboard submit (T5 — closes T2's dormant seam). Reads the
+     * saved Strands state AND the cached puzzle for [date], then restores the
+     * real [StrandsGame] engine so its **derived** outcome and stars (D39's
+     * single source of truth, [StrandsGame.starsFor]) decide the payload — the
      * UI never recomputes stars. Only a finished game is sent; the row's
      * `resultSubmitted` flag keeps it to once; a 409 (the day rolled over)
      * or 422 can never succeed, so the result is marked sent; offline and
      * other failures are retried next time — exactly the Wordle semantics.
      */
-    private suspend fun submitTrailsResultLocked(
+    private suspend fun submitStrandsResultLocked(
         date: String,
         player: PlayerIdentity,
     ): LeaderboardLoad? {
-        val saved = loadTrailsGame(date) ?: return null
+        val saved = loadStrandsGame(date) ?: return null
         if (saved.resultSubmitted) return null
         // Giving up takes the player out of the day's competition (D48).
         if (saved.gaveUp) return null
-        val cached = trailsPuzzleDao.getByDate(date) ?: return null
+        val cached = strandsPuzzleDao.getByDate(date) ?: return null
         val puzzle = runCatching {
-            WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(cached.rawJson).toDomain()
+            WordGamesJson.json.decodeFromString<StrandsPuzzleResponse>(cached.rawJson).toDomain()
         }.getOrNull() ?: return null
-        val engine = TrailsGame(puzzle)
+        val engine = StrandsGame(puzzle)
         engine.restore(saved.toEngineState(puzzle))
         val outcome = engine.state.outcome
         if (outcome == GameOutcome.Ongoing) return null
@@ -1113,15 +1113,15 @@ class WordGamesRepository(
             stars = engine.state.stars,
             solved = outcome == GameOutcome.Won,
             seconds = (saved.elapsedMs / 1000).coerceIn(0, MAX_RESULT_SECONDS).toInt(),
-            game = GAME_KEY_TRAILS,
+            game = GAME_KEY_STRANDS,
         )
         return try {
             val board = api.submitLeaderboard(date, request).toDomain()
-            markTrailsSubmitted(date)
+            markStrandsSubmitted(date)
             LeaderboardLoad.Loaded(board)
         } catch (e: HttpException) {
             if (e.code() == HTTP_CONFLICT || e.code() == HTTP_UNPROCESSABLE) {
-                markTrailsSubmitted(date)
+                markStrandsSubmitted(date)
             }
             LeaderboardLoad.Failed(e.message ?: "server error")
         } catch (e: IOException) {
@@ -1162,7 +1162,7 @@ class WordGamesRepository(
     }
 
     /**
-     * One Sudoku difficulty's submit, mirroring [submitTrailsResultLocked]:
+     * One Sudoku difficulty's submit, mirroring [submitStrandsResultLocked]:
      * reads the saved (date, difficulty) row AND the cached puzzle, restores
      * the real [SudokuGame] engine so its **derived** outcome and stars (D39's
      * single source of truth, [SudokuGame.starsFor] — the play screen's live
@@ -1227,7 +1227,7 @@ class WordGamesRepository(
      * Today's leaderboard for [game], with [playerId]'s own row marked. Network
      * only. [game] selects the board (W1b/W2/T5): null → connections (the
      * server default — Connections is unchanged), ``"wordle"`` → the Wordle
-     * board, ``"trails"`` → the Trails board; an unknown key is a 422 (never
+     * board, ``"strands"`` → the Strands board; an unknown key is a 422 (never
      * sent by the app).
      */
     suspend fun loadLeaderboard(playerId: String?, game: String? = null): LeaderboardLoad = try {
@@ -1323,19 +1323,19 @@ private fun WordleHintResponse.toEntity(fetchedAt: Long): WordleHintEntity = Wor
     fetchedAt = fetchedAt,
 )
 
-private fun TrailsPuzzleResponse.toEntity(fetchedAt: Long): TrailsPuzzleEntity = TrailsPuzzleEntity(
+private fun StrandsPuzzleResponse.toEntity(fetchedAt: Long): StrandsPuzzleEntity = StrandsPuzzleEntity(
     date = date,
     // The known wire payload is stored re-encoded: the fields the DTO
     // declares round-trip through the cache; unknown fields are dropped.
-    rawJson = WordGamesJson.json.encodeToString(TrailsPuzzleResponse.serializer(), this),
+    rawJson = WordGamesJson.json.encodeToString(StrandsPuzzleResponse.serializer(), this),
     fetchedAt = fetchedAt,
 )
 
-private fun TrailsHintResponse.toEntity(fetchedAt: Long): TrailsHintEntity = TrailsHintEntity(
+private fun StrandsHintResponse.toEntity(fetchedAt: Long): StrandsHintEntity = StrandsHintEntity(
     date = date,
     // The known wire payload is stored re-encoded: the four rows (including a
     // null image_url) round-trip through the cache; unknown fields are dropped.
-    rawJson = WordGamesJson.json.encodeToString(TrailsHintResponse.serializer(), this),
+    rawJson = WordGamesJson.json.encodeToString(StrandsHintResponse.serializer(), this),
     fetchedAt = fetchedAt,
 )
 
@@ -1343,7 +1343,7 @@ private fun TrailsHintResponse.toEntity(fetchedAt: Long): TrailsHintEntity = Tra
 // Sudoku mapping (A1): the day's payload is stored as one row per difficulty
 // (the cache table is keyed by (date, difficulty) — plan §4.2's row shape).
 // The content columns are JSON arrays of the 81 board digits / the reveal
-// order; the NYT identity rides alongside. Cache reads reconstruct the day:
+// order; the source identity rides alongside. Cache reads reconstruct the day:
 // the difficulty options come back in the server's canonical order (easy,
 // medium, hard — the order the server serves, sudoku.DIFFICULTIES), with any
 // unexpected key after it.
@@ -1369,7 +1369,7 @@ private fun SudokuResponse.toEntities(fetchedAt: Long): List<SudokuPuzzleEntity>
                 IntArraySerializer(),
                 puzzle.hints.toIntArray(),
             ),
-            nytId = puzzle.nytId,
+            sourceId = puzzle.sourceId,
             version = puzzle.version,
             fetchedAt = fetchedAt,
         )

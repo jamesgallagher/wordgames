@@ -46,7 +46,7 @@ data class PuzzleEntity(
 /**
  * One cached hint payload (Stage B3 / D7), keyed by the Melbourne date. The
  * known wire payload is stored re-encoded from the DTO — the four reveal words
- * keyed by ``colour_index`` (a null word means NYT has not published it) plus
+ * keyed by ``colour_index`` (a null word means the source has not published it) plus
  * the artwork URL round-trip through the cache; unknown fields are dropped.
  */
 @Entity(tableName = "hints")
@@ -150,60 +150,61 @@ data class WordleHintRevealEntity(
 )
 
 // ---------------------------------------------------------------------------
-// Trails tables (T2 migration 3→4). Same discipline as the Wordle tables:
-// Trails gets its own per-date tables so the third game coexists on the same
-// Melbourne puzzle date without touching any shipped table. The puzzle/hint
-// caches store the known wire payload re-encoded from the DTO (parse on read;
-// unknown fields dropped); the game-state
-// table uses the same generic opaque-JSON schema (date PK + JSON payload +
-// timestamp) — the Trails state codec (TrailsGameStateCodec) defines what goes
-// inside it. There is no trails hint-reveal table: the T2 persistence list
-// (handover/trails-data-store.md) does not include hint-screen reveal flags —
-// T5 defines that shape when the hint screen ships.
+// Strands tables (T2 migration 3→4 created them under their original names;
+// migration 5→6 renamed them to the Strands names). Same discipline as the
+// Wordle tables: Strands gets its own per-date tables so the third game
+// coexists on the same Melbourne puzzle date without touching any shipped
+// table. The puzzle/hint caches store the known wire payload re-encoded from
+// the DTO (parse on read; unknown fields dropped); the game-state table uses
+// the same generic opaque-JSON schema (date PK + JSON payload + timestamp) —
+// the Strands state codec (StrandsGameStateCodec) defines what goes inside
+// it. There is no Strands hint-reveal table: hint-screen reveal flags are not
+// part of the persisted payload — T5 defines that shape when the hint screen
+// ships.
 // ---------------------------------------------------------------------------
 
 /**
- * One cached Trails puzzle payload, keyed by the Melbourne date
+ * One cached Strands puzzle payload, keyed by the Melbourne date
  * (``YYYY-MM-DD``). The known wire payload is stored re-encoded from the DTO
  * and decoded on read; the fields the DTO declares round-trip, unknown fields
  * are dropped.
  */
-@Entity(tableName = "trails_puzzles")
-data class TrailsPuzzleEntity(
+@Entity(tableName = "strands_puzzles")
+data class StrandsPuzzleEntity(
     @PrimaryKey val date: String,
     val rawJson: String,
     val fetchedAt: Long,
 )
 
 /**
- * One cached Trails hint payload (the four lightbulb rows + artwork URL),
+ * One cached Strands hint payload (the four lightbulb rows + artwork URL),
  * keyed by the Melbourne date. Known wire payload stored re-encoded from the
  * DTO (T5 hint screen / D7); unknown fields are dropped.
  */
-@Entity(tableName = "trails_hints")
-data class TrailsHintEntity(
+@Entity(tableName = "strands_hints")
+data class StrandsHintEntity(
     @PrimaryKey val date: String,
     val rawJson: String,
     val fetchedAt: Long,
 )
 
 /**
- * Local user state (D30): the in-progress Trails game for one Melbourne date.
+ * Local user state (D30): the in-progress Strands game for one Melbourne date.
  * Generic opaque-JSON schema mirroring [WordleGameStateEntity] — [stateJson]
- * is the engine snapshot payload defined by [TrailsGameStateCodec] (found
+ * is the engine snapshot payload defined by [StrandsGameStateCodec] (found
  * answers, bonus words, active hint, hintsUsed, bulbUsed, gaveUp, elapsedMs
  * and the event log — see that file for the exact shape). [savedAt] is epoch
  * millis from the injected clock.
  */
-@Entity(tableName = "trails_game_states")
-data class TrailsGameStateEntity(
+@Entity(tableName = "strands_game_states")
+data class StrandsGameStateEntity(
     @PrimaryKey val date: String,
     val stateJson: String,
     val savedAt: Long,
 )
 
 // ---------------------------------------------------------------------------
-// Sudoku tables (A1 migration 4→5). Same discipline as the Wordle/Trails
+// Sudoku tables (A1 migration 4→5). Same discipline as the Wordle/Strands
 // tables: Sudoku gets its own tables so the fourth game coexists on the same
 // Melbourne puzzle date without touching any shipped table. Unlike the sibling
 // games (one puzzle per date), a Sudoku day carries three puzzles
@@ -221,10 +222,10 @@ data class TrailsGameStateEntity(
  * The day's payload (``GET /api/sudoku/{date}``) carries all three
  * difficulties; the repository writes one row per difficulty.
  * [givensJson]/[solutionJson]/[hintsJson] are JSON arrays — the 81 board
- * digits (0 = blank given), the 81 solution digits and NYT's reveal order
- * (the blank-cell indices, plan §1); [nytId]/[version] are the NYT puzzle
- * identity (plan §4.2). [fetchedAt] is epoch millis from the injected clock
- * (freshness indicator).
+ * digits (0 = blank given), the 81 solution digits and the source's reveal
+ * order (the blank-cell indices, plan §1); [sourceId]/[version] are the
+ * source puzzle identity (plan §4.2). [fetchedAt] is epoch millis from the
+ * injected clock (freshness indicator).
  */
 @Entity(tableName = "sudoku_puzzles", primaryKeys = ["puzzleDate", "difficulty"])
 data class SudokuPuzzleEntity(
@@ -235,11 +236,11 @@ data class SudokuPuzzleEntity(
     val givensJson: String,
     /** JSON array of the 81 solution digits. */
     val solutionJson: String,
-    /** JSON array of NYT's reveal order (blank-cell indices). */
+    /** JSON array of the source's reveal order (blank-cell indices). */
     val hintsJson: String,
-    /** NYT puzzle id; null when the payload omits it. */
-    val nytId: Int?,
-    /** NYT correction version. */
+    /** Source puzzle id; null when the payload omits it. */
+    val sourceId: Int?,
+    /** Source correction version. */
     val version: Int,
     val fetchedAt: Long,
 )
@@ -402,45 +403,45 @@ interface WordleHintRevealDao {
 }
 
 @Dao
-interface TrailsPuzzleDao {
+interface StrandsPuzzleDao {
 
-    @Query("SELECT * FROM trails_puzzles WHERE date = :date")
-    suspend fun getByDate(date: String): TrailsPuzzleEntity?
+    @Query("SELECT * FROM strands_puzzles WHERE date = :date")
+    suspend fun getByDate(date: String): StrandsPuzzleEntity?
 
-    @Query("SELECT COUNT(*) FROM trails_puzzles")
+    @Query("SELECT COUNT(*) FROM strands_puzzles")
     suspend fun count(): Int
 
     /** Re-fetching the same date overwrites the cached payload. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(entity: TrailsPuzzleEntity): Long
+    suspend fun upsert(entity: StrandsPuzzleEntity): Long
 }
 
 @Dao
-interface TrailsHintDao {
+interface StrandsHintDao {
 
-    @Query("SELECT * FROM trails_hints WHERE date = :date")
-    suspend fun getByDate(date: String): TrailsHintEntity?
+    @Query("SELECT * FROM strands_hints WHERE date = :date")
+    suspend fun getByDate(date: String): StrandsHintEntity?
 
-    @Query("SELECT COUNT(*) FROM trails_hints")
+    @Query("SELECT COUNT(*) FROM strands_hints")
     suspend fun count(): Int
 
     /** Re-fetching the same date overwrites the cached payload. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(entity: TrailsHintEntity): Long
+    suspend fun upsert(entity: StrandsHintEntity): Long
 }
 
 @Dao
-interface TrailsGameStateDao {
+interface StrandsGameStateDao {
 
-    @Query("SELECT * FROM trails_game_states WHERE date = :date")
-    suspend fun getByDate(date: String): TrailsGameStateEntity?
+    @Query("SELECT * FROM strands_game_states WHERE date = :date")
+    suspend fun getByDate(date: String): StrandsGameStateEntity?
 
-    @Query("SELECT COUNT(*) FROM trails_game_states")
+    @Query("SELECT COUNT(*) FROM strands_game_states")
     suspend fun count(): Int
 
     /** Saving progress for a date overwrites the previous snapshot (T2). */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(entity: TrailsGameStateEntity): Long
+    suspend fun upsert(entity: StrandsGameStateEntity): Long
 }
 
 @Dao
@@ -536,10 +537,13 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
 }
 
 /**
- * v3 → v4 (T2 — Trails app foundation): adds the three Trails tables (puzzle
- * cache, hint cache, in-progress game state). The shipped Connections and
+ * v3 → v4 (T2 — the third game's app foundation): adds the three per-date
+ * tables (puzzle cache, hint cache, in-progress game state) under their
+ * ORIGINAL names — the statements below pin that historical SQL exactly and
+ * must keep it (they create/migrate OLD databases; the v5 → v6 migration
+ * renames the tables to the Strands names). The shipped Connections and
  * Wordle tables are **not** re-keyed or altered (D30 migration discipline) —
- * Trails gets its own per-date tables so a third game can coexist on the same
+ * the third game gets its own per-date tables so it can coexist on the same
  * Melbourne puzzle date. Existing v3 rows are untouched: the migration only
  * creates new tables, so an upgraded install keeps its cached registry,
  * puzzles, hints, reveals and game states.
@@ -547,11 +551,12 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
  * The SQL statements are exposed separately ([MIGRATION_3_4_STATEMENTS]) so
  * the migration test can assert on the exact schema it applies; [migrate]
  * runs the same statements through Room's real database handle. The payload
- * columns are generic opaque JSON — the Trails state codec
- * ([io.github.jamesgallagher.wordgames.data.repo.TrailsGameStateCodec]) defines
- * what goes inside the game-state payload, not this migration. There is no
- * trails hint-reveal table: the T2 persistence list does not include
- * hint-screen reveal flags (T5 defines that shape when the hint screen ships).
+ * columns are generic opaque JSON — the Strands state codec
+ * ([io.github.jamesgallagher.wordgames.data.repo.StrandsGameStateCodec])
+ * defines what goes inside the game-state payload, not this migration. There
+ * is no hint-reveal table for the third game: hint-screen reveal flags are
+ * not part of the persisted payload (T5 defines that shape when the hint
+ * screen ships).
  */
 val MIGRATION_3_4_STATEMENTS: List<String> = listOf(
     "CREATE TABLE IF NOT EXISTS `trails_puzzles` (`date` TEXT NOT NULL, `rawJson` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`date`))",
@@ -568,7 +573,7 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
 /**
  * v4 → v5 (A1 — Sudoku app foundation): adds the two Sudoku tables (puzzle
  * cache keyed by (date, difficulty), in-progress game state keyed by the same
- * pair — D30). The shipped Connections/Wordle/Trails tables are **not**
+ * pair — D30). The shipped Connections/Wordle/per-date tables are **not**
  * re-keyed or altered (D30 migration discipline) — Sudoku gets its own tables
  * so the fourth game can coexist on the same Melbourne puzzle date. Existing
  * v4 rows are untouched: the migration only creates new tables, so an upgraded
@@ -576,10 +581,12 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
  *
  * The SQL statements are exposed separately ([MIGRATION_4_5_STATEMENTS]) so
  * the migration test can assert on the exact schema it applies; [migrate]
- * runs the same statements through Room's real database handle. The puzzle
- * cache stores the content as JSON columns (the per-difficulty payload shape
- * of plan §4.2/§4.3); the game-state payload column is generic opaque JSON —
- * the Sudoku state codec
+ * runs the same statements through Room's real database handle. The statements
+ * pin the historical v5 SQL exactly — including the source-id column's
+ * ORIGINAL name (the v5 → v6 migration renames it to match the renamed wire
+ * field). The puzzle cache stores the content as JSON columns (the
+ * per-difficulty payload shape of plan §4.2/§4.3); the game-state payload
+ * column is generic opaque JSON — the Sudoku state codec
  * ([io.github.jamesgallagher.wordgames.data.repo.SudokuGameStateCodec])
  * defines what goes inside it.
  */
@@ -594,6 +601,75 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+/**
+ * v5 → v6 (the Strands rename): renames the three per-date tables from their
+ * original names to the Strands names, and the Sudoku cache's source-id
+ * column to the renamed wire field's name. A RENAME preserves every row —
+ * no data is copied or dropped — so an upgraded install keeps its cached
+ * boards, hints, in-progress games and Sudoku puzzles.
+ *
+ * The SQL statements are exposed separately ([MIGRATION_5_6_STATEMENTS]) so
+ * the migration test can assert on the exact schema it applies — they name
+ * the OLD identifiers on purpose (that is what a rename does). SQLite's
+ * RENAME has no IF [NOT] EXISTS form (unlike the CREATE ... IF NOT EXISTS
+ * statements above), so each statement is guarded in code instead: it runs
+ * only while its SOURCE identifier still exists. The migration is therefore
+ * deterministic, and a partially-applied run can finish without failing on
+ * an already-renamed identifier — the idempotence intent of MIGRATION_4_5,
+ * adapted to renames.
+ */
+val MIGRATION_5_6_STATEMENTS: List<String> = listOf(
+    "ALTER TABLE `trails_puzzles` RENAME TO `strands_puzzles`",
+    "ALTER TABLE `trails_hints` RENAME TO `strands_hints`",
+    "ALTER TABLE `trails_game_states` RENAME TO `strands_game_states`",
+    "ALTER TABLE `sudoku_puzzles` RENAME COLUMN `nytId` TO `sourceId`",
+)
+
+/** A table-rename statement: ``ALTER TABLE `from` RENAME TO `to` ``. */
+private val TABLE_RENAME_REGEX = Regex("^ALTER TABLE `([^`]+)` RENAME TO `([^`]+)`$")
+
+/** A column-rename statement: ``ALTER TABLE `t` RENAME COLUMN `from` TO `to` ``. */
+private val COLUMN_RENAME_REGEX = Regex("^ALTER TABLE `([^`]+)` RENAME COLUMN `([^`]+)` TO `([^`]+)`$")
+
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        MIGRATION_5_6_STATEMENTS.forEach { statement ->
+            if (renameSourcePresent(db, statement)) db.execSQL(statement)
+        }
+    }
+}
+
+/**
+ * True when the identifier a RENAME statement sources still exists — the
+ * guard that keeps [MIGRATION_5_6] deterministic and safe to re-run: a table
+ * rename runs only while the source TABLE exists; a column rename only while
+ * the source COLUMN exists in its table. An unrecognised statement shape is
+ * an error (the list is pinned by the migration test, so drift fails loudly).
+ */
+private fun renameSourcePresent(
+    db: androidx.sqlite.db.SupportSQLiteDatabase,
+    statement: String,
+): Boolean {
+    TABLE_RENAME_REGEX.matchEntire(statement)?.let { match ->
+        val table = match.groupValues[1]
+        return db.query(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            arrayOf(table),
+        ).use { cursor -> cursor.moveToFirst() }
+    }
+    COLUMN_RENAME_REGEX.matchEntire(statement)?.let { match ->
+        val table = match.groupValues[1]
+        val column = match.groupValues[2]
+        return db.query("PRAGMA table_info(`$table`)").use { cursor ->
+            while (cursor.moveToNext()) {
+                if (cursor.getString(1) == column) return true
+            }
+            false
+        }
+    }
+    error("unrecognised migration statement: $statement")
+}
+
 @Database(
     entities = [
         GameEntity::class,
@@ -605,13 +681,13 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
         WordleHintEntity::class,
         WordleGameStateEntity::class,
         WordleHintRevealEntity::class,
-        TrailsPuzzleEntity::class,
-        TrailsHintEntity::class,
-        TrailsGameStateEntity::class,
+        StrandsPuzzleEntity::class,
+        StrandsHintEntity::class,
+        StrandsGameStateEntity::class,
         SudokuPuzzleEntity::class,
         SudokuGameStateEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class WordGamesDatabase : RoomDatabase() {
@@ -624,9 +700,9 @@ abstract class WordGamesDatabase : RoomDatabase() {
     abstract fun wordleHintDao(): WordleHintDao
     abstract fun wordleGameStateDao(): WordleGameStateDao
     abstract fun wordleHintRevealDao(): WordleHintRevealDao
-    abstract fun trailsPuzzleDao(): TrailsPuzzleDao
-    abstract fun trailsHintDao(): TrailsHintDao
-    abstract fun trailsGameStateDao(): TrailsGameStateDao
+    abstract fun strandsPuzzleDao(): StrandsPuzzleDao
+    abstract fun strandsHintDao(): StrandsHintDao
+    abstract fun strandsGameStateDao(): StrandsGameStateDao
     abstract fun sudokuPuzzleDao(): SudokuPuzzleDao
     abstract fun sudokuGameStateDao(): SudokuGameStateDao
 

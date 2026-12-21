@@ -14,10 +14,10 @@ Two deliberate differences from the scheduled run:
   destroy history, so this module resolves the day and passes it EXPLICITLY.
 * **A post-check, not just a return value.** ``run_daily_scrape`` reports a
   per-game success/None summary, but "the scrape call returned" is not "the
-  day is served": Trails recovers a failed scrape from the theme bank
-  (D43 §6), and a frozen NYT row short-circuits. So after the run this module
-  re-queries the database for each game's row for the day and prints one line
-  per game (``succeeded`` / ``failed`` / ``failed-but-fallback-served``).
+  day is served": Strands recovers a failed scrape from the theme bank
+  (D43 §6), and a frozen scraped row short-circuits. So after the run this
+  module re-queries the database for each game's row for the day and prints
+  one line per game (``succeeded`` / ``failed`` / ``failed-but-fallback-served``).
 
 Exit codes (the deploy pipeline branches on them): ``0`` iff every game has a
 row for the day; ``1`` otherwise (a game is missing); ``2`` for usage errors
@@ -26,9 +26,9 @@ row for the day; ``1`` otherwise (a game is missing); ``2`` for usage errors
 Testability (AGENTS.md D26): the production seams are wired exactly like the
 app lifespan (``main.py``) — real settings, real SQLite, real outbound client,
 real mailer — but ``client_factory`` / ``mailer_factory`` / ``clock`` are
-injectable so tests substitute ``httpx.MockTransport`` (NYT HTTP boundary), a
-capturing mailer and a fake clock. Nothing of ours is mocked; the database is
-a real temp SQLite file. ``--date`` pins the day (a test seam).
+injectable so tests substitute ``httpx.MockTransport`` (the source HTTP
+boundary), a capturing mailer and a fake clock. Nothing of ours is mocked; the
+database is a real temp SQLite file. ``--date`` pins the day (a test seam).
 """
 
 from __future__ import annotations
@@ -49,15 +49,15 @@ from app.mailer import Mailer, create_mailer
 
 # The post-check: each game's "is the day served?" row, by model and the date
 # column that holds the Melbourne puzzle date. Connections and Wordle store it
-# as ``print_date``; Trails and Sudoku store it as ``puzzle_date``
-# (models.TrailsPuzzle / models.SudokuPuzzle) — the column name differs per
+# as ``print_date``; Strands and Sudoku store it as ``puzzle_date``
+# (models.StrandsPuzzle / models.SudokuPuzzle) — the column name differs per
 # game, so it is part of the table. Sudoku's day is the three
 # ``sudoku_puzzles`` rows (easy/medium/hard); the check mirrors the siblings:
 # the day is served when at least one row exists for it.
 GAME_ROW_CHECKS: tuple[tuple[str, type, str], ...] = (
     ("connections", models.Puzzle, "print_date"),
     ("wordle", models.WordlePuzzle, "print_date"),
-    ("trails", models.TrailsPuzzle, "puzzle_date"),
+    ("strands", models.StrandsPuzzle, "puzzle_date"),
     ("sudoku", models.SudokuPuzzle, "puzzle_date"),
 )
 
@@ -81,7 +81,7 @@ def _build_parser() -> argparse.ArgumentParser:
     scrape.add_argument(
         "--all",
         action="store_true",
-        help="scrape all games (connections, wordle, trails, sudoku) for the day",
+        help="scrape all games (connections, wordle, strands, sudoku) for the day",
     )
     scrape.add_argument(
         "--date",
@@ -151,8 +151,8 @@ async def _scrape_all(
             if has_row and results.get(game) is not None:
                 outcome = "succeeded"
             elif has_row:
-                # The scrape failed but the day is still served — Trails' theme
-                # bank fallback (D43 §6) or a frozen NYT row.
+                # The scrape failed but the day is still served — Strands'
+                # theme bank fallback (D43 §6) or a frozen scraped row.
                 outcome = "failed-but-fallback-served"
             else:
                 outcome = "failed"

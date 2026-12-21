@@ -45,7 +45,7 @@ def _minimal_companion_html(
     *,
     answers: tuple[str, ...] = (),
     og_image: str | None = None,
-    title: str = "NYT Connections Answers for December 9, 2026 - The New York Times",
+    title: str = "Connections Answers for December 9, 2026",
 ) -> str:
     """Synthetic companion page with N reveal blocks and optional og:image."""
     content = [
@@ -74,7 +74,7 @@ def _minimal_companion_html(
 
 def test_puzzle_url_uses_puzzle_date():
     assert scraper.puzzle_url(PUZZLE_DATE) == (
-        "https://www.nytimes.com/svc/connections/v2/2026-12-09.json"
+        "https://example.test/svc/connections/v2/2026-12-09.json"
     )
 
 
@@ -88,12 +88,12 @@ def test_companion_number_anchor_and_increment():
 def test_companion_url_date_is_puzzle_date_minus_one():
     url = scraper.companion_url(PUZZLE_DATE, scraper.companion_number(PUZZLE_DATE))
     assert url == (
-        "https://www.nytimes.com/2026/12/08/crosswords/connections-companion-1277.html"
+        "https://example.test/2026/12/08/crosswords/connections-companion-1277.html"
     )
     # The URL path date is the puzzle date − 1, and the number follows the anchor.
     later = date(2026, 12, 10)
     assert scraper.companion_url(later, scraper.companion_number(later)) == (
-        "https://www.nytimes.com/2026/12/09/crosswords/connections-companion-1278.html"
+        "https://example.test/2026/12/09/crosswords/connections-companion-1278.html"
     )
 
 
@@ -148,7 +148,7 @@ async def test_fetch_companion_html_non_2xx_raises():
 
 def test_verify_companion_title_mismatch_raises():
     html = _minimal_companion_html(
-        title="NYT Connections Answers for December 8, 2026 - The New York Times"
+        title="Connections Answers for December 8, 2026"
     )
     with pytest.raises(scraper.CompanionMismatch):
         scraper.verify_companion(html, PUZZLE_DATE)
@@ -174,7 +174,7 @@ def test_parse_companion_three_reveal_blocks_raises():
 
 def test_parse_companion_og_image_fallback():
     og = (
-        "https://static01.nyt.com/images/2026/12/08/crosswords/"
+        "https://example.test/images/2026/12/08/crosswords/"
         "09connections-art-1399/09connections-art-1399-facebookJumbo.jpg"
     )
     html = _minimal_companion_html(
@@ -209,6 +209,6 @@ async def test_client_accepts_injected_transport():
         return httpx.Response(200, json={"seen": str(request.url)})
 
     async with http_module.make_client(transport=httpx.MockTransport(handler)) as client:
-        response = await client.get("https://example.test/anything")
-    assert response.json()["seen"] == "https://example.test/anything"
+        response = await client.get("https://example.test/probe")
+    assert response.json()["seen"] == "https://example.test/probe"
     assert "Mozilla/5.0" in response.request.headers["User-Agent"]

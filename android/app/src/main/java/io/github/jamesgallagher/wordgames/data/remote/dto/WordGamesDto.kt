@@ -7,8 +7,8 @@ import io.github.jamesgallagher.wordgames.domain.HintEntry
 import io.github.jamesgallagher.wordgames.domain.Puzzle
 import io.github.jamesgallagher.wordgames.domain.ReleaseInfo
 import io.github.jamesgallagher.wordgames.domain.SudokuDay
-import io.github.jamesgallagher.wordgames.domain.TrailsHint
-import io.github.jamesgallagher.wordgames.domain.TrailsHintEntry
+import io.github.jamesgallagher.wordgames.domain.StrandsHint
+import io.github.jamesgallagher.wordgames.domain.StrandsHintEntry
 import io.github.jamesgallagher.wordgames.domain.Word
 import io.github.jamesgallagher.wordgames.domain.WordleHint
 import io.github.jamesgallagher.wordgames.domain.WordleHintEntry
@@ -16,8 +16,8 @@ import io.github.jamesgallagher.wordgames.domain.WordlePuzzle
 import io.github.jamesgallagher.wordgames.domain.WordleSpoiler
 import io.github.jamesgallagher.wordgames.domain.game.Cell
 import io.github.jamesgallagher.wordgames.domain.game.SudokuPuzzle
-import io.github.jamesgallagher.wordgames.domain.game.TrailsAnswer
-import io.github.jamesgallagher.wordgames.domain.game.TrailsPuzzle
+import io.github.jamesgallagher.wordgames.domain.game.StrandsAnswer
+import io.github.jamesgallagher.wordgames.domain.game.StrandsPuzzle
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -71,7 +71,7 @@ data class LeaderboardSubmitRequest(
     /**
      * Which board the result lands on (W1b server / W2). Absent → the server
      * defaults to ``connections`` (the deployed 0.2.0 app sends no ``game`` and
-     * must keep working); Wordle sends ``"wordle"``, Trails ``"trails"`` (T5)
+     * must keep working); Wordle sends ``"wordle"``, Strands ``"strands"`` (T5)
      * and Sudoku ``"sudoku"`` (A4). An unknown key is a 422.
      */
     val game: String? = null,
@@ -80,7 +80,7 @@ data class LeaderboardSubmitRequest(
      * a ``sudoku`` result MUST carry ``easy``/``medium``/``hard`` (each
      * completed difficulty is its own board entry) and every other game must
      * NOT send one — a null stays absent on the wire (encodeDefaults=false),
-     * so the shipped Connections/Wordle/Trails requests are byte-identical.
+     * so the shipped Connections/Wordle/Strands requests are byte-identical.
      */
     val difficulty: String? = null,
 )
@@ -103,7 +103,7 @@ data class EndpointsResponse(
 @Serializable
 data class PuzzleResponse(
     val date: String,
-    @SerialName("nyt_id") val nytId: Int? = null,
+    @SerialName("source_id") val sourceId: Int? = null,
     val editor: String? = null,
     val categories: List<CategoryResponse> = emptyList(),
 )
@@ -147,7 +147,7 @@ data class WordlePuzzleResponse(
     val editor: String? = null,
     /** UPPERCASE solution (server contract); "" only if the server omits it. */
     val solution: String = "",
-    @SerialName("nyt_id") val nytId: Int? = null,
+    @SerialName("source_id") val sourceId: Int? = null,
 )
 
 /**
@@ -177,7 +177,7 @@ data class WordleSpoilerResponse(
 )
 
 /**
- * A Trails puzzle payload (``GET /api/trails/today`` / ``GET /api/trails/{date}``;
+ * A Strands puzzle payload (``GET /api/strands/today`` / ``GET /api/strands/{date}``;
  * T1d server, plan §4). Defensive defaults mirror [WordlePuzzleResponse]: only
  * ``date`` is required, so a payload missing an optional field never crashes
  * parsing (``ignoreUnknownKeys`` + ``coerceInputValues`` in [WordGamesJson]).
@@ -186,7 +186,7 @@ data class WordleSpoilerResponse(
  * needs no dictionary of its own).
  */
 @Serializable
-data class TrailsPuzzleResponse(
+data class StrandsPuzzleResponse(
     val date: String,
     /** Puzzle #1, #2, …; 0 only if the server omits it. */
     val number: Int = 0,
@@ -194,9 +194,9 @@ data class TrailsPuzzleResponse(
     /** 8 strings of 6 upper-case letters, top row first. */
     val rows: List<String> = emptyList(),
     /** The crossing word; null only if the server omits it. */
-    val crossing: TrailsAnswerResponse? = null,
+    val crossing: StrandsAnswerResponse? = null,
     /** Theme words, shortest first — the earned-hint order (plan §2.3). */
-    val themes: List<TrailsAnswerResponse> = emptyList(),
+    val themes: List<StrandsAnswerResponse> = emptyList(),
     @SerialName("valid_words") val validWords: List<String> = emptyList(),
     /** "Puzzle by …" credit, or null (privacy: real names stay in the DB). */
     val author: String? = null,
@@ -208,30 +208,30 @@ data class TrailsPuzzleResponse(
  * carried by the crossing word only — themes omit it.
  */
 @Serializable
-data class TrailsAnswerResponse(
+data class StrandsAnswerResponse(
     val word: String = "",
     val display: String? = null,
     val cells: List<List<Int>> = emptyList(),
 )
 
 /**
- * A Trails hint payload (``GET /api/trails/{date}/hint``; T1d server, plan
+ * A Strands hint payload (``GET /api/strands/{date}/hint``; T1d server, plan
  * §8.3) — the same shape as the Wordle hint payload minus the spoiler, so the
  * lightbulb screen (T5) can reuse its rendering. [imageUrl] is the Sidekick
  * artwork URL or null (no artwork → hide it; the server answers null until
  * S2/S3 wire the artwork download, D43).
  */
 @Serializable
-data class TrailsHintResponse(
+data class StrandsHintResponse(
     val date: String,
     /** The four rows gentle → strong, in the server's document order. */
-    val hints: List<TrailsHintEntryResponse> = emptyList(),
+    val hints: List<StrandsHintEntryResponse> = emptyList(),
     @SerialName("image_url") val imageUrl: String? = null,
 )
 
 /** One lightbulb hint row: a label ("Word lengths") and its reveal text. */
 @Serializable
-data class TrailsHintEntryResponse(
+data class StrandsHintEntryResponse(
     val label: String = "",
     val answer: String = "",
 )
@@ -242,7 +242,7 @@ data class TrailsHintEntryResponse(
  * so the app can run the day offline (D7) and check/reveal/hint locally — the
  * solution and the reveal order are served to the client (plan §4.3's design
  * note; the spoiler gate is UI-level, D47). Defensive defaults mirror
- * [TrailsPuzzleResponse]: only ``date`` is required, so a payload missing an
+ * [StrandsPuzzleResponse]: only ``date`` is required, so a payload missing an
  * optional field never crashes parsing. [dayRollHour] is the server's
  * ``SCRAPE_HOUR`` (D35), reported like the registry's.
  */
@@ -259,10 +259,10 @@ data class SudokuResponse(
 
 /**
  * One difficulty's Sudoku puzzle (plan §4.3). [givens]/[solution] are the 81
- * board digits (row-major, 0 = blank given); [hints] is NYT's reveal order —
+ * board digits (row-major, 0 = blank given); [hints] is the source's reveal order —
  * an ordered permutation of every blank-cell index (plan §1), stored so the
- * in-app hint reveals cells in NYT's exact order (D11 parallel); [nytId]/
- * [version] are the NYT puzzle identity.
+ * in-app hint reveals cells in the source's exact order (D11 parallel); [sourceId]/
+ * [version] are the source puzzle identity.
  */
 @Serializable
 data class SudokuPuzzleResponse(
@@ -270,10 +270,10 @@ data class SudokuPuzzleResponse(
     val givens: List<Int> = emptyList(),
     /** 81 digits — the unique solution; givens equal the solution at their cells. */
     val solution: List<Int> = emptyList(),
-    /** NYT's reveal order: ordered permutation of the blank-cell indices. */
+    /** the source's reveal order: ordered permutation of the blank-cell indices. */
     val hints: List<Int> = emptyList(),
-    @SerialName("nyt_id") val nytId: Int? = null,
-    /** NYT correction version (0 when the payload omits it). */
+    @SerialName("source_id") val sourceId: Int? = null,
+    /** source correction version (0 when the payload omits it). */
     val version: Int = 0,
 )
 
@@ -308,7 +308,7 @@ fun GamesResponse.toDomain(): List<Game> = games.map { it.toDomain() }
 
 fun PuzzleResponse.toDomain(): Puzzle = Puzzle(
     date = date,
-    nytId = nytId,
+    sourceId = sourceId,
     editor = editor,
     categories = categories
         .sortedBy { it.colourIndex }
@@ -358,7 +358,7 @@ fun WordlePuzzleResponse.toDomain(): WordlePuzzle = WordlePuzzle(
     puzzleNumber = puzzleNumber,
     editor = editor,
     solution = solution,
-    nytId = nytId,
+    sourceId = sourceId,
 )
 
 fun WordleHintResponse.toDomain(): WordleHint = WordleHint(
@@ -379,8 +379,8 @@ fun WordleSpoilerResponse.toDomain(): WordleSpoiler = WordleSpoiler(
 )
 
 // ---------------------------------------------------------------------------
-// Trails DTO → domain mapping (T2). The puzzle maps onto the ENGINE's domain
-// types (TrailsPuzzle / TrailsAnswer / Cell in domain/game) — the engine is
+// Strands DTO → domain mapping (T2). The puzzle maps onto the ENGINE's domain
+// types (StrandsPuzzle / StrandsAnswer / Cell in domain/game) — the engine is
 // the consumer of the board, so there is no second domain shape to translate
 // into. Malformed cell pairs ([row, col] with the wrong arity, or outside the
 // served board) are dropped rather than crashing the parse (graceful
@@ -391,9 +391,9 @@ fun WordleSpoilerResponse.toDomain(): WordleSpoiler = WordleSpoiler(
 /**
  * Wire ``[row, col]`` pairs → engine cells. A pair with the wrong arity, or
  * one outside the served board (beyond ``rows.size`` × ``rows[0].length``),
- * is dropped: an out-of-range cell would throw at [TrailsPuzzle.letter] when
+ * is dropped: an out-of-range cell would throw at [StrandsPuzzle.letter] when
  * the board renders it (T4). Validated against the same bounds the engine's
- * [TrailsPuzzle.inBounds] uses, so a mapped puzzle can never carry a cell
+ * [StrandsPuzzle.inBounds] uses, so a mapped puzzle can never carry a cell
  * the engine would reject.
  */
 private fun List<List<Int>>.toCells(rows: List<String>): List<Cell> {
@@ -408,30 +408,30 @@ private fun List<List<Int>>.toCells(rows: List<String>): List<Cell> {
     }
 }
 
-fun TrailsPuzzleResponse.toDomain(): TrailsPuzzle = TrailsPuzzle(
+fun StrandsPuzzleResponse.toDomain(): StrandsPuzzle = StrandsPuzzle(
     date = date,
     number = number,
     clue = clue,
     rows = rows,
-    crossing = TrailsAnswer(
+    crossing = StrandsAnswer(
         word = crossing?.word ?: "",
         cells = crossing?.let { it.cells.toCells(rows) } ?: emptyList(),
     ),
     // The crossing word as shown (with spaces); absent → the letters-only word.
     crossingDisplay = crossing?.display ?: crossing?.word ?: "",
-    themes = themes.map { TrailsAnswer(it.word, it.cells.toCells(rows)) },
+    themes = themes.map { StrandsAnswer(it.word, it.cells.toCells(rows)) },
     validWords = validWords.toSet(),
     author = author,
 )
 
-fun TrailsHintResponse.toDomain(): TrailsHint = TrailsHint(
+fun StrandsHintResponse.toDomain(): StrandsHint = StrandsHint(
     date = date,
     // Rows keep the server's document order (gentle → strong).
-    hints = hints.map { TrailsHintEntry(label = it.label, answer = it.answer) },
+    hints = hints.map { StrandsHintEntry(label = it.label, answer = it.answer) },
     imageUrl = imageUrl,
 )
 
-fun TrailsHintEntryResponse.toDomain(): TrailsHintEntry = TrailsHintEntry(
+fun StrandsHintEntryResponse.toDomain(): StrandsHintEntry = StrandsHintEntry(
     label = label,
     answer = answer,
 )
@@ -440,8 +440,8 @@ fun TrailsHintEntryResponse.toDomain(): TrailsHintEntry = TrailsHintEntry(
 // Sudoku DTO → domain mapping (A1). The day maps onto [SudokuDay], and each
 // puzzle onto the ENGINE's domain type (SudokuPuzzle in domain/game) — the
 // engine is the consumer of the board, so there is no second domain shape to
-// translate into (mirrors the Trails mapping above). The NYT identity
-// (nyt_id/version) rides along in the cache rows, not the engine shape.
+// translate into (mirrors the Strands mapping above). The source identity
+// (source_id/version) rides along in the cache rows, not the engine shape.
 // ---------------------------------------------------------------------------
 
 fun SudokuResponse.toDomain(): SudokuDay = SudokuDay(

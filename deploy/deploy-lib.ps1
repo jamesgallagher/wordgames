@@ -417,7 +417,7 @@ function Test-PostUpdateHealth {
 # Invoke-Ssh THREW there, so a successful restore was reported as "Rollback
 # failed". After a rollback a not-ok day is INFORMATIONAL (repairing the day
 # is step 7's scrape job, not the rollback's). So: ok -> "verify: ok.";
-# anything else (not-ok JSON, empty probe, malformed output) -> "restored, but
+# any other outcome (not-ok JSON, empty probe, malformed output) -> "restored, but
 # verify is NOT ok" — the restore stands, the not-ok day is flagged for
 # investigation. The probe's exit code is ignored for the same N2 reason as
 # Test-PostUpdateHealth.
@@ -443,7 +443,7 @@ function Format-RollbackVerifyLine {
 #
 # WHY exit-code semantics matter: git diff --quiet exits 0 when the server/
 # trees are IDENTICAL, 1 when they DIFFER (a perfectly normal answer, NOT an
-# error), and anything else when git itself failed (bad object, corrupt repo).
+# error), and any other code when git itself failed (bad object, corrupt repo).
 # A git error must NEVER be counted as "no difference" — an unproven image is
 # a failed image (fail closed, like the rest of preflight).
 #
@@ -451,7 +451,7 @@ function Format-RollbackVerifyLine {
 # server-image run, which is an OLDER commit whenever HEAD touches server/ and
 # its image build is still running or failed. Deploying that older tag would
 # silently ship a stale server; the diff proves the tag covers HEAD's server/
-# tree before anything changes. The reason names BOTH shas so the operator
+# tree before any change. The reason names BOTH shas so the operator
 # sees exactly which commit's image is missing.
 function Test-ServerImageFresh {
     param(

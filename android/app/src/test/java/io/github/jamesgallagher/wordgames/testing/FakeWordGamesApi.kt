@@ -7,8 +7,8 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.SudokuResponse
-import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
-import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.StrandsHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.StrandsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
@@ -49,14 +49,14 @@ class FakeWordGamesApi : WordGamesApi {
     var wordleImageResponse: ResponseBody? = null
     var wordleImageFailure: Exception? = null
 
-    // -- Trails (T2 / T5 artwork): the same external-boundary seam as the
+    // -- Strands (T2 / T5 artwork): the same external-boundary seam as the
     // other games now that S2 serves the Sidekick image endpoint (D43).
-    var trailsPuzzleResponse: TrailsPuzzleResponse? = null
-    var trailsPuzzleFailure: Exception? = null
-    var trailsHintResponse: TrailsHintResponse? = null
-    var trailsHintFailure: Exception? = null
-    var trailsImageResponse: ResponseBody? = null
-    var trailsImageFailure: Exception? = null
+    var strandsPuzzleResponse: StrandsPuzzleResponse? = null
+    var strandsPuzzleFailure: Exception? = null
+    var strandsHintResponse: StrandsHintResponse? = null
+    var strandsHintFailure: Exception? = null
+    var strandsImageResponse: ResponseBody? = null
+    var strandsImageFailure: Exception? = null
 
     // -- Sudoku (A1): the same external-boundary seam as the other games.
     // Sudoku has no artwork and no app-called hint endpoint (plan §1: hints
@@ -84,9 +84,9 @@ class FakeWordGamesApi : WordGamesApi {
     var wordlePuzzleCalls = 0
     var wordleHintCalls = 0
     var wordleImageCalls = 0
-    var trailsPuzzleCalls = 0
-    var trailsHintCalls = 0
-    var trailsImageCalls = 0
+    var strandsPuzzleCalls = 0
+    var strandsHintCalls = 0
+    var strandsImageCalls = 0
 
     override suspend fun games(): GamesResponse {
         gamesCalls++
@@ -144,30 +144,30 @@ class FakeWordGamesApi : WordGamesApi {
         return wordleImageResponse ?: error("FakeWordGamesApi: no wordle image response configured")
     }
 
-    override suspend fun trailsPuzzleToday(): TrailsPuzzleResponse {
-        trailsPuzzleCalls++
-        trailsPuzzleFailure?.let { throw it }
-        return trailsPuzzleResponse
-            ?: error("FakeWordGamesApi: no trails puzzle response configured")
+    override suspend fun strandsPuzzleToday(): StrandsPuzzleResponse {
+        strandsPuzzleCalls++
+        strandsPuzzleFailure?.let { throw it }
+        return strandsPuzzleResponse
+            ?: error("FakeWordGamesApi: no strands puzzle response configured")
     }
 
-    override suspend fun trailsPuzzle(date: String): TrailsPuzzleResponse {
-        trailsPuzzleCalls++
-        trailsPuzzleFailure?.let { throw it }
-        return trailsPuzzleResponse
-            ?: error("FakeWordGamesApi: no trails puzzle response configured")
+    override suspend fun strandsPuzzle(date: String): StrandsPuzzleResponse {
+        strandsPuzzleCalls++
+        strandsPuzzleFailure?.let { throw it }
+        return strandsPuzzleResponse
+            ?: error("FakeWordGamesApi: no strands puzzle response configured")
     }
 
-    override suspend fun trailsHint(date: String): TrailsHintResponse {
-        trailsHintCalls++
-        trailsHintFailure?.let { throw it }
-        return trailsHintResponse ?: error("FakeWordGamesApi: no trails hint response configured")
+    override suspend fun strandsHint(date: String): StrandsHintResponse {
+        strandsHintCalls++
+        strandsHintFailure?.let { throw it }
+        return strandsHintResponse ?: error("FakeWordGamesApi: no strands hint response configured")
     }
 
-    override suspend fun trailsHintImage(date: String): ResponseBody {
-        trailsImageCalls++
-        trailsImageFailure?.let { throw it }
-        return trailsImageResponse ?: error("FakeWordGamesApi: no trails image response configured")
+    override suspend fun strandsHintImage(date: String): ResponseBody {
+        strandsImageCalls++
+        strandsImageFailure?.let { throw it }
+        return strandsImageResponse ?: error("FakeWordGamesApi: no strands image response configured")
     }
 
     override suspend fun sudokuPuzzleToday(): SudokuResponse {

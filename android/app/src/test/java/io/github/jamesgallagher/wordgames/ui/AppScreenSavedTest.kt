@@ -12,7 +12,7 @@ class AppScreenSavedTest {
             AppScreen.Menu,
             AppScreen.Connections,
             AppScreen.Wordle("Wordle"),
-            AppScreen.Trails("Trails"),
+            AppScreen.Strands("Strands"),
             AppScreen.Sudoku("Daily Sudoku"),
             AppScreen.Hint("wordle"),
             AppScreen.Leaderboard("sudoku"),

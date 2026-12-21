@@ -34,7 +34,7 @@ from app.scraper import (
     _og_image,
     download_image,
 )
-from app.scraper import NYT_BASE
+from app.scraper import source_base
 
 # The Wordle Review article has EXACTLY three reveal blocks: two clues with
 # answers, and one spoiler whose ``answer`` is empty (the word + definition
@@ -55,7 +55,7 @@ _SPOILER_WORD_RE = re.compile(r"word\s+is\s+([A-Z]+)")
 class ParsedWordle:
     solution: str  # UPPERCASE (svc returns lowercase)
     puzzle_number: int  # svc ``days_since_launch`` (e.g. 2001)
-    nyt_id: int  # svc ``id`` (e.g. 2383)
+    source_id: int  # svc ``id`` (e.g. 2383)
     editor: str
 
 
@@ -84,20 +84,20 @@ class WordleScrapeResult:
 
 def wordle_puzzle_url(puzzle_date: date) -> str:
     """Puzzle JSON endpoint for a Melbourne puzzle date."""
-    return f"{NYT_BASE}/svc/wordle/v2/{puzzle_date.isoformat()}.json"
+    return f"{source_base()}/svc/wordle/v2/{puzzle_date.isoformat()}.json"
 
 
 def wordle_review_url(puzzle_number: int, puzzle_date: date) -> str:
     """Wordle Review article URL; the URL date is the puzzle date − 1.
 
     The article number is the svc endpoint's ``days_since_launch`` (no anchor
-    arithmetic, unlike Connections). Date segments use NYT's canonical slash
-    form (``/2026/12/10/`` — decision D27, same style as
+    arithmetic, unlike Connections). Date segments use the source's canonical
+    slash form (``/2026/12/10/`` — decision D27, same style as
     ``scraper.companion_url``).
     """
     url_date = puzzle_date - timedelta(days=1)
     return (
-        f"{NYT_BASE}/{url_date.year}/{url_date.month:02d}/{url_date.day:02d}/crosswords/"
+        f"{source_base()}/{url_date.year}/{url_date.month:02d}/{url_date.day:02d}/crosswords/"
         f"wordle-review-{puzzle_number}.html"
     )
 
@@ -111,8 +111,8 @@ async def fetch_wordle_json(client: httpx.AsyncClient, puzzle_date: date) -> dic
     """Fetch and sanity-check the Wordle svc JSON.
 
     Unlike Connections there is no ``status`` field on success; when a date is
-    not published NYT returns HTTP 200 with ``{"status": "ERROR", ...}``, so
-    both that and a missing/invalid ``solution`` raise ``ScraperError``.
+    not published the source returns HTTP 200 with ``{"status": "ERROR", ...}``,
+    so both that and a missing/invalid ``solution`` raise ``ScraperError``.
     """
     response = await client.get(wordle_puzzle_url(puzzle_date))
     if not response.is_success:
@@ -159,7 +159,7 @@ def parse_wordle(payload: dict) -> ParsedWordle:
     return ParsedWordle(
         solution=solution.upper(),
         puzzle_number=payload["days_since_launch"],
-        nyt_id=payload["id"],
+        source_id=payload["id"],
         editor=payload["editor"],
     )
 
@@ -326,7 +326,7 @@ async def scrape_wordle_date(
                 print_date=print_date,
                 solution=puzzle.solution,
                 puzzle_number=puzzle.puzzle_number,
-                nyt_id=puzzle.nyt_id,
+                source_id=puzzle.source_id,
                 editor=puzzle.editor,
                 hints_json=_hints_json(review),
                 artwork_path=str(image_path),
@@ -337,7 +337,7 @@ async def scrape_wordle_date(
     else:
         existing.solution = puzzle.solution
         existing.puzzle_number = puzzle.puzzle_number
-        existing.nyt_id = puzzle.nyt_id
+        existing.source_id = puzzle.source_id
         existing.editor = puzzle.editor
         existing.hints_json = _hints_json(review)
         existing.artwork_path = str(image_path)

@@ -30,7 +30,7 @@ import java.time.Instant
 /**
  * A4's Sudoku leaderboard submit branch, end to end over the **real** engine,
  * codec, repository and Room, with only the HTTP boundary and clock faked
- * (AGENTS.md D26). Mirrors [TrailsLeaderboardRepositoryTest]: the stars come
+ * (AGENTS.md D26). Mirrors [StrandsLeaderboardRepositoryTest]: the stars come
  * from the restored [SudokuGame]'s derived [SudokuGame.starsFor] (D39's single
  * source — the play screen's live projection is never read back),
  * `solved`/`seconds` from the restored snapshot, `difficulty` rides the
@@ -68,9 +68,9 @@ class SudokuLeaderboardRepositoryTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
-            db.trailsPuzzleDao(),
-            db.trailsHintDao(),
-            db.trailsGameStateDao(),
+            db.strandsPuzzleDao(),
+            db.strandsHintDao(),
+            db.strandsGameStateDao(),
             db.sudokuPuzzleDao(),
             db.sudokuGameStateDao(),
             FileArtworkCache(context.filesDir),

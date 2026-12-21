@@ -36,7 +36,7 @@ class SudokuGameTest {
         difficulty = "easy",
         givens = List(81) { i -> if (i in givenCells) solvedGrid()[i] else 0 },
         solution = solvedGrid(),
-        // NYT-style reveal order: a permutation of the blank cells (plan §1).
+        // source-style reveal order: a permutation of the blank cells (plan §1).
         hints = (0 until 81).filterNot { it in givenCells }.shuffled(Random(2026)),
     )
 
@@ -224,7 +224,7 @@ class SudokuGameTest {
     fun `menu actions are refused until the hints menu is opened`() {
         val game = game()
         val p = game.state.puzzle
-        val cell = p.hints[0] // the first cell NYT would hint
+        val cell = p.hints[0] // the first cell the source would hint
         game.fill(cell, wrongDigit(game, cell)) // a wrong digit, no menu
 
         assertNull(game.hint())
@@ -237,7 +237,7 @@ class SudokuGameTest {
     }
 
     @Test
-    fun `hint reveals the next blank in NYT order and locks it`() {
+    fun `hint reveals the next blank in source order and locks it`() {
         val game = game()
         assertTrue(game.openHintsMenu())
         val p = game.state.puzzle
@@ -363,7 +363,7 @@ class SudokuGameTest {
         val game = game()
         game.openHintsMenu()
         while (game.hint() != null) {
-            // keep hinting through NYT's order
+            // keep hinting through the source's order
         }
         assertEquals(GameOutcome.Won, game.state.outcome)
         assertNull(game.hint()) // nothing left

@@ -25,8 +25,23 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import models
+from app.config import get_settings
 
-NYT_BASE = "https://www.nytimes.com"
+
+def source_base() -> str:
+    """The configured puzzle source's base URL (``PUZZLE_SOURCE_URL``).
+
+    Every scrape module builds its URLs from this. Blank/absent configuration
+    is NOT a startup error (the server still serves cached puzzles and the
+    admin page): the first URL construction fails with a RETRYABLE
+    ``ScraperError``, so the existing retry/backoff/alert path handles it.
+    """
+    base = get_settings().puzzle_source_url.strip().rstrip("/")
+    if not base:
+        raise ScraperError(
+            "PUZZLE_SOURCE_URL is not configured; cannot fetch puzzle data"
+        )
+    return base
 
 # Companion anchor (research §5c): puzzle 2026-12-09 ↔ companion No. 1277,
 # incrementing by 1 per day.
@@ -49,7 +64,7 @@ _LD_JSON_RE = re.compile(
     r"""<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>""",
     re.S | re.I,
 )
-# NYT's preloaded payload is a JS object literal: it contains bare
+# The source's preloaded payload is a JS object literal: it contains bare
 # ``undefined``/``NaN`` tokens where JSON requires ``null``. These are
 # rewritten by a string-aware scanner (``_js_literals_to_json``), never by a
 # lookbehind regex: a regex also rewrites the same words *inside* quoted
@@ -65,9 +80,9 @@ class ScraperError(Exception):
 class PermanentScrapeError(ScraperError):
     """The published payload itself is invalid, so fetching it again returns
     the same bad data: the daily job stops retrying and goes straight to the
-    game's final-failure path (D55). Raise it only for checks on content NYT
-    has already published — never for HTTP errors, "not published yet", or a
-    date mismatch, which can clear on a later attempt."""
+    game's final-failure path (D55). Raise it only for checks on content the
+    source has already published — never for HTTP errors, "not published yet",
+    or a date mismatch, which can clear on a later attempt."""
 
 
 class CompanionMismatch(ScraperError):
@@ -94,14 +109,14 @@ class ParsedCategory:
 
 @dataclass(frozen=True)
 class ParsedPuzzle:
-    nyt_id: int
+    source_id: int
     editor: str
     categories: tuple[ParsedCategory, ...]  # JSON order = difficulty order
 
 
 @dataclass(frozen=True)
 class ParsedCompanion:
-    hint_words: tuple[str, ...]  # colour index 0–3; NYT's exact words (D11)
+    hint_words: tuple[str, ...]  # colour index 0–3; the source's exact words (D11)
     artwork_url: str
     artwork_credit: str = ""
 
@@ -109,7 +124,7 @@ class ParsedCompanion:
 @dataclass(frozen=True)
 class ScrapeResult:
     date: date
-    nyt_id: int
+    source_id: int
     hint_words: tuple[str, ...]
     image_path: Path
 
@@ -121,7 +136,7 @@ class ScrapeResult:
 
 def puzzle_url(date: date) -> str:
     """Puzzle JSON endpoint for a Melbourne puzzle date (research §3)."""
-    return f"{NYT_BASE}/svc/connections/v2/{date.isoformat()}.json"
+    return f"{source_base()}/svc/connections/v2/{date.isoformat()}.json"
 
 
 def companion_number(date: date) -> int:
@@ -132,15 +147,15 @@ def companion_number(date: date) -> int:
 def companion_url(date: date, companion_number: int) -> str:
     """Companion article URL; the URL date is the puzzle date − 1 (research §5).
 
-    Date segments use NYT's canonical slash form (``/2026/12/08/``), which is
-    what the recorded fixture's ``rel="canonical"`` / ``og:url`` / internal
-    ``pathname`` all declare. (Research §5 prose writes ``{YYYY-MM-DD}``; the
-    recorded page's own canonical URL is treated as authoritative here — the
-    canonical form always resolves.)
+    Date segments use the source's canonical slash form (``/2026/12/08/``),
+    which is what the recorded fixture's ``rel="canonical"`` / ``og:url`` /
+    internal ``pathname`` all declare. (Research §5 prose writes
+    ``{YYYY-MM-DD}``; the recorded page's own canonical URL is treated as
+    authoritative here — the canonical form always resolves.)
     """
     url_date = date - timedelta(days=1)
     return (
-        f"{NYT_BASE}/{url_date.year}/{url_date.month:02d}/{url_date.day:02d}/crosswords/"
+        f"{source_base()}/{url_date.year}/{url_date.month:02d}/{url_date.day:02d}/crosswords/"
         f"connections-companion-{companion_number}.html"
     )
 
@@ -204,7 +219,7 @@ def parse_puzzle(payload: dict) -> ParsedPuzzle:
         )
         for colour_index, category in enumerate(payload["categories"])
     )
-    return ParsedPuzzle(nyt_id=payload["id"], editor=payload["editor"], categories=categories)
+    return ParsedPuzzle(source_id=payload["id"], editor=payload["editor"], categories=categories)
 
 
 # --------------------------------------------------------------------------
@@ -457,14 +472,14 @@ async def _persist(
     if existing is None:
         existing = models.Puzzle(
             print_date=print_date,
-            nyt_id=puzzle.nyt_id,
+            source_id=puzzle.source_id,
             editor=puzzle.editor,
             raw_json=json.dumps(payload),
         )
         session.add(existing)
         await session.flush()
     else:
-        existing.nyt_id = puzzle.nyt_id
+        existing.source_id = puzzle.source_id
         existing.editor = puzzle.editor
         existing.raw_json = json.dumps(payload)
 
@@ -556,7 +571,7 @@ async def scrape_date(
 
     return ScrapeResult(
         date=date,
-        nyt_id=puzzle.nyt_id,
+        source_id=puzzle.source_id,
         hint_words=companion.hint_words,
         image_path=image_path,
     )

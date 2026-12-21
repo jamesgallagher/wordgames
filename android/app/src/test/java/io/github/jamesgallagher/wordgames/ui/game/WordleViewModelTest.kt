@@ -101,9 +101,9 @@ class WordleViewModelTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
-            db.trailsPuzzleDao(),
-            db.trailsHintDao(),
-            db.trailsGameStateDao(),
+            db.strandsPuzzleDao(),
+            db.strandsHintDao(),
+            db.strandsGameStateDao(),
             db.sudokuPuzzleDao(),
             db.sudokuGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
@@ -594,7 +594,7 @@ class WordleViewModelTest {
     }
 
     /**
-     * The W4 fingerprint: the server replaces the puzzle for the same date (NYT
+     * The W4 fingerprint: the server replaces the puzzle for the same date (source
      * correction/rescue, scraper re-run) → the saved row's solution no longer
      * matches → a NEW ViewModel starts a FRESH game instead of restoring state
      * that references a different word.
@@ -641,23 +641,23 @@ class WordleViewModelTest {
     }
 
     /**
-     * nytId-null puzzles fall back to the solution: same word → restore; a
+     * sourceId-null puzzles fall back to the solution: same word → restore; a
      * different word → fresh game.
      */
     @Test
-    fun `nytId-null puzzles fall back to the solution fingerprint`() =
+    fun `sourceId-null puzzles fall back to the solution fingerprint`() =
         runTest(mainDispatcherRule.testDispatcher) {
-            val noId = TestFixtures.wordle().copy(nytId = null)
+            val noId = TestFixtures.wordle().copy(sourceId = null)
             api.wordlePuzzleResponse = noId
 
             val vm1 = viewModel()
             advanceUntilIdle()
             typeWord(vm1, "CRIMP")
             vm1.onSubmit()
-            val saved = awaitSavedWordleGame(melbourneToday) { it.guessesUsed == 1 && it.nytId == null }
+            val saved = awaitSavedWordleGame(melbourneToday) { it.guessesUsed == 1 && it.sourceId == null }
             assertEquals("ZILCH", saved.solution)
 
-            // Same solution, still no nyt_id → restore.
+            // Same solution, still no source_id → restore.
             val vm2 = viewModel()
             advanceUntilIdle()
             assertEquals(1, gameOf(settled(vm2)).rows.size)

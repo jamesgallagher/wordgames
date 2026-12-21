@@ -2,7 +2,7 @@ package io.github.jamesgallagher.wordgames.ui
 
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
-import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_STRANDS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,7 +13,7 @@ import org.junit.Test
 /**
  * System Back follows the on-screen arrows, and leaves the app from the menu.
  * W2 made the hint and leaderboard carry the game key; W4 gave `wordle` and
- * T4 gave `trails` a real board, so [boardFor] routes them to their screens
+ * T4 gave `strands` a real board, so [boardFor] routes them to their screens
  * (every other unmapped key still lands on the stub).
  */
 class AppScreenBackTest {
@@ -42,7 +42,7 @@ class AppScreenBackTest {
     fun `back from the board or a stub returns to the menu`() {
         assertEquals(AppScreen.Menu, AppScreen.Connections.backTarget())
         assertEquals(AppScreen.Menu, AppScreen.Wordle("Wordle").backTarget())
-        assertEquals(AppScreen.Menu, AppScreen.GameStub("strands", "Strands").backTarget())
+        assertEquals(AppScreen.Menu, AppScreen.GameStub("spellingbee", "Spelling Bee").backTarget())
     }
 
     @Test
@@ -54,39 +54,41 @@ class AppScreenBackTest {
     fun `boardFor routes connections and wordle to their real boards and every other key to the stub`() {
         assertEquals(AppScreen.Connections, boardFor(GAME_KEY_CONNECTIONS, "Connections"))
         assertEquals(AppScreen.Wordle("Wordle"), boardFor(GAME_KEY_WORDLE, "Wordle"))
-        // An unknown key still navigates without crashing (D13) — a stub titled
-        // with the registry name.
-        assertEquals(AppScreen.GameStub("strands", "Strands"), boardFor("strands", "Strands"))
+        // An unknown key still navigates without crashing (D13) - a stub titled
+        // with the registry name. ("spellingbee" is a key the app has no board
+        // for; the shipped keys connections/wordle/strands/sudoku all route to
+        // their real boards.)
+        assertEquals(AppScreen.GameStub("spellingbee", "Spelling Bee"), boardFor("spellingbee", "Spelling Bee"))
     }
 
     @Test
-    fun `boardFor routes the trails key to the real T4 board`() {
-        // T4: trails has a real board. The registry lists it
-        // available=true (flipped by Trails S3), so the menu shows it as
+    fun `boardFor routes the strands key to the real T4 board`() {
+        // T4: strands has a real board. The registry lists it
+        // available=true (flipped by Strands S3), so the menu shows it as
         // playable. Coming back from a hint/leaderboard only the key is
-        // known, so the title falls back to "Trails", never the lowercase key.
-        assertEquals(AppScreen.Trails("Trails"), boardFor(GAME_KEY_TRAILS, "Trails"))
-        assertEquals(AppScreen.Trails("Trails"), boardFor(GAME_KEY_TRAILS))
-        assertEquals(AppScreen.Menu, AppScreen.Trails("Trails").backTarget())
-        assertEquals(AppScreen.Trails("Trails"), AppScreen.Hint(GAME_KEY_TRAILS).backTarget())
+        // known, so the title falls back to "Strands", never the lowercase key.
+        assertEquals(AppScreen.Strands("Strands"), boardFor(GAME_KEY_STRANDS, "Strands"))
+        assertEquals(AppScreen.Strands("Strands"), boardFor(GAME_KEY_STRANDS))
+        assertEquals(AppScreen.Menu, AppScreen.Strands("Strands").backTarget())
+        assertEquals(AppScreen.Strands("Strands"), AppScreen.Hint(GAME_KEY_STRANDS).backTarget())
         assertEquals(
-            AppScreen.Trails("Trails"),
-            AppScreen.Leaderboard(GAME_KEY_TRAILS).backTarget(),
+            AppScreen.Strands("Strands"),
+            AppScreen.Leaderboard(GAME_KEY_STRANDS).backTarget(),
         )
     }
 
     @Test
-    fun `the trails board and its hint are trails gameplay surfaces`() {
-        assertTrue(AppScreen.Trails("Trails").isGameplay(GAME_KEY_TRAILS))
-        assertTrue(AppScreen.Hint(GAME_KEY_TRAILS).isGameplay(GAME_KEY_TRAILS))
-        // A trails surface never trips another game's clock/gate, and vice versa.
-        assertFalse(AppScreen.Trails("Trails").isGameplay(GAME_KEY_CONNECTIONS))
-        assertFalse(AppScreen.Trails("Trails").isGameplay(GAME_KEY_WORDLE))
-        assertFalse(AppScreen.Connections.isGameplay(GAME_KEY_TRAILS))
-        assertFalse(AppScreen.Wordle("Wordle").isGameplay(GAME_KEY_TRAILS))
-        assertFalse(AppScreen.Hint(GAME_KEY_WORDLE).isGameplay(GAME_KEY_TRAILS))
+    fun `the strands board and its hint are strands gameplay surfaces`() {
+        assertTrue(AppScreen.Strands("Strands").isGameplay(GAME_KEY_STRANDS))
+        assertTrue(AppScreen.Hint(GAME_KEY_STRANDS).isGameplay(GAME_KEY_STRANDS))
+        // A strands surface never trips another game's clock/gate, and vice versa.
+        assertFalse(AppScreen.Strands("Strands").isGameplay(GAME_KEY_CONNECTIONS))
+        assertFalse(AppScreen.Strands("Strands").isGameplay(GAME_KEY_WORDLE))
+        assertFalse(AppScreen.Connections.isGameplay(GAME_KEY_STRANDS))
+        assertFalse(AppScreen.Wordle("Wordle").isGameplay(GAME_KEY_STRANDS))
+        assertFalse(AppScreen.Hint(GAME_KEY_WORDLE).isGameplay(GAME_KEY_STRANDS))
         // The leaderboard is never a gameplay surface for any game.
-        assertFalse(AppScreen.Leaderboard(GAME_KEY_TRAILS).isGameplay(GAME_KEY_TRAILS))
+        assertFalse(AppScreen.Leaderboard(GAME_KEY_STRANDS).isGameplay(GAME_KEY_STRANDS))
     }
 
     @Test
@@ -110,14 +112,14 @@ class AppScreenBackTest {
     }
 
     @Test
-    fun `T5 trails end-flow routing returns to the trails board from hint and leaderboard`() {
+    fun `T5 strands end-flow routing returns to the strands board from hint and leaderboard`() {
         // The bulb (hint) and the "View Family Leaderboard" button / 3-second
-        // auto-open (leaderboard) are game-aware: back lands on Trails.
-        val board = AppScreen.Trails("Trails")
-        assertEquals(board, AppScreen.Hint(GAME_KEY_TRAILS).backTarget())
-        assertEquals(board, AppScreen.Leaderboard(GAME_KEY_TRAILS).backTarget())
+        // auto-open (leaderboard) are game-aware: back lands on Strands.
+        val board = AppScreen.Strands("Strands")
+        assertEquals(board, AppScreen.Hint(GAME_KEY_STRANDS).backTarget())
+        assertEquals(board, AppScreen.Leaderboard(GAME_KEY_STRANDS).backTarget())
         assertEquals(AppScreen.Menu, board.backTarget())
-        assertFalse(AppScreen.Leaderboard(GAME_KEY_TRAILS).isGameplay(GAME_KEY_TRAILS))
+        assertFalse(AppScreen.Leaderboard(GAME_KEY_STRANDS).isGameplay(GAME_KEY_STRANDS))
     }
 
     @Test
@@ -138,7 +140,7 @@ class AppScreenBackTest {
         assertTrue(AppScreen.Sudoku("Sudoku").isGameplay(GAME_KEY_SUDOKU))
         assertTrue(AppScreen.Hint(GAME_KEY_SUDOKU).isGameplay(GAME_KEY_SUDOKU))
         assertFalse(AppScreen.Sudoku("Sudoku").isGameplay(GAME_KEY_WORDLE))
-        assertFalse(AppScreen.Trails("Trails").isGameplay(GAME_KEY_SUDOKU))
+        assertFalse(AppScreen.Strands("Strands").isGameplay(GAME_KEY_SUDOKU))
         assertFalse(AppScreen.Leaderboard(GAME_KEY_SUDOKU).isGameplay(GAME_KEY_SUDOKU))
     }
 

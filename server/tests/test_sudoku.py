@@ -3,7 +3,7 @@
 Only the HTTP boundary (``httpx.MockTransport`` serving the recorded
 ``sudoku-2026-12-21.html`` fixture) and the clock are mocked (AGENTS.md
 D26). The parsers and the temp-file SQLite are real; tests never hit live
-NYT. The recorded fixture is a compacted page shell carrying the recorded
+source endpoints. The recorded fixture is a compacted page shell carrying the recorded
 ``window.gameData`` values (research/sudoku-plan.md §1 — public puzzle
 content, no person names, no secrets).
 """
@@ -24,7 +24,7 @@ from test_jobs_retry import PUZZLE_DATE, AlertRecorder, _client
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FIXTURE_HTML = (FIXTURES / "sudoku-2026-12-21.html").read_text(encoding="utf-8")
-# The recorded page's NYT print_date (the page was recorded 2026-12-21).
+# The recorded page's source print_date (the page was recorded 2026-12-21).
 FIXTURE_PRINT_DATE = "2026-12-21"
 FIXTURE_DATE = date(2026, 12, 21)
 # Melbourne 2026-12-21 10:00 AEDT == 2026-12-20 23:00 UTC → puzzle day
@@ -67,7 +67,7 @@ def _blanks(givens: list[int]) -> list[int]:
 
 
 def test_sudoku_page_url():
-    assert sudoku.sudoku_page_url() == "https://www.nytimes.com/puzzles/sudoku"
+    assert sudoku.sudoku_page_url() == "https://example.test/puzzles/sudoku"
 
 
 async def test_fetch_sudoku_html_success():
@@ -99,16 +99,16 @@ def test_parse_game_data_recorded_fixture():
     assert [d.difficulty for d in difficulties] == ["easy", "medium", "hard"]
 
     easy = difficulties[0]
-    assert easy.nyt_id == 151879
+    assert easy.source_id == 151879
     assert easy.version == 0
-    assert easy.nyt_print_date == FIXTURE_PRINT_DATE
+    assert easy.source_print_date == FIXTURE_PRINT_DATE
 
     for parsed in difficulties:
         assert len(parsed.givens) == 81
         assert len(parsed.solution) == 81
         assert all(1 <= digit <= 9 for digit in parsed.solution)
         blanks = _blanks(list(parsed.givens))
-        # hints is NYT's ordered permutation of the blank-cell indices.
+        # hints is the source's ordered permutation of the blank-cell indices.
         assert sorted(parsed.hints) == sorted(blanks)
         assert len(parsed.hints) == len(blanks)
         # The givens equal the solution at those cells.
@@ -295,7 +295,7 @@ async def test_missing_difficulty_is_retryable(session_factory, tmp_path):
 async def test_scrape_sudoku_date_writes_three_rows_and_is_idempotent(
     session_factory, tmp_path
 ):
-    # The scheduled-shape scrape: NYT shows D−1 at the 03:00 roll.
+    # The scheduled-shape scrape: the source shows D−1 at the 03:00 roll.
     data = _game_data()
     for difficulty in sudoku.DIFFICULTIES:
         data[difficulty]["print_date"] = "2026-12-08"  # D−1 for PUZZLE_DATE
@@ -308,7 +308,7 @@ async def test_scrape_sudoku_date_writes_three_rows_and_is_idempotent(
             )
 
     assert result.date == PUZZLE_DATE
-    assert result.nyt_print_date == "2026-12-08"
+    assert result.source_print_date == "2026-12-08"
     assert [d.difficulty for d in result.difficulties] == list(sudoku.DIFFICULTIES)
     # No artwork for Sudoku (plan §1): the images dir is never created.
     assert not images_dir.exists()
@@ -323,8 +323,8 @@ async def test_scrape_sudoku_date_writes_three_rows_and_is_idempotent(
         fixture_entry = recorded[row.difficulty]
         assert row.puzzle_date == PUZZLE_DATE.isoformat()  # Melbourne day D
         assert row.difficulty in sudoku.DIFFICULTIES
-        assert row.nyt_print_date == "2026-12-08"  # NYT's date, stored too
-        assert row.nyt_id == fixture_entry["puzzle_id"]
+        assert row.source_print_date == "2026-12-08"  # the source's date, stored too
+        assert row.source_id == fixture_entry["puzzle_id"]
         assert row.version == fixture_entry["version"]
         assert json.loads(row.givens_json) == fixture_entry["puzzle_data"]["puzzle"]
         assert json.loads(row.solution_json) == fixture_entry["puzzle_data"]["solution"]
@@ -352,19 +352,19 @@ async def test_scrape_sudoku_date_writes_three_rows_and_is_idempotent(
         assert {row.version for row in rows} == {
             recorded[d]["version"] + 1 for d in sudoku.DIFFICULTIES
         }
-        assert {row.nyt_print_date for row in rows} == {PUZZLE_DATE.isoformat()}
+        assert {row.source_print_date for row in rows} == {PUZZLE_DATE.isoformat()}
 
 
 async def test_scrape_sudoku_date_print_date_of_the_day_is_accepted(
     session_factory, tmp_path
 ):
-    """A daytime manual run sees NYT's date D itself — accepted (plan §2)."""
+    """A daytime manual run sees the source's date D itself — accepted (plan §2)."""
     async with session_factory() as session:
         async with _client_with(FIXTURE_HTML) as client:
             result = await sudoku.scrape_sudoku_date(
                 session, client, FIXTURE_DATE, tmp_path / "images"
             )
-    assert result.nyt_print_date == FIXTURE_PRINT_DATE
+    assert result.source_print_date == FIXTURE_PRINT_DATE
     async with session_factory() as session:
         count = (
             await session.execute(select(func.count()).select_from(models.SudokuPuzzle))
@@ -379,11 +379,11 @@ async def test_scrape_sudoku_date_print_date_of_the_day_is_accepted(
 
 def test_registry_shape_sudoku_appended_and_available():
     keys = [entry["key"] for entry in api.GAMES_REGISTRY]
-    assert keys == ["connections", "wordle", "trails", "sudoku"]
+    assert keys == ["connections", "wordle", "strands", "sudoku"]
     sudoku_entry = api.GAMES_REGISTRY[-1]
     assert sudoku_entry["key"] == "sudoku"
     assert sudoku_entry["name"] == "Sudoku"
-    # Available now that the app screens ship (cards A1–A4; the Trails S3/T5
+    # Available now that the app screens ship (cards A1–A4; the Strands S3/T5
     # pattern). The flip does NOT bump REGISTRY_VERSION: the list's shape is
     # unchanged and the app gates each game on this entry's own flag.
     assert sudoku_entry["available"] is True
@@ -391,7 +391,7 @@ def test_registry_shape_sudoku_appended_and_available():
         "puzzle": "/api/sudoku/{date}",
         "hint": "/api/sudoku/{date}/hint",
     }
-    assert api.REGISTRY_VERSION == 5
+    assert api.REGISTRY_VERSION == 6
     # KNOWN_GAMES derives from the registry (leaderboard key validation).
     assert "sudoku" in api.KNOWN_GAMES
 
@@ -433,13 +433,13 @@ async def test_sudoku_puzzle_endpoint_payload(sudoku_api_env):
     recorded = _game_data()
     assert set(data["puzzles"]) == {"easy", "medium", "hard"}
     for difficulty, entry in data["puzzles"].items():
-        assert set(entry) == {"givens", "solution", "hints", "nyt_id", "version"}
+        assert set(entry) == {"givens", "solution", "hints", "source_id", "version"}
         assert len(entry["givens"]) == 81
         assert len(entry["solution"]) == 81
         assert entry["givens"] == recorded[difficulty]["puzzle_data"]["puzzle"]
         assert entry["solution"] == recorded[difficulty]["puzzle_data"]["solution"]
         assert entry["hints"] == recorded[difficulty]["puzzle_data"]["hints"]
-        assert entry["nyt_id"] == recorded[difficulty]["puzzle_id"]
+        assert entry["source_id"] == recorded[difficulty]["puzzle_id"]
         assert entry["version"] == recorded[difficulty]["version"]
 
 
@@ -448,7 +448,7 @@ async def test_sudoku_today_endpoint_matches_the_puzzle_day(sudoku_api_env):
     assert response.status_code == 200
     data = response.json()
     assert data["date"] == "2026-12-21"
-    assert data["puzzles"]["easy"]["nyt_id"] == 151879
+    assert data["puzzles"]["easy"]["source_id"] == 151879
 
 
 async def test_sudoku_hint_endpoint_payload(sudoku_api_env):
@@ -505,7 +505,7 @@ async def test_games_registry_endpoint_reports_sudoku(sudoku_api_env):
     response = await sudoku_api_env.client.get("/api/games")
     assert response.status_code == 200
     data = response.json()
-    assert data["registry_version"] == 5
+    assert data["registry_version"] == 6
     sudoku_entry = next(g for g in data["games"] if g["key"] == "sudoku")
     # App screens shipped (cards A1–A4), so the registry advertises Sudoku.
     assert sudoku_entry["available"] is True
@@ -553,7 +553,7 @@ async def test_daily_scrape_sudoku_failure_alerts_once_without_fallback(
     session_factory, make_settings, tmp_path
 ):
     """Sudoku has NO fallback: its final failure is ONE alert naming the
-    game (D8) — no "generated fallback"/"no puzzle" sentence like trails."""
+    game (D8) — no "generated fallback"/"no puzzle" sentence like strands."""
     settings = make_settings(
         images_dir=str(tmp_path / "images"),
         admin_email="admin@example.com",
@@ -571,7 +571,7 @@ async def test_daily_scrape_sudoku_failure_alerts_once_without_fallback(
     # The other games still succeeded.
     assert results["connections"] is not None
     assert results["wordle"] is not None
-    assert results["trails"] is not None
+    assert results["strands"] is not None
 
     async with session_factory() as session:
         run = (
@@ -588,7 +588,7 @@ async def test_daily_scrape_sudoku_failure_alerts_once_without_fallback(
     assert to == "admin@example.com"
     assert "sudoku" in subject and PUZZLE_DATE.isoformat() in subject
     assert "failed after 5 attempt" in text
-    # No fallback wording (trails' fallback folds a sentence into its alert).
+    # No fallback wording (strands' fallback folds a sentence into its alert).
     assert "fallback" not in text
     assert "no puzzle for" not in text
 

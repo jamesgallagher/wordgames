@@ -1,6 +1,6 @@
-"""httpx client factory for outbound NYT requests (Stage A2).
+"""httpx client factory for outbound puzzle-source requests (Stage A2).
 
-Carries realistic desktop-browser headers so NYT's bot protection sees
+Carries realistic desktop-browser headers so the source's bot protection sees
 ordinary traffic (AGENTS.md etiquette: ~2–3 requests/day, realistic UA).
 No retry logic lives here — Stage A3 owns retries/backoff. Tests inject
 ``httpx.MockTransport`` via the ``transport`` argument so no test ever

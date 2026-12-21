@@ -5,8 +5,8 @@ import io.github.jamesgallagher.wordgames.data.repo.GamesLoad
 import io.github.jamesgallagher.wordgames.data.repo.HintLoad
 import io.github.jamesgallagher.wordgames.data.repo.PuzzleLoad
 import io.github.jamesgallagher.wordgames.data.repo.SudokuPuzzlesLoad
-import io.github.jamesgallagher.wordgames.data.repo.TrailsHintLoad
-import io.github.jamesgallagher.wordgames.data.repo.TrailsPuzzleLoad
+import io.github.jamesgallagher.wordgames.data.repo.StrandsHintLoad
+import io.github.jamesgallagher.wordgames.data.repo.StrandsPuzzleLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordleHintLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordlePuzzleLoad
 import io.github.jamesgallagher.wordgames.data.repo.WordGamesRepository
@@ -29,8 +29,8 @@ sealed interface RefreshOutcome {
  * Stage B3 extends the refresh to **today's hints + artwork** alongside the
  * registry and puzzle (D7). W2 extends it to **today's Wordle puzzle + hint +
  * artwork** as well, mirroring the Connections rules exactly. T2 extends it to
- * **today's Trails puzzle + hint**, and T5 adds the **Sidekick artwork** now
- * that S2 serves `GET /api/trails/{date}/image` (D43/T2-N1). The Sudoku
+ * **today's Strands puzzle + hint**, and T5 adds the **Sidekick artwork** now
+ * that S2 serves `GET /api/strands/{date}/image` (D43/T2-N1). The Sudoku
  * follow-up (A1 §13(b), D7) extends it to **today's Sudoku puzzles**: one
  * fetch covers the day's three difficulties (plan §4.3), and Sudoku has no
  * hint endpoint or artwork (plan §1), so the puzzle path is the whole
@@ -70,14 +70,14 @@ class RefreshTask(
             null
         }
 
-        // T2/T5: today's Trails puzzle + hint, and the Sidekick artwork only
+        // T2/T5: today's Strands puzzle + hint, and the Sidekick artwork only
         // when the hint carries an image_url (D43: the article can be missing,
         // in which case image_url is null and the image endpoint would 404 by
         // construction). The 404/degraded/failed rules mirror the other games.
-        val trailsPuzzle = repository.loadTodayTrailsPuzzle()
-        val trailsHint = repository.loadTodayTrailsHint()
-        val trailsArtwork = if ((trailsHint as? TrailsHintLoad.Found)?.hint?.imageUrl != null) {
-            repository.loadTodayTrailsArtwork()
+        val strandsPuzzle = repository.loadTodayStrandsPuzzle()
+        val strandsHint = repository.loadTodayStrandsHint()
+        val strandsArtwork = if ((strandsHint as? StrandsHintLoad.Found)?.hint?.imageUrl != null) {
+            repository.loadTodayStrandsArtwork()
         } else {
             null
         }
@@ -97,9 +97,9 @@ class RefreshTask(
                 (wordlePuzzle is WordlePuzzleLoad.Found && wordlePuzzle.fromCache) ||
                 (wordleHint is WordleHintLoad.Found && wordleHint.fromCache) ||
                 (wordleArtwork is ArtworkLoad.Found && wordleArtwork.fromCache) ||
-                (trailsPuzzle is TrailsPuzzleLoad.Found && trailsPuzzle.fromCache) ||
-                (trailsHint is TrailsHintLoad.Found && trailsHint.fromCache) ||
-                (trailsArtwork is ArtworkLoad.Found && trailsArtwork.fromCache) ||
+                (strandsPuzzle is StrandsPuzzleLoad.Found && strandsPuzzle.fromCache) ||
+                (strandsHint is StrandsHintLoad.Found && strandsHint.fromCache) ||
+                (strandsArtwork is ArtworkLoad.Found && strandsArtwork.fromCache) ||
                 (sudokuPuzzles is SudokuPuzzlesLoad.Found && sudokuPuzzles.fromCache)
         val failed =
             games is GamesLoad.Failed ||
@@ -109,9 +109,9 @@ class RefreshTask(
                 wordlePuzzle is WordlePuzzleLoad.Failed ||
                 wordleHint is WordleHintLoad.Failed ||
                 wordleArtwork is ArtworkLoad.Failed ||
-                trailsPuzzle is TrailsPuzzleLoad.Failed ||
-                trailsHint is TrailsHintLoad.Failed ||
-                trailsArtwork is ArtworkLoad.Failed ||
+                strandsPuzzle is StrandsPuzzleLoad.Failed ||
+                strandsHint is StrandsHintLoad.Failed ||
+                strandsArtwork is ArtworkLoad.Failed ||
                 sudokuPuzzles is SudokuPuzzlesLoad.Failed
 
         return when {

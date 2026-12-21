@@ -2,7 +2,7 @@
 
 Only the HTTP boundary is mocked (``httpx.MockTransport`` serving the recorded
 fixtures); the temp-file SQLite and the parsers are real (AGENTS.md D26).
-Tests never hit live NYT.
+Tests never hit live source endpoints.
 
 Fixtures (sanitised, committed):
 - ``strands-2026-12-12.json`` — real Strands svc response (id 1225), credits
@@ -10,7 +10,7 @@ Fixtures (sanitised, committed):
 - ``strands-sidekick-1014.html`` — real Strands Sidekick article No. 1014
   (published 2026-12-11), comments stripped, artwork JSON-LD + og:image kept.
 - ``strands-2026-12-16.json`` — real Strands svc response (id 1226) whose
-  theme word ``PENNYSAVER`` is missing from NYT's own ``solutions`` (D55);
+  theme word ``PENNYSAVER`` is missing from the source's own ``solutions`` (D55);
   credits replaced with placeholders.
 """
 
@@ -26,18 +26,7 @@ from sqlalchemy import func, select, text
 
 from app import db, http as http_module, models
 from app.scraper import PermanentScrapeError, ScraperError
-from app.strands import (
-    Crossing,
-    ParsedStrands,
-    Theme,
-    derived_hint_rows,
-    fetch_strands_json,
-    parse_strands,
-    puzzle_number,
-    scrape_strands_date,
-    sidekick_url,
-    strands_puzzle_url,
-)
+from app.strands import scraper as strands_scraper
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PUZZLE_DATE = date(2026, 12, 12)
@@ -75,9 +64,9 @@ def _fixture_client(
         url = str(request.url)
         if calls is not None:
             calls.append(url)
-        if url == strands_puzzle_url(PUZZLE_DATE):
+        if url == strands_scraper.strands_puzzle_url(PUZZLE_DATE):
             return httpx.Response(200, content=puzzle_json)
-        if url == sidekick_url(PUZZLE_NUMBER, PUZZLE_DATE):
+        if url == strands_scraper.sidekick_url(PUZZLE_NUMBER, PUZZLE_DATE):
             if sidekick_status == 200:
                 return httpx.Response(200, text=sidekick_html)
             return httpx.Response(sidekick_status, json={"status": "ERROR"})
@@ -90,12 +79,12 @@ def _fixture_client(
     return http_module.make_client(transport=httpx.MockTransport(handler))
 
 
-async def _load_row(session_factory, puzzle_date: str) -> models.TrailsPuzzle:
+async def _load_row(session_factory, puzzle_date: str) -> models.StrandsPuzzle:
     async with session_factory() as session:
         return (
             await session.execute(
-                select(models.TrailsPuzzle).where(
-                    models.TrailsPuzzle.puzzle_date == puzzle_date
+                select(models.StrandsPuzzle).where(
+                    models.StrandsPuzzle.puzzle_date == puzzle_date
                 )
             )
         ).scalar_one()
@@ -107,21 +96,21 @@ async def _load_row(session_factory, puzzle_date: str) -> models.TrailsPuzzle:
 
 
 def test_strands_urls():
-    assert strands_puzzle_url(PUZZLE_DATE) == (
-        "https://www.nytimes.com/svc/strands/v2/2026-12-12.json"
+    assert strands_scraper.strands_puzzle_url(PUZZLE_DATE) == (
+        "https://example.test/svc/strands/v2/2026-12-12.json"
     )
     # Canonical slash form (D27), URL date = puzzle date − 1, number from §3.
-    assert sidekick_url(PUZZLE_NUMBER, PUZZLE_DATE) == (
-        "https://www.nytimes.com/2026/12/11/crosswords/strands-sidekick-1014.html"
+    assert strands_scraper.sidekick_url(PUZZLE_NUMBER, PUZZLE_DATE) == (
+        "https://example.test/2026/12/11/crosswords/strands-sidekick-1014.html"
     )
 
 
 def test_puzzle_number_anchors():
     """#1 = 2024-03-04; research §3 cross-checks against Sidekick numbers."""
-    assert puzzle_number(date(2024, 3, 4)) == 1
-    assert puzzle_number(date(2026, 1, 22)) == 690
-    assert puzzle_number(date(2026, 12, 11)) == 1013
-    assert puzzle_number(PUZZLE_DATE) == PUZZLE_NUMBER
+    assert strands_scraper.puzzle_number(date(2024, 3, 4)) == 1
+    assert strands_scraper.puzzle_number(date(2026, 1, 22)) == 690
+    assert strands_scraper.puzzle_number(date(2026, 12, 11)) == 1013
+    assert strands_scraper.puzzle_number(PUZZLE_DATE) == PUZZLE_NUMBER
 
 
 # --------------------------------------------------------------------------
@@ -131,7 +120,7 @@ def test_puzzle_number_anchors():
 
 async def test_fetch_strands_json_success():
     async with _fixture_client() as client:
-        payload = await fetch_strands_json(client, PUZZLE_DATE)
+        payload = await strands_scraper.fetch_strands_json(client, PUZZLE_DATE)
     assert payload["status"] == "OK"
     assert payload["printDate"] == "2026-12-12"
 
@@ -141,7 +130,7 @@ async def test_fetch_strands_json_print_date_mismatch_raises():
     payload["printDate"] = "2026-12-11"
     async with _fixture_client(payload=payload) as client:
         with pytest.raises(ScraperError, match="printDate mismatch"):
-            await fetch_strands_json(client, PUZZLE_DATE)
+            await strands_scraper.fetch_strands_json(client, PUZZLE_DATE)
 
 
 async def test_fetch_strands_json_404_error_body_raises():
@@ -155,7 +144,7 @@ async def test_fetch_strands_json_404_error_body_raises():
         transport=httpx.MockTransport(handler)
     ) as client:
         with pytest.raises(ScraperError, match="HTTP 404"):
-            await fetch_strands_json(client, PUZZLE_DATE)
+            await strands_scraper.fetch_strands_json(client, PUZZLE_DATE)
 
 
 async def test_fetch_strands_json_error_status_raises():
@@ -168,7 +157,7 @@ async def test_fetch_strands_json_error_status_raises():
         transport=httpx.MockTransport(handler)
     ) as client:
         with pytest.raises(ScraperError, match="not published"):
-            await fetch_strands_json(client, PUZZLE_DATE)
+            await strands_scraper.fetch_strands_json(client, PUZZLE_DATE)
 
 
 # --------------------------------------------------------------------------
@@ -178,15 +167,16 @@ async def test_fetch_strands_json_error_status_raises():
 
 def test_parse_fixture_payload_mapping():
     payload = _fixture_payload()
-    parsed = parse_strands(payload, PUZZLE_DATE)
+    parsed = strands_scraper.parse_strands(payload, PUZZLE_DATE)
 
     # Rows verbatim from startingBoard.
     assert parsed.rows == tuple(payload["startingBoard"])
     assert len(parsed.rows) == 8
     assert all(len(row) == 6 for row in parsed.rows)
 
-    # Themes: stable length sort of NYT's themeWords (ties keep NYT order).
-    # NYT order: ARID, DEHYDRATED, ELEVATED, LOFTY, PARCHED, TALL.
+    # Themes: stable length sort of the source's themeWords (ties keep source
+    # order).
+    # Source order: ARID, DEHYDRATED, ELEVATED, LOFTY, PARCHED, TALL.
     assert [theme.word for theme in parsed.themes] == [
         "ARID", "TALL", "LOFTY", "PARCHED", "ELEVATED", "DEHYDRATED",
     ]
@@ -212,7 +202,7 @@ def test_parse_fixture_payload_mapping():
 def test_parse_discards_credits():
     """Credits are read only to prove they exist, then discarded (D43): the
     parsed result carries no editor/constructors fields at all."""
-    parsed = parse_strands(_fixture_payload(), PUZZLE_DATE)
+    parsed = strands_scraper.parse_strands(_fixture_payload(), PUZZLE_DATE)
     field_names = {f.name for f in dataclass_fields(parsed)}
     assert field_names == {"clue", "rows", "crossing", "themes", "valid_words", "number"}
     assert not hasattr(parsed, "editor")
@@ -235,7 +225,7 @@ def test_parse_rejects_corrupt_board_size():
         p["startingBoard"] = p["startingBoard"][:7]
 
     with pytest.raises(ScraperError, match="8 rows"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
 def test_parse_rejects_short_board_row():
@@ -245,7 +235,7 @@ def test_parse_rejects_short_board_row():
         p["startingBoard"][0] = "YTHAR"
 
     with pytest.raises(ScraperError, match="row 0 must be 6 letters"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
 def test_parse_rejects_non_azel_board_row():
@@ -257,9 +247,9 @@ def test_parse_rejects_non_azel_board_row():
         p["startingBoard"][0] = "ythard"
 
     with pytest.raises(ScraperError, match="row 0 is not A"):
-        parse_strands(_corrupt(mutate_digit), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate_digit), PUZZLE_DATE)
     with pytest.raises(ScraperError, match="row 0 is not A"):
-        parse_strands(_corrupt(mutate_lower), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate_lower), PUZZLE_DATE)
 
 
 def test_parse_rejects_non_adjacent_coords():
@@ -268,7 +258,7 @@ def test_parse_rejects_non_adjacent_coords():
         p["themeCoords"]["ARID"][2] = [5, 1]
 
     with pytest.raises(ScraperError, match="not 8-adjacent"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
 def test_parse_rejects_repeated_cell():
@@ -278,7 +268,7 @@ def test_parse_rejects_repeated_cell():
         p["themeCoords"]["ARID"][3] = [0, 4]
 
     with pytest.raises(ScraperError, match="repeats cell"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
 def test_parse_rejects_swapped_theme_coords():
@@ -293,7 +283,7 @@ def test_parse_rejects_swapped_theme_coords():
         )
 
     with pytest.raises(ScraperError, match="spell"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
 def test_parse_rejects_spangram_coords_not_spelling_spangram():
@@ -307,7 +297,7 @@ def test_parse_rejects_spangram_coords_not_spelling_spangram():
         )
 
     with pytest.raises(ScraperError, match="spell"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
 def test_parse_rejects_spangram_not_touching_opposite_sides():
@@ -319,7 +309,7 @@ def test_parse_rejects_spangram_not_touching_opposite_sides():
         p["spangramCoords"] = p["themeCoords"]["DEHYDRATED"]
 
     with pytest.raises(ScraperError, match="opposite sides"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
 def test_parse_rejects_tiling_gap():
@@ -329,7 +319,7 @@ def test_parse_rejects_tiling_gap():
         del p["themeCoords"]["TALL"]
 
     with pytest.raises(ScraperError, match="not tiled"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
 def _overlap_payload() -> dict:
@@ -388,22 +378,22 @@ def _overlap_payload() -> dict:
 
 def test_parse_rejects_tiling_overlap():
     with pytest.raises(ScraperError, match="overlap"):
-        parse_strands(_overlap_payload(), PUZZLE_DATE)
+        strands_scraper.parse_strands(_overlap_payload(), PUZZLE_DATE)
 
 
 def test_theme_missing_from_solutions_is_added_to_valid_words(caplog):
-    """D55: a theme word NYT's dictionary lacks is not a rejection — the
-    answer paths already prove it is on the board. It is appended to the
-    valid words (after NYT's own list) and logged."""
+    """D55: a theme word the source's dictionary lacks is not a rejection —
+    the answer paths already prove it is on the board. It is appended to
+    the valid words (after the source's own list) and logged."""
     def mutate(p):
         p["solutions"] = [w for w in p["solutions"] if w != "ARID"]
 
     payload = _corrupt(mutate)
-    with caplog.at_level(logging.WARNING, logger="app.strands"):
-        parsed = parse_strands(payload, PUZZLE_DATE)
+    with caplog.at_level(logging.WARNING, logger="app.strands.scraper"):
+        parsed = strands_scraper.parse_strands(payload, PUZZLE_DATE)
 
     assert parsed.valid_words == tuple(payload["solutions"]) + ("ARID",)
-    assert "ARID" in caplog.text and "missing from NYT solutions" in caplog.text
+    assert "ARID" in caplog.text and "missing from the source's solutions" in caplog.text
 
 
 def _dec16_payload() -> dict:
@@ -415,12 +405,12 @@ DEC16 = date(2026, 12, 16)
 
 def test_recorded_2026_12_16_board_parses_despite_missing_theme_word():
     """Regression (D55): the real 2026-12-16 board failed every scrape attempt
-    because ``PENNYSAVER`` is a theme word but not in NYT's ``solutions``."""
+    because ``PENNYSAVER`` is a theme word but not in the source's ``solutions``."""
     payload = _dec16_payload()
     assert "PENNYSAVER" in payload["themeWords"]
     assert "PENNYSAVER" not in payload["solutions"]  # the fixture's own shape
 
-    parsed = parse_strands(payload, DEC16)
+    parsed = strands_scraper.parse_strands(payload, DEC16)
 
     assert parsed.crossing.word == "MAILCARRIER"
     assert sorted(t.word for t in parsed.themes) == sorted(payload["themeWords"])
@@ -429,15 +419,15 @@ def test_recorded_2026_12_16_board_parses_despite_missing_theme_word():
     assert parsed.number == 1018
 
 
-async def test_scrape_strands_date_recorded_2026_12_16_persists_nyt_row(
+async def test_scrape_strands_date_recorded_2026_12_16_persists_scraped_row(
     session_factory, tmp_path
 ):
-    """End to end: the 2026-12-16 board is stored as an NYT row (not left
+    """End to end: the 2026-12-16 board is stored as a scraped row (not left
     for the generated fallback), with PENNYSAVER among its valid words."""
     puzzle_json = json.dumps(_dec16_payload()).encode("utf-8")
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == strands_puzzle_url(DEC16):
+        if str(request.url) == strands_scraper.strands_puzzle_url(DEC16):
             return httpx.Response(200, content=puzzle_json)
         return httpx.Response(404)  # Sidekick artwork is best-effort
 
@@ -445,9 +435,9 @@ async def test_scrape_strands_date_recorded_2026_12_16_persists_nyt_row(
         async with http_module.make_client(
             transport=httpx.MockTransport(handler)
         ) as client:
-            row = await scrape_strands_date(session, client, DEC16, tmp_path / "images")
+            row = await strands_scraper.scrape_strands_date(session, client, DEC16, tmp_path / "images")
 
-    assert row.source == "nyt"
+    assert row.source == "scraped"
     assert row.number == 1018
     board = json.loads(row.board_json)
     assert "PENNYSAVER" in board["valid_words"]
@@ -456,7 +446,7 @@ async def test_scrape_strands_date_recorded_2026_12_16_persists_nyt_row(
         assert credit not in row.board_json
 
 
-# Each mutation breaks one check on content NYT already published: the job
+# Each mutation breaks one check on content the source already published: the job
 # must not retry these (D55), so they raise the PERMANENT subclass.
 _PERMANENT_MUTATIONS = {
     "missing key": lambda p: p.pop("startingBoard"),
@@ -471,7 +461,7 @@ _PERMANENT_MUTATIONS = {
 @pytest.mark.parametrize("name", sorted(_PERMANENT_MUTATIONS))
 def test_validation_failures_are_permanent(name):
     with pytest.raises(PermanentScrapeError):
-        parse_strands(_corrupt(_PERMANENT_MUTATIONS[name]), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(_PERMANENT_MUTATIONS[name]), PUZZLE_DATE)
 
 
 def test_print_date_mismatch_is_retryable_not_permanent():
@@ -479,7 +469,7 @@ def test_print_date_mismatch_is_retryable_not_permanent():
     payload = _fixture_payload()
     payload["printDate"] = "2026-12-11"
     with pytest.raises(ScraperError) as info:
-        parse_strands(payload, PUZZLE_DATE)
+        strands_scraper.parse_strands(payload, PUZZLE_DATE)
     assert not isinstance(info.value, PermanentScrapeError)
 
 
@@ -496,7 +486,7 @@ async def test_fetch_failures_are_retryable_not_permanent(status, body):
         transport=httpx.MockTransport(handler)
     ) as client:
         with pytest.raises(ScraperError) as info:
-            await fetch_strands_json(client, PUZZLE_DATE)
+            await strands_scraper.fetch_strands_json(client, PUZZLE_DATE)
     assert not isinstance(info.value, PermanentScrapeError)
 
 
@@ -505,14 +495,14 @@ def test_parse_rejects_short_solution_entry():
         p["solutions"] = ["AAA"] + p["solutions"]
 
     with pytest.raises(ScraperError, match="4\\+ letters"):
-        parse_strands(_corrupt(mutate), PUZZLE_DATE)
+        strands_scraper.parse_strands(_corrupt(mutate), PUZZLE_DATE)
 
 
 def test_parse_rejects_print_date_mismatch():
     payload = _fixture_payload()
     payload["printDate"] = "2026-12-11"
     with pytest.raises(ScraperError, match="printDate mismatch"):
-        parse_strands(payload, PUZZLE_DATE)
+        strands_scraper.parse_strands(payload, PUZZLE_DATE)
 
 
 def test_parse_rejects_missing_editor():
@@ -521,14 +511,14 @@ def test_parse_rejects_missing_editor():
     payload = _fixture_payload()
     del payload["editor"]
     with pytest.raises(ScraperError, match="missing 'editor'"):
-        parse_strands(payload, PUZZLE_DATE)
+        strands_scraper.parse_strands(payload, PUZZLE_DATE)
 
 
 def test_parse_rejects_missing_constructors():
     payload = _fixture_payload()
     del payload["constructors"]
     with pytest.raises(ScraperError, match="missing 'constructors'"):
-        parse_strands(payload, PUZZLE_DATE)
+        strands_scraper.parse_strands(payload, PUZZLE_DATE)
 
 
 def test_spangram_absent_from_solutions_is_accepted():
@@ -537,7 +527,7 @@ def test_spangram_absent_from_solutions_is_accepted():
     before the word list)."""
     payload = _fixture_payload()
     assert "HIGHANDDRY" not in payload["solutions"]  # the fixture's own shape
-    parsed = parse_strands(payload, PUZZLE_DATE)  # must not raise
+    parsed = strands_scraper.parse_strands(payload, PUZZLE_DATE)  # must not raise
     assert parsed.crossing.word == "HIGHANDDRY"
 
 
@@ -547,8 +537,8 @@ def test_spangram_absent_from_solutions_is_accepted():
 
 
 def test_derived_hint_rows_gentle_to_strong():
-    parsed = parse_strands(_fixture_payload(), PUZZLE_DATE)
-    rows = derived_hint_rows(parsed)
+    parsed = strands_scraper.parse_strands(_fixture_payload(), PUZZLE_DATE)
+    rows = strands_scraper.derived_hint_rows(parsed)
     assert rows == [
         {"label": "Word count", "answer": "6 theme words plus the crossing word"},
         {"label": "Word lengths", "answer": "4, 4, 5, 7, 8, 10"},
@@ -559,15 +549,15 @@ def test_derived_hint_rows_gentle_to_strong():
 
 def test_derived_hint_rows_single_theme_word_is_singular():
     """N6: the word-count row must read "1 theme word", not "1 theme words"."""
-    parsed = ParsedStrands(
+    parsed = strands_scraper.ParsedStrands(
         clue="Test",
         rows=("AAAAAA",) * 8,
-        crossing=Crossing(word="AB", display="AB", cells=((0, 0), (1, 0))),
-        themes=(Theme(word="ABC", cells=((0, 1), (0, 2), (0, 3))),),
+        crossing=strands_scraper.Crossing(word="AB", display="AB", cells=((0, 0), (1, 0))),
+        themes=(strands_scraper.Theme(word="ABC", cells=((0, 1), (0, 2), (0, 3))),),
         valid_words=("ABCD",),
         number=1,
     )
-    rows = derived_hint_rows(parsed)
+    rows = strands_scraper.derived_hint_rows(parsed)
     assert rows[0]["answer"] == "1 theme word plus the crossing word"
 
 
@@ -581,12 +571,12 @@ async def test_scrape_strands_date_persists_row(session_factory, tmp_path):
 
     async with session_factory() as session:
         async with _fixture_client() as client:
-            row = await scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
+            row = await strands_scraper.scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
 
     assert row.puzzle_date == "2026-12-12"
     assert row.number == PUZZLE_NUMBER
-    assert row.source == "nyt"
-    assert row.theme_slug == "nyt"
+    assert row.source == "scraped"
+    assert row.theme_slug == "scraped"
     assert row.seed == "2026-12-12"
     assert row.generator_version == 0
 
@@ -609,8 +599,8 @@ async def test_scrape_strands_date_persists_row(session_factory, tmp_path):
     for credit in FIXTURE_CREDITS:
         assert credit not in row.board_json
 
-    assert json.loads(row.hints_json) == derived_hint_rows(
-        parse_strands(_fixture_payload(), PUZZLE_DATE)
+    assert json.loads(row.hints_json) == strands_scraper.derived_hint_rows(
+        strands_scraper.parse_strands(_fixture_payload(), PUZZLE_DATE)
     )
 
     # Artwork: filename from the parsed URL (never constructed), rendition
@@ -625,7 +615,7 @@ async def test_scrape_strands_date_persists_row(session_factory, tmp_path):
     # Exactly one row for the date.
     async with session_factory() as session:
         count = (
-            await session.execute(select(func.count()).select_from(models.TrailsPuzzle))
+            await session.execute(select(func.count()).select_from(models.StrandsPuzzle))
         ).scalar_one()
     assert count == 1
 
@@ -637,9 +627,9 @@ async def test_scrape_strands_date_sidekick_404_persists_without_artwork(
     the scrape — the row persists with no artwork."""
     async with session_factory() as session:
         async with _fixture_client(sidekick_status=404) as client:
-            row = await scrape_strands_date(session, client, PUZZLE_DATE, tmp_path / "images")
+            row = await strands_scraper.scrape_strands_date(session, client, PUZZLE_DATE, tmp_path / "images")
 
-    assert row.source == "nyt"
+    assert row.source == "scraped"
     assert row.artwork_path is None
     assert row.artwork_rendition is None
     board = json.loads(row.board_json)
@@ -653,9 +643,9 @@ async def test_scrape_strands_date_artwork_download_failure_is_best_effort(
     best-effort: row persisted, no artwork."""
     async with session_factory() as session:
         async with _fixture_client(image_status=500) as client:
-            row = await scrape_strands_date(session, client, PUZZLE_DATE, tmp_path / "images")
+            row = await strands_scraper.scrape_strands_date(session, client, PUZZLE_DATE, tmp_path / "images")
 
-    assert row.source == "nyt"
+    assert row.source == "scraped"
     assert row.artwork_path is None
 
 
@@ -668,23 +658,23 @@ async def test_scrape_strands_date_keeps_existing_artwork_on_best_effort_miss(
     images_dir = tmp_path / "images"
     async with session_factory() as session:
         async with _fixture_client() as client:
-            first = await scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
+            first = await strands_scraper.scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
     assert first.artwork_path is not None
     assert first.artwork_rendition == "mediumSquareAt3X"
 
     async with session_factory() as session:
         async with _fixture_client(sidekick_status=404) as client:
-            second = await scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
+            second = await strands_scraper.scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
 
     assert second.artwork_path == first.artwork_path
     assert second.artwork_rendition == first.artwork_rendition
-    assert second.source == "nyt"  # the board itself was still refreshed
+    assert second.source == "scraped"  # the board itself was still refreshed
 
 
 async def test_scrape_strands_date_served_row_is_frozen(session_factory, tmp_path):
     """Freeze rule (research §5): a row with ``served_at`` set is never
     overwritten — the scrape returns it unchanged and fetches nothing."""
-    served = models.TrailsPuzzle(
+    served = models.StrandsPuzzle(
         puzzle_date="2026-12-12",
         number=1,
         theme_slug="rainy-day",
@@ -702,7 +692,7 @@ async def test_scrape_strands_date_served_row_is_frozen(session_factory, tmp_pat
     calls: list[str] = []
     async with session_factory() as session:
         async with _fixture_client(calls=calls) as client:
-            row = await scrape_strands_date(session, client, PUZZLE_DATE, tmp_path / "images")
+            row = await strands_scraper.scrape_strands_date(session, client, PUZZLE_DATE, tmp_path / "images")
 
     assert row.board_json == json.dumps({"sentinel": "generated board"})
     assert row.source == "generated"
@@ -711,7 +701,7 @@ async def test_scrape_strands_date_served_row_is_frozen(session_factory, tmp_pat
 
     async with session_factory() as session:
         count = (
-            await session.execute(select(func.count()).select_from(models.TrailsPuzzle))
+            await session.execute(select(func.count()).select_from(models.StrandsPuzzle))
         ).scalar_one()
     assert count == 1
 
@@ -719,7 +709,7 @@ async def test_scrape_strands_date_served_row_is_frozen(session_factory, tmp_pat
 async def test_scrape_strands_date_replaces_unserved_row(session_factory, tmp_path):
     """An unserved generated fallback row for the date is REPLACED by the
     scraped board (research §5), not duplicated."""
-    unserved = models.TrailsPuzzle(
+    unserved = models.StrandsPuzzle(
         puzzle_date="2026-12-12",
         number=7,
         theme_slug="rainy-day",
@@ -735,10 +725,10 @@ async def test_scrape_strands_date_replaces_unserved_row(session_factory, tmp_pa
 
     async with session_factory() as session:
         async with _fixture_client() as client:
-            row = await scrape_strands_date(session, client, PUZZLE_DATE, tmp_path / "images")
+            row = await strands_scraper.scrape_strands_date(session, client, PUZZLE_DATE, tmp_path / "images")
 
-    assert row.source == "nyt"
-    assert row.theme_slug == "nyt"
+    assert row.source == "scraped"
+    assert row.theme_slug == "scraped"
     assert row.seed == "2026-12-12"
     assert row.generator_version == 0
     assert row.number == PUZZLE_NUMBER
@@ -747,7 +737,7 @@ async def test_scrape_strands_date_replaces_unserved_row(session_factory, tmp_pa
 
     async with session_factory() as session:
         count = (
-            await session.execute(select(func.count()).select_from(models.TrailsPuzzle))
+            await session.execute(select(func.count()).select_from(models.StrandsPuzzle))
         ).scalar_one()
     assert count == 1
 
@@ -757,33 +747,34 @@ async def test_scrape_strands_date_idempotent_double_scrape(session_factory, tmp
     images_dir = tmp_path / "images"
     async with session_factory() as session:
         async with _fixture_client() as client:
-            first = await scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
+            first = await strands_scraper.scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
     first_board = first.board_json
     first_hints = first.hints_json
 
     async with session_factory() as session:
         async with _fixture_client() as client:
-            second = await scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
+            second = await strands_scraper.scrape_strands_date(session, client, PUZZLE_DATE, images_dir)
 
     assert second.board_json == first_board
     assert second.hints_json == first_hints
     assert second.number == first.number
-    assert second.source == "nyt"
+    assert second.source == "scraped"
 
     async with session_factory() as session:
         count = (
-            await session.execute(select(func.count()).select_from(models.TrailsPuzzle))
+            await session.execute(select(func.count()).select_from(models.StrandsPuzzle))
         ).scalar_one()
     assert count == 1
 
 
 # --------------------------------------------------------------------------
-# Schema migration (S1: source + artwork columns on trails_puzzles)
+# Schema migration (S1: source + artwork columns on the puzzle table)
 # --------------------------------------------------------------------------
 
-# The pre-S1 trails_puzzles table exactly as create_all produced it before
-# the source/artwork columns existed (handover doc, "trails_puzzles").
-OLD_TRAILS_PUZZLES_DDL = """
+# The pre-S1 puzzle table exactly as create_all produced it before the
+# source/artwork columns existed; the old table name in the raw DDL below is
+# the old-DB state the rename migration proves gets renamed with its data.
+OLD_PUZZLES_TABLE_DDL = """
 CREATE TABLE trails_puzzles (
     id INTEGER NOT NULL PRIMARY KEY,
     puzzle_date VARCHAR(10) NOT NULL,
@@ -835,7 +826,7 @@ async def test_migration_adds_source_and_artwork_columns(tmp_path):
     engine = db.make_engine(f"sqlite+aiosqlite:///{tmp_path / 'old.db'}")
     try:
         def _build(sync_conn):
-            sync_conn.exec_driver_sql(OLD_TRAILS_PUZZLES_DDL)
+            sync_conn.exec_driver_sql(OLD_PUZZLES_TABLE_DDL)
             sync_conn.exec_driver_sql(
                 "INSERT INTO trails_puzzles "
                 "(puzzle_date, number, theme_slug, board_json, hints_json, seed, "
@@ -852,13 +843,13 @@ async def test_migration_adds_source_and_artwork_columns(tmp_path):
         await db.init_db(engine)
         await db.init_db(engine)  # idempotent: re-run is a safe no-op
 
-        cols = await _columns(engine, "trails_puzzles")
+        cols = await _columns(engine, "strands_puzzles")
         assert {"source", "artwork_path", "artwork_rendition"} <= cols
 
         factory = db.make_session_factory(engine)
         async with factory() as session:
             row = (
-                await session.execute(select(models.TrailsPuzzle))
+                await session.execute(select(models.StrandsPuzzle))
             ).scalar_one()
             assert row.puzzle_date == "2026-12-12"
             assert row.source == "generated"  # old row keeps the default
@@ -871,14 +862,14 @@ async def test_migration_adds_source_and_artwork_columns(tmp_path):
 async def test_fresh_db_has_source_and_artwork_columns(engine):
     """A brand-new database gets the columns from create_all (no migration),
     and the DDL-level ``source`` default matches the migration ALTER."""
-    cols = await _columns(engine, "trails_puzzles")
+    cols = await _columns(engine, "strands_puzzles")
     assert {"source", "artwork_path", "artwork_rendition"} <= cols
 
     # Pin the DDL default directly (PRAGMA). An ORM insert fires the column's
     # client-side ``default`` and never consults the DDL DEFAULT, so this is
     # the assertion that fails if ``server_default`` is dropped from the model
     # (review cycle 2, blocking N5).
-    assert await _column_default(engine, "trails_puzzles", "source") == "'generated'"
+    assert await _column_default(engine, "strands_puzzles", "source") == "'generated'"
 
     # Runtime proof: a raw-SQL insert that omits ``source`` (bypassing the ORM
     # client default) lands on 'generated' from the DDL DEFAULT. ``created_at``
@@ -887,18 +878,18 @@ async def test_fresh_db_has_source_and_artwork_columns(engine):
     async with factory() as session:
         await session.execute(
             text(
-                "INSERT INTO trails_puzzles "
+                "INSERT INTO strands_puzzles "
                 "(puzzle_date, number, theme_slug, board_json, hints_json, "
                 "seed, generator_version, created_at) VALUES "
-                "('2026-12-13', 1015, 'nyt', '{}', '[]', '2026-12-13', 0, "
+                "('2026-12-13', 1015, 'scraped', '{}', '[]', '2026-12-13', 0, "
                 "'2026-12-13 00:00:00')"
             )
         )
         await session.commit()
         row = (
             await session.execute(
-                select(models.TrailsPuzzle).where(
-                    models.TrailsPuzzle.puzzle_date == "2026-12-13"
+                select(models.StrandsPuzzle).where(
+                    models.StrandsPuzzle.puzzle_date == "2026-12-13"
                 )
             )
         ).scalar_one()

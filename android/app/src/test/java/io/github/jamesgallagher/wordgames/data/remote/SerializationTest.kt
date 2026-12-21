@@ -1,8 +1,12 @@
 package io.github.jamesgallagher.wordgames.data.remote
 
 import io.github.jamesgallagher.wordgames.data.WordGamesJson
+import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.LeaderboardSubmitRequest
-import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.StrandsPuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.SudokuResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.toDomain
 import io.github.jamesgallagher.wordgames.domain.game.Cell
 import io.github.jamesgallagher.wordgames.testing.TestFixtures
@@ -33,8 +37,8 @@ class SerializationTest {
         val strands = response.games[2]
         assertEquals("strands", strands.key)
         assertTrue(strands.available)
-        assertEquals("/api/puzzle/{date}", strands.endpoints?.puzzle)
-        assertEquals("/api/hint/{date}", strands.endpoints?.hint)
+        assertEquals("/api/strands/{date}", strands.endpoints?.puzzle)
+        assertEquals("/api/strands/{date}/hint", strands.endpoints?.hint)
     }
 
     @Test
@@ -60,22 +64,24 @@ class SerializationTest {
 
     @Test
     fun `unknown game key still maps to a domain game without crashing`() {
-        // "strands" is a key the app has never heard of; the mapping must
-        // not care — that is what makes the registry server-driven (D13).
-        val strands = TestFixtures.games().games
-            .first { it.key == "strands" }
-            .toDomain()
-        assertEquals("strands", strands.key)
-        assertEquals("Strands", strands.name)
-        assertEquals("Find the hidden theme words", strands.description)
-        assertTrue(strands.available)
+        // A key the app has never heard of (the registry has shipped keys the
+        // app predates); the mapping must not care - that is what makes the
+        // registry server-driven (D13).
+        val response = WordGamesJson.json.decodeFromString(
+            GamesResponse.serializer(),
+            """{"registry_version":1,"games":[{"key":"spellingbee","name":"Spelling Bee","available":true}]}""",
+        )
+        val game = response.games.single().toDomain()
+        assertEquals("spellingbee", game.key)
+        assertEquals("Spelling Bee", game.name)
+        assertTrue(game.available)
     }
 
     @Test
     fun `puzzle fixture maps categories in colour order and words by board position`() {
         val puzzle = TestFixtures.puzzle().toDomain()
         assertEquals("2026-12-09", puzzle.date)
-        assertEquals(1399, puzzle.nytId)
+        assertEquals(1399, puzzle.sourceId)
         assertEquals("Alex", puzzle.editor)
         assertEquals(listOf(0, 1, 2, 3), puzzle.categories.map { it.colourIndex })
         assertEquals(
@@ -102,9 +108,56 @@ class SerializationTest {
     fun `puzzle with missing optional fields maps to nulls and empty categories`() {
         val puzzle = TestFixtures.puzzleMinimal().toDomain()
         assertEquals("2026-12-10", puzzle.date)
-        assertNull(puzzle.nytId)
+        assertNull(puzzle.sourceId)
         assertNull(puzzle.editor)
         assertTrue(puzzle.categories.isEmpty())
+    }
+
+    /**
+     * The renamed wire contract: the puzzle-source identity field is
+     * ``source_id`` on every puzzle payload (Connections, Wordle, Sudoku).
+     * The app's REAL parser must read it when present and tolerate its
+     * absence (null) — and an unknown key (the pre-rename name) never
+     * crashes parsing (``ignoreUnknownKeys``, D13).
+     */
+    @Test
+    fun `the source id field parses when present and stays null when absent`() {
+        // Present — the recorded fixtures carry the renamed field; assert the
+        // raw wire name maps to the domain field for all three payloads.
+        val puzzle = WordGamesJson.json.decodeFromString<PuzzleResponse>(
+            """{"date":"2026-12-09","source_id":1399}""",
+        )
+        assertEquals(1399, puzzle.sourceId)
+        assertEquals(1399, puzzle.toDomain().sourceId)
+
+        val wordle = WordGamesJson.json.decodeFromString<WordlePuzzleResponse>(
+            """{"date":"2026-12-09","solution":"ZILCH","source_id":2383}""",
+        )
+        assertEquals(2383, wordle.sourceId)
+        assertEquals(2383, wordle.toDomain().sourceId)
+
+        val sudoku = WordGamesJson.json.decodeFromString<SudokuResponse>(
+            """{"date":"2026-12-09","puzzles":{"easy":{"givens":[],"solution":[],"hints":[],"source_id":2401}}}""",
+        )
+        assertEquals(2401, sudoku.puzzles.getValue("easy").sourceId)
+
+        // Absent — a payload that omits the field decodes to null (nullable
+        // on the wire; the server emits it nullable).
+        assertNull(
+            WordGamesJson.json.decodeFromString<PuzzleResponse>(
+                """{"date":"2026-12-09"}""",
+            ).sourceId,
+        )
+        assertNull(
+            WordGamesJson.json.decodeFromString<WordlePuzzleResponse>(
+                """{"date":"2026-12-09"}""",
+            ).sourceId,
+        )
+        assertNull(
+            WordGamesJson.json.decodeFromString<SudokuResponse>(
+                """{"date":"2026-12-09","puzzles":{"easy":{"givens":[],"solution":[],"hints":[]}}}""",
+            ).puzzles.getValue("easy").sourceId,
+        )
     }
 
     @Test
@@ -114,7 +167,7 @@ class SerializationTest {
         assertEquals("/api/hint/2026-12-09/image", hint.imageUrl)
         assertEquals(listOf(0, 1, 2, 3), hint.hints.map { it.colourIndex })
         assertEquals("GLANCE", hint.hints[0].word)
-        // NYT has not published this reveal word — null must survive mapping.
+        // the source has not published this reveal word — null must survive mapping.
         assertNull(hint.hints[1].word)
         assertEquals("SCALES", hint.hints[2].word)
         assertEquals("STRING", hint.hints[3].word)
@@ -154,13 +207,13 @@ class SerializationTest {
         assertEquals(2001, puzzle.puzzleNumber)
         assertEquals("Sam", puzzle.editor)
         assertEquals("ZILCH", puzzle.solution)
-        assertEquals(2383, puzzle.nytId)
+        assertEquals(2383, puzzle.sourceId)
         val domain = puzzle.toDomain()
         assertEquals("2026-12-09", domain.date)
         assertEquals(2001, domain.puzzleNumber)
         assertEquals("Sam", domain.editor)
         assertEquals("ZILCH", domain.solution)
-        assertEquals(2383, domain.nytId)
+        assertEquals(2383, domain.sourceId)
     }
 
     @Test
@@ -245,7 +298,7 @@ class SerializationTest {
 
         // Every other game leaves the difficulty absent (null default omitted):
         // the server rejects a difficulty on a non-Sudoku result (422), and the
-        // shipped Connections/Wordle/Trails wires stay byte-identical.
+        // shipped Connections/Wordle/Strands wires stay byte-identical.
         val wordleRequest = LeaderboardSubmitRequest(
             playerId = "player-alex-0001",
             name = "Alex",
@@ -260,34 +313,34 @@ class SerializationTest {
         )
         assertFalse(wordleJson.contains("difficulty"))
 
-        // Trails (D40 per-game boards) is explicitly covered too: its wire
-        // carries game:"trails" and never a difficulty — the byte-identical
+        // Strands (D40 per-game boards) is explicitly covered too: its wire
+        // carries game:"strands" and never a difficulty — the byte-identical
         // pre-Sudoku shape must not regress.
-        val trailsRequest = LeaderboardSubmitRequest(
+        val strandsRequest = LeaderboardSubmitRequest(
             playerId = "player-alex-0001",
             name = "Alex",
             stars = 5,
             solved = true,
             seconds = 300,
-            game = "trails",
+            game = "strands",
         )
-        val trailsJson = WordGamesJson.json.encodeToString(
+        val strandsJson = WordGamesJson.json.encodeToString(
             LeaderboardSubmitRequest.serializer(),
-            trailsRequest,
+            strandsRequest,
         )
-        assertTrue(trailsJson.contains("\"game\":\"trails\""))
-        assertFalse(trailsJson.contains("difficulty"))
+        assertTrue(strandsJson.contains("\"game\":\"strands\""))
+        assertFalse(strandsJson.contains("difficulty"))
     }
 
     // ------------------------------------------------------------------
-    // Trails DTOs (T1d server shape / T2 app foundation): the real parser
+    // Strands DTOs (T1d server shape / T2 app foundation): the real parser
     // runs, snake_case keys map, unknown fields are ignored (AGENTS.md
-    // D26). The puzzle maps onto the ENGINE's domain types (TrailsPuzzle).
+    // D26). The puzzle maps onto the ENGINE's domain types (StrandsPuzzle).
     // ------------------------------------------------------------------
 
     @Test
-    fun `trails puzzle fixture maps the board onto the engine domain types`() {
-        val response = TestFixtures.trails()
+    fun `strands puzzle fixture maps the board onto the engine domain types`() {
+        val response = TestFixtures.strands()
         assertEquals("2026-12-09", response.date)
         assertEquals(1, response.number)
         assertEquals("Bring a brolly", response.clue)
@@ -328,10 +381,10 @@ class SerializationTest {
     }
 
     @Test
-    fun `a trails payload with missing optional fields falls back to defaults`() {
+    fun `a strands payload with missing optional fields falls back to defaults`() {
         // Only `date` is required — the defensive style mirrors the other
         // payloads: a server that stops sending a field never crashes parsing.
-        val minimal = WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(
+        val minimal = WordGamesJson.json.decodeFromString<StrandsPuzzleResponse>(
             """{"date":"2026-12-09"}""",
         )
         assertEquals(0, minimal.number)
@@ -354,7 +407,7 @@ class SerializationTest {
     fun `a malformed cell pair is dropped instead of crashing the parse`() {
         // Graceful degradation (mirrors the state codecs): a [row, col] pair
         // with the wrong arity is dropped, the rest of the board survives.
-        val payload = WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(
+        val payload = WordGamesJson.json.decodeFromString<StrandsPuzzleResponse>(
             """{"date":"2026-12-09","rows":["WTHSAL","EWSDSP","EDELRU","AUTPOM","TDOLCB","HDLEMR","EPURAE","RSTOLL"],"themes":[{"word":"STORM","cells":[[7,1],[7],[7,2],[7,3]]}]}""",
         )
         val domain = payload.toDomain()
@@ -364,11 +417,11 @@ class SerializationTest {
     @Test
     fun `a cell outside the served board is dropped instead of crashing the parse`() {
         // An out-of-range [row, col] pair (e.g. [9, 9], or [7, 6] on the 8×6
-        // board) would throw at TrailsPuzzle.letter when the board renders
+        // board) would throw at StrandsPuzzle.letter when the board renders
         // it (T4); the mapping drops it instead. Wrong-arity pairs and
         // in-range pairs behave as before, for themes and the crossing word
         // alike (both call sites share toCells).
-        val payload = WordGamesJson.json.decodeFromString<TrailsPuzzleResponse>(
+        val payload = WordGamesJson.json.decodeFromString<StrandsPuzzleResponse>(
             """{"date":"2026-12-09","rows":["WTHSAL","EWSDSP","EDELRU","AUTPOM","TDOLCB","HDLEMR","EPURAE","RSTOLL"],"themes":[{"word":"STORM","cells":[[7,1],[9,9],[7,2],[8,2],[7,6]]}],"crossing":{"word":"WETWEATHER","cells":[[0,0],[9,0]]}}""",
         )
         val domain = payload.toDomain()
@@ -379,8 +432,8 @@ class SerializationTest {
     }
 
     @Test
-    fun `trails hint fixture maps the four rows and the null artwork url`() {
-        val response = TestFixtures.trailsHint()
+    fun `strands hint fixture maps the four rows and the null artwork url`() {
+        val response = TestFixtures.strandsHint()
         assertEquals("2026-12-09", response.date)
         // Rows keep the server's document order (gentle → strong).
         assertEquals(
@@ -400,9 +453,9 @@ class SerializationTest {
     }
 
     @Test
-    fun `a trails hint with an artwork url maps it through`() {
-        val domain = TestFixtures.trailsHint().copy(imageUrl = "/api/trails/2026-12-09/image").toDomain()
-        assertEquals("/api/trails/2026-12-09/image", domain.imageUrl)
+    fun `a strands hint with an artwork url maps it through`() {
+        val domain = TestFixtures.strandsHint().copy(imageUrl = "/api/strands/2026-12-09/image").toDomain()
+        assertEquals("/api/strands/2026-12-09/image", domain.imageUrl)
     }
 
     // ------------------------------------------------------------------
@@ -410,7 +463,7 @@ class SerializationTest {
     // runs, snake_case keys map, unknown fields are ignored (AGENTS.md
     // D26). The day maps onto the ENGINE's domain type (SudokuPuzzle) — the
     // engine is the consumer of the board, so there is no second domain
-    // shape to translate into (mirrors the Trails mapping above).
+    // shape to translate into (mirrors the Strands mapping above).
     // ------------------------------------------------------------------
 
     @Test
@@ -424,13 +477,13 @@ class SerializationTest {
         val easy = response.puzzles.getValue("easy")
         assertEquals(81, easy.givens.size)
         assertEquals(81, easy.solution.size)
-        assertEquals(2401, easy.nytId)
+        assertEquals(2401, easy.sourceId)
         assertEquals(0, easy.version)
         // Givens match the solution at their cells; blanks are zero (plan §1).
         easy.givens.forEachIndexed { cell, given ->
             if (given != 0) assertEquals(easy.solution[cell], given)
         }
-        // Hints are a permutation of the blank indices (NYT's reveal order).
+        // Hints are a permutation of the blank indices (the source's reveal order).
         assertEquals(
             easy.givens.indices.filter { easy.givens[it] == 0 }.sorted(),
             easy.hints.sorted(),
@@ -465,7 +518,7 @@ class SerializationTest {
         assertEquals(setOf("easy"), minimal.puzzles.keys)
         val easy = minimal.puzzles.getValue("easy")
         assertTrue(easy.hints.isEmpty())
-        assertNull(easy.nytId)
+        assertNull(easy.sourceId)
         assertEquals(0, easy.version)
         assertEquals(81, easy.givens.size)
 

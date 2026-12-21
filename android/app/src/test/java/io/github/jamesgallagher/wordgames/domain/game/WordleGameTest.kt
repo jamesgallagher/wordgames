@@ -20,7 +20,7 @@ class WordleGameTest {
         puzzleNumber = 2001,
         editor = "Sam",
         solution = solution,
-        nytId = 2383,
+        sourceId = 2383,
     )
 
     /** A small injected dictionary (D26): the words the tests guess with. */
@@ -43,7 +43,7 @@ class WordleGameTest {
     }
 
     // ------------------------------------------------------------------
-    // Feedback algorithm — NYT standard with duplicate-letter handling
+    // Feedback algorithm — source standard with duplicate-letter handling
     // ------------------------------------------------------------------
 
     @Test
@@ -207,7 +207,7 @@ class WordleGameTest {
         typeWord(game, "CRIM")
         assertEquals(WordleSubmitResult.Rejected, game.submit())
         assertEquals(0, game.state.guessesUsed)
-        assertEquals("CRIM", game.state.currentGuess) // kept, NYT parity
+        assertEquals("CRIM", game.state.currentGuess) // kept, source parity
 
         // Fix it into a valid word and submit: accepted as wrong.
         typeWord(game, "P")

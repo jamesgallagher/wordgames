@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * The keyboard's best-feedback derivation (W4) — a pure function (NYT key
+ * The keyboard's best-feedback derivation (W4) — a pure function (source key
  * colours reflect the best feedback seen so far per letter). Hierarchy:
  * Correct > Present > Absent; a letter can upgrade across rows and never
  * downgrades.
@@ -95,14 +95,14 @@ class WordleBestLetterStatesTest {
     }
 
     /**
-     * The NYT reference board (two guesses on VISTA): ADIEU → A/I yellow,
+     * The reference board (two guesses on VISTA): ADIEU → A/I yellow,
      * D/E/U gray; BAITS → T green, A/I/S yellow, B gray. The keyboard in that
      * board colours E/T/U/A/S/D/I/B exactly so — the behaviour our keyboard
      * must match. Runs the real [wordleFeedback] for both rows, so the board
      * tiles and the keys are derived from the same rules the game uses.
      */
     @Test
-    fun `the NYT reference board colours the keyboard exactly as NYT does`() {
+    fun `the reference board colours the keyboard exactly as the source does`() {
         val solution = "VISTA"
         val rows = listOf("ADIEU", "BAITS").map { guess -> guess to wordleFeedback(guess, solution) }
 

@@ -14,11 +14,11 @@ import kotlin.math.abs
 class WordleScreenTextTest {
 
     // ------------------------------------------------------------------
-    // Transient messages (NYT-parity functional strings)
+    // Transient messages (source-parity functional strings)
     // ------------------------------------------------------------------
 
     @Test
-    fun `the rejection message is NYT's not-in-word-list`() {
+    fun `the rejection message is the source's not-in-word-list`() {
         assertEquals("Not in word list", wordleMessageText(WordleMessage.NotInWordList))
         assertEquals(NOT_IN_WORD_LIST, wordleMessageText(WordleMessage.NotInWordList))
     }

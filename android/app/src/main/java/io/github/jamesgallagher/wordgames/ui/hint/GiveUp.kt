@@ -8,7 +8,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 
 /*
- * Giving up, shared by Wordle (D47) and Trails (D48): one warning and one
+ * Giving up, shared by Wordle (D47) and Strands (D48): one warning and one
  * result wording, so the two games cannot drift apart.
  */
 
@@ -19,7 +19,7 @@ const val GIVE_UP_CANCEL = "Keep playing"
 const val GAVE_UP_TITLE = "You gave up"
 const val GAVE_UP_DETAIL = "You're not on today's leaderboard."
 
-/** [answer] is "answer" for Wordle's one word, "answers" for Trails. */
+/** [answer] is "answer" for Wordle's one word, "answers" for Strands. */
 fun giveUpTitle(answer: String): String = "Give up and see the $answer?"
 
 fun giveUpPrompt(answer: String): String = "Tap to give up and see the $answer"

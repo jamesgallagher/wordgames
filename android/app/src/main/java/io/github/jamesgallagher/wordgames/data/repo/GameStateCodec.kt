@@ -25,12 +25,12 @@ import kotlinx.serialization.Serializable
  * that may have changed since.
  *
  * **Puzzle identity:** the payload also carries the identity of the puzzle it
- * was played against — [nytId] (the server payload's `nyt_id`) and
+ * was played against — [sourceId] (the server payload's `source_id`) and
  * [contentChecksum] (the **structure fingerprint** of the whole board, see
  * [puzzleStructureChecksum]). The restore path validates the saved identity
  * against the served puzzle with [SavedGameState.matchesPuzzle] before
  * restoring; a mismatch (server-side puzzle replacement or *edit* for the same
- * date — NYT correction/rescue puzzle, scraper re-run) discards the saved
+ * date — source correction/rescue puzzle, scraper re-run) discards the saved
  * state and starts a fresh game. The JSON payload evolves only — the
  * `game_states` table schema is unchanged, so no Room migration is needed;
  * rows written before this change decode with both identity fields null and
@@ -50,15 +50,15 @@ data class SavedGameState(
     val solvedColourIndices: List<Int> = emptyList(),
     val outcome: SavedOutcome = SavedOutcome.Ongoing,
     /**
-     * NYT puzzle id from the served payload ([io.github.jamesgallagher.wordgames.domain.Puzzle.nytId]);
-     * null when the payload omits `nyt_id`.
+     * source puzzle id from the served payload ([io.github.jamesgallagher.wordgames.domain.Puzzle.sourceId]);
+     * null when the payload omits `source_id`.
      */
-    val nytId: Int? = null,
+    val sourceId: Int? = null,
     /**
      * Structure fingerprint of the puzzle this row was played against
      * ([puzzleStructureChecksum]) — always written by [toSaved], so a row saved
      * by this version is always verifiable even when the payload has no
-     * `nyt_id`.
+     * `source_id`.
      */
     val contentChecksum: String? = null,
     /**
@@ -103,7 +103,7 @@ private const val FINGERPRINT_CATEGORY = '\u001E'
  *   so the *payload's* array order never changes the fingerprint (a
  *   server that re-serves the same board with a different array order is the
  *   same puzzle).
- * * U+001F and U+001E are ASCII control characters; puzzle text (NYT word
+ * * U+001F and U+001E are ASCII control characters; puzzle text (source word
  *   content and category titles) is printable text, so they cannot appear in
  *   a field and the encoding cannot be confused by content. The explicit word
  *   count makes even a hypothetical embedded separator non-ambiguous: every
@@ -114,7 +114,7 @@ private const val FINGERPRINT_CATEGORY = '\u001E'
  *   position.
  * * **Deliberately excluded**: `date` (the saved row is keyed by Melbourne
  *   date already, so the fingerprint is only ever compared within one date),
- *   `editor` and `nytId` (not game-relevant — `nytId` is compared separately,
+ *   `editor` and `sourceId` (not game-relevant — `sourceId` is compared separately,
  *   see [SavedGameState.matchesPuzzle]).
  *
  * Including the title means ANY content edit invalidates a saved row, even one
@@ -148,7 +148,7 @@ fun ConnectionsGameState.toSaved(): SavedGameState = SavedGameState(
         GameOutcome.Won -> SavedOutcome.Won
         GameOutcome.Lost -> SavedOutcome.Lost
     },
-    nytId = puzzle.nytId,
+    sourceId = puzzle.sourceId,
     contentChecksum = puzzleStructureChecksum(puzzle),
     wrongGuesses = wrongGuesses.map { it.sorted() },
     hintUsed = hintUsed,
@@ -165,7 +165,7 @@ fun ConnectionsGameState.toSaved(): SavedGameState = SavedGameState(
  *    resurrect state referencing a different board, so the game starts fresh.
  * 2. **Structure must match** — the saved [SavedGameState.contentChecksum]
  *    must equal [puzzleStructureChecksum] of the served puzzle. This alone is
- *    the identity whenever either side has no `nyt_id` (fallback semantics).
+ *    the identity whenever either side has no `source_id` (fallback semantics).
  * 3. **Ids must ALSO agree when both are present** — an id can be reused for
  *    an edited board (correction in place, scraper re-run); the id check is an
  *    additional constraint, never a substitute for the structure check.
@@ -176,10 +176,10 @@ fun SavedGameState.matchesPuzzle(puzzle: Puzzle): Boolean {
     // 2. Game-relevant structure, always — the ID short-circuit was the bug.
     if (savedFingerprint != puzzleStructureChecksum(puzzle)) return false
     // 3. Additionally, when both sides carry an id, they must agree.
-    val savedNytId = nytId
-    val puzzleNytId = puzzle.nytId
-    if (savedNytId != null && puzzleNytId != null) {
-        return savedNytId == puzzleNytId
+    val savedSourceId = sourceId
+    val puzzleSourceId = puzzle.sourceId
+    if (savedSourceId != null && puzzleSourceId != null) {
+        return savedSourceId == puzzleSourceId
     }
     // 4. Id absent on one side: the fingerprint decides.
     return true

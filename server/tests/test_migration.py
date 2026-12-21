@@ -1,13 +1,16 @@
-"""Migration tests (cards W1a + S2): the deployed Unraid DB predates the
-``game`` columns, the new leaderboard unique constraints and the ``difficulty``
-column. ``db.init_db`` must migrate it in place — idempotently and inside a
-transaction — using a real temp SQLite.
+"""Migration tests (cards W1a + S2 + the Strands rename): the deployed Unraid
+DB predates the ``game`` columns, the new leaderboard unique constraints, the
+``difficulty`` column and the game/table/column renames. ``db.init_db`` must
+migrate it in place — idempotently and inside a transaction — using a real
+temp SQLite.
 
 The OLD schemas are built with raw DDL (exactly what ``create_all`` produced
 at the time), then ``init_db`` runs and the new behaviour is asserted through
 the ORM. S2 (research/sudoku-plan.md §7) additionally runs the migration
 against a copy of the POST-W1a deployed schema and asserts the old rows
-survive with ``difficulty = NULL``.
+survive with ``difficulty = NULL``. The rename section builds the post-S1
+deployed schema (old table names, source-branded column names, stored old
+sentinels) and proves every row survives the rename with its data updated.
 """
 
 from datetime import datetime
@@ -794,5 +797,358 @@ async def test_fresh_db_gets_null_dedup_index(tmp_path):
                 pass
             else:
                 pytest.fail("duplicate NULL-difficulty row was accepted")
+    finally:
+        await engine.dispose()
+
+
+# --- The Strands rename (2026-12): old game key, table names, column names
+# --- and stored sentinels are migrated in place on a deployed DB --------------
+
+# The post-S1 DEPLOYED shape of the old game's puzzle table: the old table
+# name, the S1 source/artwork columns (added by ALTER, so they sit last), and
+# scraped rows carrying the old scraped-day sentinel in ``source`` AND
+# ``theme_slug``. The rename migration must rename the table, update the
+# sentinels and keep every row.
+OLD_RENAME_PUZZLES_DDL = """
+CREATE TABLE trails_puzzles (
+    id INTEGER NOT NULL PRIMARY KEY,
+    puzzle_date VARCHAR(10) NOT NULL,
+    number INTEGER NOT NULL,
+    theme_slug VARCHAR(60) NOT NULL,
+    board_json TEXT NOT NULL,
+    hints_json TEXT NOT NULL,
+    seed VARCHAR(40) NOT NULL,
+    generator_version INTEGER NOT NULL,
+    served_at DATETIME,
+    created_at DATETIME NOT NULL,
+    source VARCHAR(10) NOT NULL DEFAULT 'generated',
+    artwork_path TEXT,
+    artwork_rendition VARCHAR(40),
+    UNIQUE (puzzle_date)
+)
+"""
+
+# The old theme bank table (renamed alongside the puzzle table).
+OLD_RENAME_THEMES_DDL = """
+CREATE TABLE trails_themes (
+    id INTEGER NOT NULL PRIMARY KEY,
+    slug VARCHAR(60) NOT NULL,
+    clue VARCHAR(100) NOT NULL,
+    explain VARCHAR(200) NOT NULL,
+    crossing_json TEXT NOT NULL,
+    words_json TEXT NOT NULL,
+    author VARCHAR(40),
+    source VARCHAR(10) NOT NULL DEFAULT 'seed',
+    status VARCHAR(10) NOT NULL DEFAULT 'ready',
+    last_used VARCHAR(10),
+    created_at DATETIME NOT NULL,
+    UNIQUE (slug)
+)
+"""
+
+# The Connections puzzle table with the old source-branded id column.
+OLD_RENAME_CONNECTIONS_DDL = """
+CREATE TABLE puzzles (
+    id INTEGER NOT NULL PRIMARY KEY,
+    print_date VARCHAR(10) NOT NULL,
+    nyt_id INTEGER NOT NULL,
+    editor VARCHAR(100) NOT NULL,
+    raw_json TEXT NOT NULL,
+    created_at DATETIME NOT NULL,
+    UNIQUE (print_date)
+)
+"""
+
+# The Wordle table with the old source-branded id column.
+OLD_RENAME_WORDLE_DDL = """
+CREATE TABLE wordle_puzzles (
+    id INTEGER NOT NULL PRIMARY KEY,
+    print_date VARCHAR(10) NOT NULL,
+    solution VARCHAR(5) NOT NULL,
+    puzzle_number INTEGER NOT NULL,
+    nyt_id INTEGER NOT NULL,
+    editor VARCHAR(100) NOT NULL,
+    hints_json TEXT NOT NULL,
+    artwork_path VARCHAR(500) NOT NULL,
+    artwork_rendition VARCHAR(100) NOT NULL,
+    artwork_credit VARCHAR(200) NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL,
+    UNIQUE (print_date)
+)
+"""
+
+# The Sudoku table with BOTH old source-branded columns.
+OLD_RENAME_SUDOKU_DDL = """
+CREATE TABLE sudoku_puzzles (
+    id INTEGER NOT NULL PRIMARY KEY,
+    puzzle_date VARCHAR(10) NOT NULL,
+    difficulty VARCHAR(10) NOT NULL,
+    nyt_print_date VARCHAR(10) NOT NULL,
+    nyt_id INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    givens_json TEXT NOT NULL,
+    solution_json TEXT NOT NULL,
+    hints_json TEXT NOT NULL,
+    created_at DATETIME NOT NULL,
+    UNIQUE (puzzle_date, difficulty)
+)
+"""
+
+# The post-W1a scrape_runs shape (``game`` present) holding a run under the
+# old game key.
+OLD_RENAME_SCRAPE_RUNS_DDL = """
+CREATE TABLE scrape_runs (
+    id INTEGER NOT NULL PRIMARY KEY,
+    puzzle_date VARCHAR(10) NOT NULL,
+    game VARCHAR(20) NOT NULL DEFAULT 'connections',
+    status VARCHAR(20) NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    started_at DATETIME NOT NULL,
+    finished_at DATETIME,
+    error TEXT
+)
+"""
+
+
+async def _rename_schema_engine(tmp_path):
+    """A temp SQLite holding the pre-rename DEPLOYED schema: the old game's
+    tables under their old names (post-S1 shape, scraped rows carrying the old
+    sentinel), the other games' tables with source-branded column names, and
+    leaderboard/scrape-run rows under the old game key. ``init_db`` must rename
+    everything in place without losing a row."""
+    engine = db.make_engine(f"sqlite+aiosqlite:///{tmp_path / 'rename.db'}")
+
+    def _build(sync_conn):
+        sync_conn.exec_driver_sql(OLD_RENAME_PUZZLES_DDL)
+        sync_conn.exec_driver_sql(
+            "INSERT INTO trails_puzzles "
+            "(puzzle_date, number, theme_slug, board_json, hints_json, seed, "
+            "generator_version, served_at, created_at, source, artwork_path, "
+            "artwork_rendition) VALUES "
+            "('2026-12-12', 1014, 'nyt', '{\"rows\": []}', '[]', '2026-12-12', 0, "
+            "NULL, '2026-12-12 03:05:00', 'nyt', '/images/12strands-art-1225.jpg', "
+            "'mediumSquareAt3X')"
+        )
+        sync_conn.exec_driver_sql(
+            "INSERT INTO trails_puzzles "
+            "(puzzle_date, number, theme_slug, board_json, hints_json, seed, "
+            "generator_version, served_at, created_at, source) VALUES "
+            "('2026-12-11', 1013, 'rainy-day', '{}', '[]', 'rainy-day', 1, NULL, "
+            "'2026-12-11 03:05:00', 'generated')"
+        )
+        sync_conn.exec_driver_sql(OLD_RENAME_THEMES_DDL)
+        sync_conn.exec_driver_sql(
+            "INSERT INTO trails_themes "
+            "(slug, clue, explain, crossing_json, words_json, author, source, "
+            "status, last_used, created_at) VALUES "
+            "('rainy-day', 'Puddles and storms', 'A wet-day theme', "
+            "'[\"RAINY DAY\"]', '[\"PUDDLE\", \"SHOWER\", \"DRAUGHT\"]', NULL, "
+            "'seed', 'ready', '2026-12-11', '2026-12-01 00:00:00')"
+        )
+        sync_conn.exec_driver_sql(OLD_RENAME_CONNECTIONS_DDL)
+        sync_conn.exec_driver_sql(
+            "INSERT INTO puzzles (print_date, nyt_id, editor, raw_json, created_at) "
+            "VALUES ('2026-12-09', 1399, 'Sam', '{}', '2026-12-09 03:05:00')"
+        )
+        sync_conn.exec_driver_sql(OLD_RENAME_WORDLE_DDL)
+        sync_conn.exec_driver_sql(
+            "INSERT INTO wordle_puzzles "
+            "(print_date, solution, puzzle_number, nyt_id, editor, hints_json, "
+            "artwork_path, artwork_rendition, artwork_credit, created_at) VALUES "
+            "('2026-12-11', 'ZILCH', 2001, 2383, 'Sam', '{}', "
+            "'/images/11wordle-review-art-2001.jpg', 'mediumSquareAt3X', 'Sam', "
+            "'2026-12-11 03:05:00')"
+        )
+        sync_conn.exec_driver_sql(OLD_RENAME_SUDOKU_DDL)
+        sync_conn.exec_driver_sql(
+            "INSERT INTO sudoku_puzzles "
+            "(puzzle_date, difficulty, nyt_print_date, nyt_id, version, givens_json, "
+            "solution_json, hints_json, created_at) VALUES "
+            "('2026-12-21', 'easy', '2026-12-20', 151879, 0, '[]', '[]', '[]', "
+            "'2026-12-21 03:05:00')"
+        )
+        sync_conn.exec_driver_sql(DEPLOYED_W1A_LEADERBOARD_DDL)
+        sync_conn.exec_driver_sql(OLD_LEADERBOARD_INDEX_DDL)
+        sync_conn.exec_driver_sql(
+            "INSERT INTO leaderboard_entries "
+            "(puzzle_date, game, player_id, name, stars, solved, seconds, created_at) "
+            "VALUES ('2026-12-12', 'trails', 'player-1', 'Alex', 2, 1, 90, "
+            "'2026-12-12 10:00:00')"
+        )
+        sync_conn.exec_driver_sql(
+            "INSERT INTO leaderboard_entries "
+            "(puzzle_date, game, player_id, name, stars, solved, seconds, created_at) "
+            "VALUES ('2026-12-12', 'connections', 'player-2', 'Sam', 3, 1, 120, "
+            "'2026-12-12 10:01:00')"
+        )
+        sync_conn.exec_driver_sql(OLD_RENAME_SCRAPE_RUNS_DDL)
+        sync_conn.exec_driver_sql(
+            "INSERT INTO scrape_runs "
+            "(puzzle_date, game, status, attempts, started_at, finished_at, error) "
+            "VALUES ('2026-12-12', 'trails', 'success', 1, '2026-12-12 03:00:00', "
+            "'2026-12-12 03:00:05', NULL)"
+        )
+        sync_conn.exec_driver_sql(
+            "INSERT INTO scrape_runs "
+            "(puzzle_date, game, status, attempts, started_at, finished_at, error) "
+            "VALUES ('2026-12-12', 'connections', 'success', 1, "
+            "'2026-12-12 03:00:00', '2026-12-12 03:00:04', NULL)"
+        )
+
+    async with engine.begin() as conn:
+        await conn.run_sync(_build)
+    return engine
+
+
+async def _table_names(engine) -> set[str]:
+    async with engine.connect() as conn:
+        def _names(sync_conn):
+            rows = sync_conn.exec_driver_sql(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+            return {row[0] for row in rows}
+
+        return await conn.run_sync(_names)
+
+
+async def test_rename_migration_preserves_every_row(tmp_path):
+    """The rename migration on a copy of the deployed pre-rename schema:
+
+    - the old game's tables are RENAMED (old names gone, rows kept);
+    - the source-branded columns are RENAMED to neutral names (values kept);
+    - the stored old sentinels are updated (scraped day → new sentinel, old
+      game key → new game key in leaderboard + scrape runs);
+    - every other row survives field for field;
+    - re-running ``init_db`` is a safe no-op.
+    """
+    engine = await _rename_schema_engine(tmp_path)
+    try:
+        # Sanity: the pre-migration DB really carries the old identifiers.
+        names = await _table_names(engine)
+        assert {"trails_puzzles", "trails_themes"} <= names
+        assert "strands_puzzles" not in names
+        assert "nyt_id" in await _columns(engine, "puzzles")
+        assert "nyt_print_date" in await _columns(engine, "sudoku_puzzles")
+
+        await db.init_db(engine)
+
+        # Tables renamed in place — the old names are gone, the rows live on.
+        names = await _table_names(engine)
+        assert {"strands_puzzles", "strands_themes"} <= names
+        assert "trails_puzzles" not in names
+        assert "trails_themes" not in names
+
+        # Columns renamed: old source-branded names gone, neutral names present.
+        for table in ("puzzles", "wordle_puzzles", "sudoku_puzzles"):
+            cols = await _columns(engine, table)
+            assert "nyt_id" not in cols
+            assert "source_id" in cols
+        sudoku_cols = await _columns(engine, "sudoku_puzzles")
+        assert "nyt_print_date" not in sudoku_cols
+        assert "source_print_date" in sudoku_cols
+
+        factory = db.make_session_factory(engine)
+
+        # The renamed game's rows survive (insertion order = id order); the
+        # scraped row's sentinels were updated, the generated row is untouched.
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    select(models.StrandsPuzzle).order_by(models.StrandsPuzzle.id)
+                )
+            ).scalars().all()
+        assert [r.puzzle_date for r in rows] == ["2026-12-12", "2026-12-11"]
+        scraped, generated = rows[0], rows[1]
+        assert (scraped.number, scraped.source, scraped.theme_slug) == (
+            1014, "scraped", "scraped",
+        )
+        assert scraped.artwork_path == "/images/12strands-art-1225.jpg"
+        assert scraped.artwork_rendition == "mediumSquareAt3X"
+        assert (generated.number, generated.source, generated.theme_slug) == (
+            1013, "generated", "rainy-day",
+        )
+        assert generated.seed == "rainy-day"
+
+        async with factory() as session:
+            theme = (
+                await session.execute(select(models.StrandsTheme))
+            ).scalar_one()
+        assert theme.slug == "rainy-day"
+        assert theme.last_used == "2026-12-11"
+        assert theme.words_json == '["PUDDLE", "SHOWER", "DRAUGHT"]'
+
+        # The other games' rows survive with their ids under the new column.
+        async with factory() as session:
+            puzzle = (
+                await session.execute(select(models.Puzzle))
+            ).scalar_one()
+        assert (puzzle.print_date, puzzle.source_id, puzzle.editor) == (
+            "2026-12-09", 1399, "Sam",
+        )
+
+        async with factory() as session:
+            wordle = (
+                await session.execute(select(models.WordlePuzzle))
+            ).scalar_one()
+        assert (wordle.solution, wordle.puzzle_number, wordle.source_id) == (
+            "ZILCH", 2001, 2383,
+        )
+
+        async with factory() as session:
+            sudoku = (
+                await session.execute(select(models.SudokuPuzzle))
+            ).scalar_one()
+        assert (
+            sudoku.difficulty,
+            sudoku.source_print_date,
+            sudoku.source_id,
+        ) == ("easy", "2026-12-20", 151879)
+
+        # The old game key was updated on leaderboard + scrape runs; the other
+        # games' rows are untouched.
+        async with factory() as session:
+            entries = (
+                await session.execute(
+                    select(models.LeaderboardEntry).order_by(
+                        models.LeaderboardEntry.id
+                    )
+                )
+            ).scalars().all()
+        assert [(e.game, e.name, e.stars, e.seconds) for e in entries] == [
+            ("strands", "Alex", 2, 90),
+            ("connections", "Sam", 3, 120),
+        ]
+        assert all(e.difficulty is None for e in entries)
+
+        async with factory() as session:
+            runs = (
+                await session.execute(
+                    select(models.ScrapeRun).order_by(models.ScrapeRun.id)
+                )
+            ).scalars().all()
+        assert [(r.game, r.status) for r in runs] == [
+            ("strands", "success"),
+            ("connections", "success"),
+        ]
+
+        # Re-running init_db is a safe no-op: rows never duplicated or lost.
+        await db.init_db(engine)
+        await db.init_db(engine)
+        async with factory() as session:
+            assert (
+                await session.execute(
+                    select(func.count()).select_from(models.StrandsPuzzle)
+                )
+            ).scalar_one() == 2
+            assert (
+                await session.execute(
+                    select(func.count()).select_from(models.LeaderboardEntry)
+                )
+            ).scalar_one() == 2
+            assert (
+                await session.execute(
+                    select(func.count()).select_from(models.ScrapeRun)
+                )
+            ).scalar_one() == 2
     finally:
         await engine.dispose()

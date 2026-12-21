@@ -34,7 +34,7 @@ import io.github.jamesgallagher.wordgames.domain.game.SudokuGame
  * of grid line (outer frame, box lines, thin cell lines) in the current
  * theme's [SudokuColours.Palette]. 81 real Text overlays sit on top so digits stay
  * crisp at any density and every cell has its own TalkBack label and tap
- * target — the same Canvas + Text-overlay pattern as TrailsBoard.
+ * target — the same Canvas + Text-overlay pattern as StrandsBoard.
  *
  * All geometry and visual decisions come from the pure helpers below, so the
  * board's rules are unit-testable without a Compose host (AGENTS.md D26).
@@ -48,7 +48,7 @@ fun sudokuRow(cell: Int): Int = cell / SudokuGame.GRID_SIZE
 fun sudokuColumn(cell: Int): Int = cell % SudokuGame.GRID_SIZE
 fun sudokuBox(cell: Int): Int = (sudokuRow(cell) / 3) * 3 + sudokuColumn(cell) / 3
 
-/** Two cells share a row, a column or a 3×3 box (NYT "peer" highlighting). */
+/** Two cells share a row, a column or a 3×3 box (the source's "peer" highlighting). */
 fun sudokuArePeers(a: Int, b: Int): Boolean =
     a != b && (sudokuRow(a) == sudokuRow(b) || sudokuColumn(a) == sudokuColumn(b) || sudokuBox(a) == sudokuBox(b))
 
@@ -159,7 +159,7 @@ internal fun SudokuBoard(
                             text = digit.toString(),
                             color = Color(SudokuColours.digitColour(palette, selected, fixed = given || revealed)),
                             fontWeight = FontWeight.Bold,
-                            // px → sp through the current density (TrailsBoard /
+                            // px → sp through the current density (StrandsBoard /
                             // D53): a large system font scale cannot overflow a cell.
                             fontSize = with(density) { (cellDp.toPx() * 0.56f).toSp() },
                         )

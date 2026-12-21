@@ -67,7 +67,7 @@ class SudokuViewModelTest {
     private val medium = day.puzzles.getValue("medium")
     /** This install's player (D35); the id is random per install in production. */
     private val alex = PlayerIdentity(id = "player-alex-0001", name = "Alex")
-    // Not NYT's first hint cell, so a reveal and a player entry never collide.
+    // Not the source's first hint cell, so a reveal and a player entry never collide.
     private val blank: Int = (0 until SudokuGame.BOARD_SIZE).first { cell ->
         easy.givens[cell] == 0 && cell != easy.hints[0]
     }
@@ -90,9 +90,9 @@ class SudokuViewModelTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
-            db.trailsPuzzleDao(),
-            db.trailsHintDao(),
-            db.trailsGameStateDao(),
+            db.strandsPuzzleDao(),
+            db.strandsHintDao(),
+            db.strandsGameStateDao(),
             db.sudokuPuzzleDao(),
             db.sudokuGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
@@ -366,7 +366,7 @@ class SudokuViewModelTest {
         }
 
     @Test
-    fun `hint reveals cells in NYT order`() =
+    fun `hint reveals cells in source order`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val vm = viewModel()
             advanceUntilIdle()
@@ -527,7 +527,7 @@ class SudokuViewModelTest {
         runTest(mainDispatcherRule.testDispatcher) {
             // The final-digit fill is not the only win path: a hint/reveal that
             // completes the board routes through the same act() win→submit
-            // logic (A4 review note). Reveal every blank in NYT's order — the
+            // logic (A4 review note). Reveal every blank in the source's order — the
             // last hint wins the board.
             val ticker = TestTicker()
             val vm = viewModel(ticker)

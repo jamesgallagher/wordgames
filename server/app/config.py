@@ -19,6 +19,13 @@ worse, signing tokens with an empty secret. ``PUZZLE_TIMEZONE`` is validated
 with ``ZoneInfo`` for the same reason: an unknown zone must not surface deep
 inside the scheduler or a request.
 
+``PUZZLE_SOURCE_URL`` is the base URL (scheme + host, no path) of the daily
+puzzle source every scrape module builds its URLs from. It is deliberately
+TOLERANT: blank/absent stays an empty string and never raises at startup, so
+an unconfigured deployment still serves cached puzzles and the admin page —
+only scraping fails, with a retryable "not configured" error when a URL is
+built (``scraper.source_base``).
+
 ``SCRAPE_RETRY_DELAYS`` accepts a comma-separated list of positive integer
 seconds (e.g. ``"30,60"`` → ``(30, 60)``; whitespace around entries is
 ignored). Unset, empty, comma-only (``",,,"``), or any malformed entry
@@ -143,6 +150,12 @@ class Settings:
     # day and the Family Leaderboard roll over at this hour, not midnight.
     scrape_hour: int = 3
 
+    # Base URL (scheme + host, no path) of the daily puzzle source. Blank means
+    # unconfigured: the server still serves cached puzzles; only scraping fails
+    # (scraper.source_base raises a retryable ScraperError). Never a startup
+    # error — an unconfigured deployment must stay up.
+    puzzle_source_url: str = ""
+
     # D45: peers whose CF-Connecting-IP header is believed (app/client_ip.py).
     trusted_proxies: frozenset[str] = DEFAULT_TRUSTED_PROXIES
 
@@ -172,7 +185,7 @@ DEFAULT_SCRAPE_HOUR = 3
 
 
 def _scrape_hour() -> int:
-    """``SCRAPE_HOUR`` → 0-23; blank means 3; anything else stops startup."""
+    """``SCRAPE_HOUR`` → 0-23; blank means 3; any other value stops startup."""
     name = "SCRAPE_HOUR"
     hour = _env_int(name, DEFAULT_SCRAPE_HOUR)
     if not 0 <= hour <= 23:
@@ -267,5 +280,6 @@ def get_settings() -> Settings:
             "SCRAPE_RETRY_DELAYS", DEFAULT_SCRAPE_RETRY_DELAYS
         ),
         scrape_hour=_scrape_hour(),
+        puzzle_source_url=_env("PUZZLE_SOURCE_URL", ""),
         trusted_proxies=_trusted_proxies(),
     )

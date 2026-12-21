@@ -1,6 +1,6 @@
 # Word Games
 
-Daily NYT Connections for Android, with a single self-hosted server.
+Daily puzzle Connections for Android, with a single self-hosted server.
 
 - **App** (`android/`): Kotlin + Jetpack Compose. Games menu → Connections; offline cache; daily hint; launch version-check + in-app update.
 - **Server** (`server/`): Python + FastAPI + SQLite. Scrapes the daily puzzle (03:00 Melbourne), serves the app, an OTP-gated admin page and the `/download` APK page. One Docker container on Unraid behind a Cloudflare tunnel.

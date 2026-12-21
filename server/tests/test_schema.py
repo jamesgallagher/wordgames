@@ -37,10 +37,10 @@ async def test_all_tables_exist(engine):
     assert EXPECTED_TABLES <= names, f"missing tables: {EXPECTED_TABLES - names}"
 
 
-async def _make_puzzle(session, print_date="2026-12-09", nyt_id=1399):
+async def _make_puzzle(session, print_date="2026-12-09", source_id=1399):
     puzzle = models.Puzzle(
         print_date=print_date,
-        nyt_id=nyt_id,
+        source_id=source_id,
         editor="Sam",
         raw_json="{}",
     )
@@ -53,7 +53,7 @@ async def test_duplicate_print_date_raises(engine, session_factory):
     async with session_factory() as session:
         await _make_puzzle(session, print_date="2026-12-09")
         session.add(
-            models.Puzzle(print_date="2026-12-09", nyt_id=1400, editor="X", raw_json="{}")
+            models.Puzzle(print_date="2026-12-09", source_id=1400, editor="X", raw_json="{}")
         )
         with pytest.raises(IntegrityError):
             await session.commit()
@@ -153,7 +153,7 @@ async def test_wordle_puzzles_columns(engine):
         "print_date",
         "solution",
         "puzzle_number",
-        "nyt_id",
+        "source_id",
         "editor",
         "hints_json",
         "artwork_path",

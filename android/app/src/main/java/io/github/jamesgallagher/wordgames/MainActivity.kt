@@ -19,7 +19,7 @@ import io.github.jamesgallagher.wordgames.di.AppContainer
 import io.github.jamesgallagher.wordgames.domain.Appearance
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
-import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_STRANDS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.update.UpdateChecker
 import io.github.jamesgallagher.wordgames.ui.AppScreen
@@ -33,16 +33,16 @@ import io.github.jamesgallagher.wordgames.ui.game.ConnectionsViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.game.SudokuScreen
 import io.github.jamesgallagher.wordgames.ui.game.SudokuViewModel
 import io.github.jamesgallagher.wordgames.ui.game.SudokuViewModelFactory
-import io.github.jamesgallagher.wordgames.ui.game.TrailsScreen
-import io.github.jamesgallagher.wordgames.ui.game.TrailsViewModel
-import io.github.jamesgallagher.wordgames.ui.game.TrailsViewModelFactory
+import io.github.jamesgallagher.wordgames.ui.game.StrandsScreen
+import io.github.jamesgallagher.wordgames.ui.game.StrandsViewModel
+import io.github.jamesgallagher.wordgames.ui.game.StrandsViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.game.WordleScreen
 import io.github.jamesgallagher.wordgames.ui.game.WordleViewModel
 import io.github.jamesgallagher.wordgames.ui.game.WordleViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.hint.HintScreen
-import io.github.jamesgallagher.wordgames.ui.hint.TrailsHintScreen
-import io.github.jamesgallagher.wordgames.ui.hint.TrailsHintViewModel
-import io.github.jamesgallagher.wordgames.ui.hint.TrailsHintViewModelFactory
+import io.github.jamesgallagher.wordgames.ui.hint.StrandsHintScreen
+import io.github.jamesgallagher.wordgames.ui.hint.StrandsHintViewModel
+import io.github.jamesgallagher.wordgames.ui.hint.StrandsHintViewModelFactory
 import io.github.jamesgallagher.wordgames.ui.hint.WordleHintScreen
 import io.github.jamesgallagher.wordgames.ui.hint.WordleHintViewModel
 import io.github.jamesgallagher.wordgames.ui.hint.WordleHintViewModelFactory
@@ -77,7 +77,7 @@ private sealed interface NameGate {
 /**
  * Single activity hosting Compose. Navigation is state-based (B1 card: no
  * navigation library) — menu ↔ game ↔ hint screens. Connections (Stage B2),
- * Wordle (W4), Trails (T4) and Sudoku (A3) open real boards; every other
+ * Wordle (W4), Strands (T4) and Sudoku (A3) open real boards; every other
  * available registry key opens the stub (D13). The hint screen (Stage B3 /
  * D9) opens from the game's light-bulb button and returns to the game on back.
  */
@@ -129,9 +129,9 @@ class MainActivity : ComponentActivity() {
                 // gate and vice versa, but either counts as gameplay).
                 val connectionsGameplay = screen.isGameplay(GAME_KEY_CONNECTIONS)
                 val wordleGameplay = screen.isGameplay(GAME_KEY_WORDLE)
-                val trailsGameplay = screen.isGameplay(GAME_KEY_TRAILS)
+                val strandsGameplay = screen.isGameplay(GAME_KEY_STRANDS)
                 val sudokuGameplay = screen.isGameplay(GAME_KEY_SUDOKU)
-                val anyGameplay = connectionsGameplay || wordleGameplay || trailsGameplay || sudokuGameplay
+                val anyGameplay = connectionsGameplay || wordleGameplay || strandsGameplay || sudokuGameplay
                 LaunchedEffect(screen) {
                     updateViewModel.setGameplayActive(anyGameplay)
                     // D59: every return to the home screen re-checks when stale.
@@ -186,8 +186,8 @@ class MainActivity : ComponentActivity() {
                         container.wordleWordList,
                     ),
                 )
-                val trailsViewModel: TrailsViewModel = viewModel(
-                    factory = TrailsViewModelFactory(container.repository, container::player),
+                val strandsViewModel: StrandsViewModel = viewModel(
+                    factory = StrandsViewModelFactory(container.repository, container::player),
                 )
                 // A3: the Sudoku board owns three engines (one per difficulty)
                 // but one play clock per on-screen game, like the siblings.
@@ -209,12 +209,12 @@ class MainActivity : ComponentActivity() {
                     wordleViewModel.onGameVisible(wordleGameplay)
                     onPauseOrDispose { wordleViewModel.onGameVisible(false) }
                 }
-                // T4: the Trails board (and its future hint screen) is a
-                // gameplay surface for the trails clock — game-aware, so no
+                // T4: the Strands board (and its future hint screen) is a
+                // gameplay surface for the strands clock — game-aware, so no
                 // other game's clock runs here.
-                LifecycleResumeEffect(trailsGameplay) {
-                    trailsViewModel.onGameVisible(trailsGameplay)
-                    onPauseOrDispose { trailsViewModel.onGameVisible(false) }
+                LifecycleResumeEffect(strandsGameplay) {
+                    strandsViewModel.onGameVisible(strandsGameplay)
+                    onPauseOrDispose { strandsViewModel.onGameVisible(false) }
                 }
                 // A3: the Sudoku board (and its future hint surface) is a
                 // gameplay surface for the Sudoku clock — game-aware, so no
@@ -236,7 +236,7 @@ class MainActivity : ComponentActivity() {
                         state = menuState,
                         onGameClick = { game ->
                             // Routing rule (W2/W4/T4/A3): the game key selects
-                            // the board — connections, wordle, trails and
+                            // the board — connections, wordle, strands and
                             // sudoku open their real screens, every other key
                             // opens the stub. boardFor() is the single mapping
                             // point.
@@ -315,34 +315,34 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    is AppScreen.Trails -> {
-                        val trailsState by trailsViewModel.state
+                    is AppScreen.Strands -> {
+                        val strandsState by strandsViewModel.state
                             .collectAsStateWithLifecycle()
-                        TrailsScreen(
-                            state = trailsState,
+                        StrandsScreen(
+                            state = strandsState,
                             gameName = current.gameName,
                             onBack = { screen = AppScreen.Menu },
                             onHint = {
                                 // The first hint during play cracks a star
                                 // (the engine owns the D34 star rule).
-                                trailsViewModel.onHintOpened()
+                                strandsViewModel.onHintOpened()
                                 // The key carries the game, so back returns to
-                                // the Trails board and the hint screen is
-                                // dispatched to the Trails lightbulb (T5).
-                                screen = AppScreen.Hint(GAME_KEY_TRAILS)
+                                // the Strands board and the hint screen is
+                                // dispatched to the Strands lightbulb (T5).
+                                screen = AppScreen.Hint(GAME_KEY_STRANDS)
                             },
-                            onTap = trailsViewModel::onTap,
-                            onDragStart = trailsViewModel::onDragStart,
-                            onDragTo = trailsViewModel::onDragTo,
-                            onRelease = trailsViewModel::onRelease,
-                            onUseEarnedHint = { trailsViewModel.onUseEarnedHint() },
-                            onRetry = trailsViewModel::load,
+                            onTap = strandsViewModel::onTap,
+                            onDragStart = strandsViewModel::onDragStart,
+                            onDragTo = strandsViewModel::onDragTo,
+                            onRelease = strandsViewModel::onRelease,
+                            onUseEarnedHint = { strandsViewModel.onUseEarnedHint() },
+                            onRetry = strandsViewModel::load,
                             playerName = playerName,
-                            onStarsShown = trailsViewModel::onStarsShown,
+                            onStarsShown = strandsViewModel::onStarsShown,
                             onShowLeaderboard = {
-                                screen = AppScreen.Leaderboard(GAME_KEY_TRAILS)
+                                screen = AppScreen.Leaderboard(GAME_KEY_STRANDS)
                             },
-                            onLeaderboardAutoShown = trailsViewModel::onLeaderboardAutoShown,
+                            onLeaderboardAutoShown = strandsViewModel::onLeaderboardAutoShown,
                         )
                     }
 
@@ -408,24 +408,24 @@ class MainActivity : ComponentActivity() {
                         // W4/T5: dispatch the hint screen BY GAME KEY —
                         // Connections keeps its four-colour-row screen; Wordle
                         // gets its variable clue/answer + gated-spoiler screen;
-                        // Trails gets its four derived rows + Sidekick artwork.
+                        // Strands gets its four derived rows + Sidekick artwork.
                         // Any other key keeps the Connections hint (unchanged).
                         when (current.gameKey) {
-                            GAME_KEY_TRAILS -> {
-                                val trailsHintViewModel: TrailsHintViewModel = viewModel(
-                                    factory = TrailsHintViewModelFactory(container.repository),
+                            GAME_KEY_STRANDS -> {
+                                val strandsHintViewModel: StrandsHintViewModel = viewModel(
+                                    factory = StrandsHintViewModelFactory(container.repository),
                                 )
-                                val trailsHintState by trailsHintViewModel.state
+                                val strandsHintState by strandsHintViewModel.state
                                     .collectAsStateWithLifecycle()
-                                val trailsState by trailsViewModel.state
+                                val strandsState by strandsViewModel.state
                                     .collectAsStateWithLifecycle()
-                                TrailsHintScreen(
-                                    state = trailsHintState,
-                                    game = trailsState,
+                                StrandsHintScreen(
+                                    state = strandsHintState,
+                                    game = strandsState,
                                     onBack = { screen = boardFor(current.gameKey) },
-                                    onRowRevealTap = trailsHintViewModel::onRowRevealTap,
-                                    onGiveUp = trailsViewModel::onGiveUp,
-                                    onRetry = trailsHintViewModel::load,
+                                    onRowRevealTap = strandsHintViewModel::onRowRevealTap,
+                                    onGiveUp = strandsViewModel::onGiveUp,
+                                    onRetry = strandsHintViewModel::load,
                                 )
                             }
 

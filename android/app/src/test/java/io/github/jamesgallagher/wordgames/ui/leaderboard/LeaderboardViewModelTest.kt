@@ -90,9 +90,9 @@ class LeaderboardViewModelTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
-            db.trailsPuzzleDao(),
-            db.trailsHintDao(),
-            db.trailsGameStateDao(),
+            db.strandsPuzzleDao(),
+            db.strandsHintDao(),
+            db.strandsGameStateDao(),
             db.sudokuPuzzleDao(),
             db.sudokuGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
@@ -178,7 +178,7 @@ class LeaderboardViewModelTest {
                 puzzleNumber = 2001,
                 editor = "Sam",
                 solution = "ZILCH",
-                nytId = 2383,
+                sourceId = 2383,
             )
             val won = WordleGameState(
                 puzzle = puzzle,

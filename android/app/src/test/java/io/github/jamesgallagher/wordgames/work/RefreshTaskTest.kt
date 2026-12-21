@@ -59,9 +59,9 @@ class RefreshTaskTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
-            db.trailsPuzzleDao(),
-            db.trailsHintDao(),
-            db.trailsGameStateDao(),
+            db.strandsPuzzleDao(),
+            db.strandsHintDao(),
+            db.strandsGameStateDao(),
             db.sudokuPuzzleDao(),
             db.sudokuGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
@@ -74,12 +74,12 @@ class RefreshTaskTest {
         api.wordlePuzzleResponse = TestFixtures.wordle()
         api.wordleHintResponse = TestFixtures.wordleHint()
         api.wordleImageResponse = FakeWordGamesApi.imageBytes()
-        // T2/T5: the refresh also covers today's Trails puzzle + hint, and the
+        // T2/T5: the refresh also covers today's Strands puzzle + hint, and the
         // Sidekick artwork only when image_url is set (D43). Default the
-        // Trails boundaries to online so the existing runs stay green; the
-        // Trails-path tests below override these.
-        api.trailsPuzzleResponse = TestFixtures.trails()
-        api.trailsHintResponse = TestFixtures.trailsHint()
+        // Strands boundaries to online so the existing runs stay green; the
+        // Strands-path tests below override these.
+        api.strandsPuzzleResponse = TestFixtures.strands()
+        api.strandsHintResponse = TestFixtures.strandsHint()
         // Sudoku follow-up (A1 §13(b) / D7): the refresh also covers today's
         // Sudoku puzzles — one fetch for the day's three difficulties
         // (plan §4.3); Sudoku has no hint endpoint or artwork (plan §1), so
@@ -322,65 +322,65 @@ class RefreshTaskTest {
     }
 
     // ------------------------------------------------------------------
-    // T2: the Trails refresh path (mirrors the other games' rules exactly).
+    // T2: the Strands refresh path (mirrors the other games' rules exactly).
     // T5 added the Sidekick artwork request, gated on the hint's image_url
     // (T2-N1/D43) — tests at the end of this section.
     // ------------------------------------------------------------------
 
     @Test
-    fun `trails refresh caches today's puzzle and hint when online`() = runBlocking {
+    fun `strands refresh caches today's puzzle and hint when online`() = runBlocking {
         api.gamesResponse = TestFixtures.games()
         api.puzzleResponse = TestFixtures.puzzle()
         configureOnline()
-        // Trails boundaries are online by default (setUp).
+        // Strands boundaries are online by default (setUp).
 
         assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
-        // Trails puzzle + hint cached under the Melbourne date.
-        assertNotNull(db.trailsPuzzleDao().getByDate("2026-12-09"))
-        assertNotNull(db.trailsHintDao().getByDate("2026-12-09"))
+        // Strands puzzle + hint cached under the Melbourne date.
+        assertNotNull(db.strandsPuzzleDao().getByDate("2026-12-09"))
+        assertNotNull(db.strandsHintDao().getByDate("2026-12-09"))
     }
 
     @Test
-    fun `trails not yet made today (404) is success, not an error`() = runBlocking {
+    fun `strands not yet made today (404) is success, not an error`() = runBlocking {
         api.gamesResponse = TestFixtures.games()
         api.puzzleResponse = TestFixtures.puzzle()
         configureOnline()
-        api.trailsPuzzleFailure = FakeWordGamesApi.httpError(404)
-        api.trailsHintFailure = FakeWordGamesApi.httpError(404)
+        api.strandsPuzzleFailure = FakeWordGamesApi.httpError(404)
+        api.strandsHintFailure = FakeWordGamesApi.httpError(404)
 
-        // The server has not made the Trails board today — not a failure worth
+        // The server has not made the Strands board today — not a failure worth
         // backing off on; the periodic run tries again later.
         assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
-        assertEquals(0, db.trailsPuzzleDao().count())
-        assertEquals(0, db.trailsHintDao().count())
+        assertEquals(0, db.strandsPuzzleDao().count())
+        assertEquals(0, db.strandsHintDao().count())
     }
 
     @Test
-    fun `trails network failure with a cold cache asks for a retry`() = runBlocking {
+    fun `strands network failure with a cold cache asks for a retry`() = runBlocking {
         api.gamesResponse = TestFixtures.games()
         api.puzzleResponse = TestFixtures.puzzle()
         configureOnline()
-        api.trailsPuzzleFailure = FakeWordGamesApi.offline()
-        api.trailsHintFailure = FakeWordGamesApi.offline()
+        api.strandsPuzzleFailure = FakeWordGamesApi.offline()
+        api.strandsHintFailure = FakeWordGamesApi.offline()
 
         assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
     }
 
     @Test
-    fun `trails served from cache asks for a retry`() = runBlocking {
+    fun `strands served from cache asks for a retry`() = runBlocking {
         api.gamesResponse = TestFixtures.games()
         api.puzzleResponse = TestFixtures.puzzle()
         configureOnline()
-        // Warm the Trails caches (online by default), then drop the network.
-        repository.loadTodayTrailsPuzzle()
-        repository.loadTodayTrailsHint()
+        // Warm the Strands caches (online by default), then drop the network.
+        repository.loadTodayStrandsPuzzle()
+        repository.loadTodayStrandsHint()
 
-        api.trailsPuzzleFailure = FakeWordGamesApi.offline()
-        api.trailsHintFailure = FakeWordGamesApi.offline()
+        api.strandsPuzzleFailure = FakeWordGamesApi.offline()
+        api.strandsHintFailure = FakeWordGamesApi.offline()
 
         assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
-        assertNotNull(db.trailsPuzzleDao().getByDate("2026-12-09"))
-        assertNotNull(db.trailsHintDao().getByDate("2026-12-09"))
+        assertNotNull(db.strandsPuzzleDao().getByDate("2026-12-09"))
+        assertNotNull(db.strandsHintDao().getByDate("2026-12-09"))
     }
 
     // ------------------------------------------------------------------
@@ -388,58 +388,58 @@ class RefreshTaskTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `a scraped day's image url makes the refresh fetch and cache trails artwork`() = runBlocking {
+    fun `a scraped day's image url makes the refresh fetch and cache strands artwork`() = runBlocking {
         api.gamesResponse = TestFixtures.games()
         api.puzzleResponse = TestFixtures.puzzle()
         configureOnline()
-        api.trailsHintResponse = TestFixtures.trailsHintNyt()
-        api.trailsImageResponse = FakeWordGamesApi.imageBytes()
+        api.strandsHintResponse = TestFixtures.strandsHintScraped()
+        api.strandsImageResponse = FakeWordGamesApi.imageBytes()
 
         assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
-        assertEquals(1, api.trailsImageCalls)
+        assertEquals(1, api.strandsImageCalls)
         // Game-prefixed file: no collision with the other games' artwork.
-        assertTrue(File(artworkDir, "hint-trails-2026-12-09.jpg").isFile)
+        assertTrue(File(artworkDir, "hint-strands-2026-12-09.jpg").isFile)
         assertTrue(File(artworkDir, "hint-wordle-2026-12-09.jpg").isFile)
         assertTrue(File(artworkDir, "hint-2026-12-09.jpg").isFile)
     }
 
     @Test
-    fun `a null trails image url skips the trails artwork request`() = runBlocking {
+    fun `a null strands image url skips the strands artwork request`() = runBlocking {
         api.gamesResponse = TestFixtures.games()
         api.puzzleResponse = TestFixtures.puzzle()
         configureOnline()
         // Generated fallback day (the fixture's image_url is null).
-        api.trailsHintResponse = TestFixtures.trailsHint()
+        api.strandsHintResponse = TestFixtures.strandsHint()
 
         assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
-        assertEquals(0, api.trailsImageCalls)
-        assertNotNull(db.trailsHintDao().getByDate("2026-12-09"))
+        assertEquals(0, api.strandsImageCalls)
+        assertNotNull(db.strandsHintDao().getByDate("2026-12-09"))
     }
 
     @Test
-    fun `a trails artwork 404 (missing article) is success, not an error`() = runBlocking {
+    fun `a strands artwork 404 (missing article) is success, not an error`() = runBlocking {
         api.gamesResponse = TestFixtures.games()
         api.puzzleResponse = TestFixtures.puzzle()
         configureOnline()
-        api.trailsHintResponse = TestFixtures.trailsHintNyt()
-        api.trailsImageFailure = FakeWordGamesApi.httpError(404)
+        api.strandsHintResponse = TestFixtures.strandsHintScraped()
+        api.strandsImageFailure = FakeWordGamesApi.httpError(404)
 
         assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
-        assertEquals(1, db.trailsHintDao().count())
+        assertEquals(1, db.strandsHintDao().count())
     }
 
     @Test
-    fun `a trails artwork served from cache asks for a retry`() = runBlocking {
+    fun `a strands artwork served from cache asks for a retry`() = runBlocking {
         api.gamesResponse = TestFixtures.games()
         api.puzzleResponse = TestFixtures.puzzle()
         configureOnline()
-        api.trailsHintResponse = TestFixtures.trailsHintNyt()
-        api.trailsImageResponse = FakeWordGamesApi.imageBytes()
+        api.strandsHintResponse = TestFixtures.strandsHintScraped()
+        api.strandsImageResponse = FakeWordGamesApi.imageBytes()
         assertEquals(RefreshOutcome.Success, RefreshTask(repository).run())
 
-        api.trailsImageFailure = FakeWordGamesApi.offline()
+        api.strandsImageFailure = FakeWordGamesApi.offline()
         assertEquals(RefreshOutcome.Retry, RefreshTask(repository).run())
-        assertTrue(File(artworkDir, "hint-trails-2026-12-09.jpg").isFile)
+        assertTrue(File(artworkDir, "hint-strands-2026-12-09.jpg").isFile)
     }
 
     // ------------------------------------------------------------------

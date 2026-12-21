@@ -44,7 +44,8 @@ PUBLIC_DEFAULTS = {
     "TRUSTED_PROXIES": DEFAULT_TRUSTED_PROXIES,
 }
 EMPTY_DEFAULTS = frozenset(
-    {"SMTP_HOST", "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "SMTP_FROM_NAME", "ADMIN_EMAIL"}
+    {"SMTP_HOST", "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "SMTP_FROM_NAME", "ADMIN_EMAIL",
+     "PUZZLE_SOURCE_URL"}
 )
 
 # Image ENV sets these, so they are deliberately absent from `.env.example`.

@@ -20,7 +20,7 @@ import java.util.Locale
 class WordleColoursTest {
 
     @Test
-    fun `the light palette is NYT-verbatim green yellow gray plus the light neutral key`() {
+    fun `the light palette is verbatim from the source green yellow gray plus the light neutral key`() {
         val light = WordleColours.palette(isDark = false)
         assertEquals(0xFF6AAA64L, light.correct)
         assertEquals(0xFFC9B458L, light.present)
@@ -30,11 +30,11 @@ class WordleColoursTest {
     }
 
     @Test
-    fun `the dark palette uses NYT-style grey — dark absent, light untried key`() {
+    fun `the dark palette uses source-style grey — dark absent, light untried key`() {
         val dark = WordleColours.palette(isDark = true)
         assertEquals(0xFF538D4EL, dark.correct)
         assertEquals(0xFFB59F3BL, dark.present)
-        // D51: ruled-out keys DARK, untried keys LIGHT — NYT's own greys. The
+        // D51: ruled-out keys DARK, untried keys LIGHT — the source's own greys. The
         // old navy-cast pair (#4A4F57 absent vs #4E5561 untried) measured
         // 1.10:1 — a guessed-and-absent letter was invisible (user-reported).
         assertEquals(0xFF3A3A3CL, dark.absent)
@@ -58,7 +58,7 @@ class WordleColoursTest {
     /**
      * The reported bug's regression guard: a ruled-out key (absent) and an
      * untried key (keyNeutral) must stay tellable apart in BOTH themes. The
-     * old dark palette failed this at 1.10:1; NYT-style grey measures
+     * old dark palette failed this at 1.10:1; source-style grey measures
      * 2.98:1 (dark) and 2.89:1 (light).
      */
     @Test
@@ -84,15 +84,15 @@ class WordleColoursTest {
     /**
      * The white letter on a ruled-out (absent) key must stay legible.
      *
-     * Dark: NYT grey #3A3A3C with white clears WCAG AA normal text (measured
+     * Dark: source grey #3A3A3C with white clears WCAG AA normal text (measured
      * 11.35:1, floor 4.5:1).
      *
-     * Light: the palette keeps NYT-verbatim #787C7E (D51: light values
+     * Light: the palette keeps verbatim from the source #787C7E (D51: light values
      * unchanged), and white on it measures 4.21:1 — just under WCAG AA's
-     * 4.5:1 for normal text. That is accepted deliberately as NYT parity:
-     * NYT ships the same white glyph on the same grey #787C7E. The 4.2:1
+     * 4.5:1 for normal text. That is accepted deliberately as source parity:
+     * The source ships the same white glyph on the same grey #787C7E. The 4.2:1
      * floor is NOT a compliance claim — its job is to catch regressions
-     * below NYT's own legibility.
+     * below the source's own legibility.
      */
     @Test
     fun `the white letter on a ruled-out key is readable in both themes`() {
@@ -100,12 +100,12 @@ class WordleColoursTest {
         val light = WordleColours.palette(isDark = false)
         val dark = WordleColours.palette(isDark = true)
         assertRatioAtLeast(4.5, white, dark.absent, "white on dark ruled-out key")
-        assertRatioAtLeast(4.2, white, light.absent, "white on light ruled-out key (NYT parity)")
+        assertRatioAtLeast(4.2, white, light.absent, "white on light ruled-out key (source parity)")
     }
 
     /**
      * Replaces the old "absent != #3A3A3C" equality test (which encoded the
-     * navy-cast decision D51 reverses). D51 adopts NYT's #3A3A3C, so the guard
+     * navy-cast decision D51 reverses). D51 adopts the source's #3A3A3C, so the guard
      * against collapsing tiles into the app's #1A1C1E dark surface becomes a
      * ratio floor: measured 1.51:1, floor 1.4:1.
      */

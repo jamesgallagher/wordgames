@@ -90,7 +90,7 @@ async def test_games_registry_shape(api_env):
     assert data["registry_version"] == api.REGISTRY_VERSION
     games = data["games"]
     assert isinstance(games, list)
-    assert [g["key"] for g in games] == ["connections", "wordle", "trails", "sudoku"]
+    assert [g["key"] for g in games] == ["connections", "wordle", "strands", "sudoku"]
     connections = games[0]
     assert connections["key"] == "connections"
     assert connections["name"] == "Connections"
@@ -111,18 +111,18 @@ async def test_games_registry_shape(api_env):
         },
     }
     assert "day_roll_hour" in data
-    # D43: Trails serves NYT's daily Strands board; appended after Wordle
-    # and available now that the app screens ship (Trails S3 / T5).
-    trails = games[2]
-    assert trails["available"] is True
-    assert data["registry_version"] == 5
-    assert trails["endpoints"] == {
-        "puzzle": "/api/trails/{date}",
-        "hint": "/api/trails/{date}/hint",
+    # D43: the daily Strands board (app/strands/scraper.py) is appended after
+    # Wordle and available now that the app screens ship.
+    strands = games[2]
+    assert strands["available"] is True
+    assert strands["name"] == "Strands"
+    assert data["registry_version"] == 6
+    assert strands["endpoints"] == {
+        "puzzle": "/api/strands/{date}",
+        "hint": "/api/strands/{date}/hint",
     }
     # Sudoku is appended and available now that the app screens ship
-    # (cards A1–A4; the Trails S3/T5 pattern) — REGISTRY_VERSION stays 5
-    # because the flip changes no shape (see api.REGISTRY_VERSION).
+    # (cards A1–A4; the Strands pattern).
     sudoku = games[3]
     assert sudoku == {
         "key": "sudoku",
@@ -144,7 +144,7 @@ async def test_puzzle_today_returns_fixture_puzzle(api_env):
     assert response.status_code == 200
     data = response.json()
     assert data["date"] == "2026-12-09"
-    assert data["nyt_id"] == 1399
+    assert data["source_id"] == 1399
     assert data["editor"] == "Sam"
     categories = data["categories"]
     assert [c["colour_index"] for c in categories] == [0, 1, 2, 3]
@@ -187,7 +187,7 @@ async def test_hint_returns_four_words_at_colour_indices(api_env):
     assert response.status_code == 200
     data = response.json()
     assert data["date"] == "2026-12-09"
-    # NYT's exact words (D11) mapped to colour indices 0=Yellow…3=Purple (D5).
+    # The source's exact words (D11) mapped to colour indices 0=Yellow…3=Purple (D5).
     assert data["hints"] == [
         {"colour_index": 0, "word": "GLANCE"},
         {"colour_index": 1, "word": "REGULATOR"},
@@ -228,7 +228,7 @@ async def _seed_wordle(
     print_date: str = "2026-12-09",
     solution: str = "ZILCH",
     puzzle_number: int = 2001,
-    nyt_id: int = 2383,
+    source_id: int = 2383,
     editor: str = "Sam",
     hints: dict | None = None,
     artwork: bytes | None = JPEG_BYTES,
@@ -248,7 +248,7 @@ async def _seed_wordle(
                 print_date=print_date,
                 solution=solution,
                 puzzle_number=puzzle_number,
-                nyt_id=nyt_id,
+                source_id=source_id,
                 editor=editor,
                 hints_json=json.dumps(hints if hints is not None else WORDLE_HINTS),
                 artwork_path=artwork_path or "",
@@ -269,7 +269,7 @@ async def test_wordle_today_returns_seeded_puzzle(api_env):
         "puzzle_number": 2001,
         "editor": "Sam",
         "solution": "ZILCH",
-        "nyt_id": 2383,
+        "source_id": 2383,
     }
 
 
@@ -388,12 +388,12 @@ async def test_wordle_submit_is_isolated_from_connections(api_env):
     assert con_explicit["entries"] == []
 
 
-async def test_trails_submit_is_isolated_from_connections(api_env):
-    """S3: ``trails`` is a known game key — a finished Trails result is
+async def test_strands_submit_is_isolated_from_connections(api_env):
+    """S3: ``strands`` is a known game key — a finished Strands result is
     accepted (not 422) and lands on its own board (D35/D40)."""
     response = await api_env.client.post(
         "/api/leaderboard/2026-12-09",
-        json=_result(player=SAM, name="Sam", stars=2, seconds=90, game="trails"),
+        json=_result(player=SAM, name="Sam", stars=2, seconds=90, game="strands"),
     )
     assert response.status_code == 200
     [entry] = response.json()["entries"]
@@ -404,8 +404,10 @@ async def test_trails_submit_is_isolated_from_connections(api_env):
         90,
     )
 
-    trails_board = (await api_env.client.get("/api/leaderboard/today?game=trails")).json()
-    assert [e["name"] for e in trails_board["entries"]] == ["Sam"]
+    strands_board = (
+        await api_env.client.get("/api/leaderboard/today?game=strands")
+    ).json()
+    assert [e["name"] for e in strands_board["entries"]] == ["Sam"]
     # Connections and wordle boards stay empty.
     con = (await api_env.client.get("/api/leaderboard/today")).json()
     assert con["entries"] == []
@@ -433,17 +435,18 @@ async def test_first_result_stands_per_date_and_game(api_env):
 
 
 async def test_invalid_game_is_422(api_env):
+    # An unknown game key (the registry has connections/wordle/strands/sudoku).
     response = await api_env.client.post(
-        "/api/leaderboard/2026-12-09", json=_result(game="strands")
+        "/api/leaderboard/2026-12-09", json=_result(game="not-a-game")
     )
     assert response.status_code == 422
     # Unknown game on a CLOSED date is still a 422 — game validation precedes
     # the day-closed 409 (review cycle 2, finding 1).
     response = await api_env.client.post(
-        "/api/leaderboard/2026-12-08", json=_result(game="strands")
+        "/api/leaderboard/2026-12-08", json=_result(game="not-a-game")
     )
     assert response.status_code == 422
-    response = await api_env.client.get("/api/leaderboard/today?game=strands")
+    response = await api_env.client.get("/api/leaderboard/today?game=not-a-game")
     assert response.status_code == 422
     # Empty string is present-but-unknown, not absent.
     response = await api_env.client.get("/api/leaderboard/today?game=")
@@ -635,7 +638,7 @@ async def test_release_file_served(api_env):
     assert response.headers["content-type"].startswith("application/vnd.android")
     assert response.content == b"fake-apk-bytes"
 
-    # Anything but the published APK → 404, even a file sitting in the dir.
+    # Any file but the published APK → 404, even one sitting in the dir.
     (api_env.releases_dir / "other.apk").write_bytes(b"other")
     for name in ("nope.apk", "other.apk", releases.MANIFEST_NAME):
         response = await api_env.client.get(f"/releases/{name}")

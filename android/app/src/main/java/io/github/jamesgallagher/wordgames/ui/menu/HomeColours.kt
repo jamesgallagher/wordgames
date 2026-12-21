@@ -2,7 +2,7 @@ package io.github.jamesgallagher.wordgames.ui.menu
 
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
-import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_STRANDS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 
 /**
@@ -63,7 +63,7 @@ object HomeColours {
         !available -> comingSoon
         gameKey == GAME_KEY_CONNECTIONS -> sunshine
         gameKey == GAME_KEY_WORDLE -> lime
-        gameKey == GAME_KEY_TRAILS -> sky
+        gameKey == GAME_KEY_STRANDS -> sky
         gameKey == GAME_KEY_SUDOKU -> violet
         else -> futureGames[gameKey.hashCode().mod(futureGames.size)]
     }

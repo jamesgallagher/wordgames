@@ -5,8 +5,8 @@ import io.github.jamesgallagher.wordgames.data.remote.dto.GamesResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.HintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.PuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.SudokuResponse
-import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsHintResponse
-import io.github.jamesgallagher.wordgames.data.remote.dto.TrailsPuzzleResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.StrandsHintResponse
+import io.github.jamesgallagher.wordgames.data.remote.dto.StrandsPuzzleResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.VersionResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordleHintResponse
 import io.github.jamesgallagher.wordgames.data.remote.dto.WordlePuzzleResponse
@@ -37,7 +37,7 @@ object TestFixtures {
     fun puzzle(): PuzzleResponse =
         WordGamesJson.json.decodeFromString(json("puzzle-2026-12-09.json"))
 
-    /** Puzzle payload with nyt_id/editor/categories missing. */
+    /** Puzzle payload with source_id/editor/categories missing. */
     fun puzzleMinimal(): PuzzleResponse =
         WordGamesJson.json.decodeFromString(json("puzzle-minimal.json"))
 
@@ -49,7 +49,7 @@ object TestFixtures {
     fun hintRaw(): String = json("hint-2026-12-09.json")
 
     /** Wordle puzzle payload (W1b server shape: date, puzzle_number, editor,
-     *  solution, nyt_id). */
+     *  solution, source_id). */
     fun wordle(): WordlePuzzleResponse =
         WordGamesJson.json.decodeFromString(json("wordle-2026-12-09.json"))
 
@@ -63,35 +63,35 @@ object TestFixtures {
     /** Raw Wordle hint JSON text, for cache round-trip assertions. */
     fun wordleHintRaw(): String = json("wordle-hint-2026-12-09.json")
 
-    /** Trails puzzle payload (T1d server shape: date, number, clue, rows,
+    /** Strands puzzle payload (T1d server shape: date, number, clue, rows,
      *  crossing/themes with cell paths, valid_words, author). */
-    fun trails(): TrailsPuzzleResponse =
-        WordGamesJson.json.decodeFromString(json("trails-2026-12-09.json"))
+    fun strands(): StrandsPuzzleResponse =
+        WordGamesJson.json.decodeFromString(json("strands-2026-12-09.json"))
 
-    /** Raw Trails puzzle JSON text, for cache round-trip assertions. */
-    fun trailsRaw(): String = json("trails-2026-12-09.json")
+    /** Raw Strands puzzle JSON text, for cache round-trip assertions. */
+    fun strandsRaw(): String = json("strands-2026-12-09.json")
 
     /**
-     * Trails hint payload for a **scraped NYT day** (T5 / D43): the four
+     * Strands hint payload for a **scraped source day** (T5 / D43): the four
      * derived rows gentle → strong (word count, word lengths, first letters,
      * crossing word) and a non-null `image_url` advertising the Sidekick
-     * artwork. Compare [trailsHint] — a generated fallback day with a "The
+     * artwork. Compare [strandsHint] — a generated fallback day with a "The
      * theme" row and no artwork.
      */
-    fun trailsHintNyt(): TrailsHintResponse =
-        WordGamesJson.json.decodeFromString(json("trails-hint-nyt-2026-12-09.json"))
+    fun strandsHintScraped(): StrandsHintResponse =
+        WordGamesJson.json.decodeFromString(json("strands-hint-scraped-2026-12-09.json"))
 
-    /** Trails hint payload: the four lightbulb rows + (null) artwork URL. */
-    fun trailsHint(): TrailsHintResponse =
-        WordGamesJson.json.decodeFromString(json("trails-hint-2026-12-09.json"))
+    /** Strands hint payload: the four lightbulb rows + (null) artwork URL. */
+    fun strandsHint(): StrandsHintResponse =
+        WordGamesJson.json.decodeFromString(json("strands-hint-2026-12-09.json"))
 
-    /** Raw Trails hint JSON text, for cache round-trip assertions. */
-    fun trailsHintRaw(): String = json("trails-hint-2026-12-09.json")
+    /** Raw Strands hint JSON text, for cache round-trip assertions. */
+    fun strandsHintRaw(): String = json("strands-hint-2026-12-09.json")
 
     /**
      * Sudoku day payload (S1 server shape, plan §4.3: date,
      * difficulty_options, one puzzle per difficulty with givens/solution/
-     * hints/nyt_id/version, day_roll_hour). The puzzle data is a deterministic
+     * hints/source_id/version, day_roll_hour). The puzzle data is a deterministic
      * valid Sudoku generated for the fixtures — public content only.
      */
     fun sudoku(): SudokuResponse =

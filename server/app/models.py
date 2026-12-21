@@ -19,7 +19,7 @@ class Puzzle(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     print_date: Mapped[str] = mapped_column(String(10), unique=True)  # YYYY-MM-DD (Melbourne)
-    nyt_id: Mapped[int] = mapped_column(Integer)  # NYT puzzle id
+    source_id: Mapped[int] = mapped_column(Integer)  # source puzzle id
     editor: Mapped[str] = mapped_column(String(100))
     raw_json: Mapped[str] = mapped_column(Text)  # full recorded puzzle JSON
     created_at: Mapped[datetime] = mapped_column(default=_utcnow)
@@ -69,7 +69,7 @@ class HintWord(Base):
     category_id: Mapped[int] = mapped_column(
         ForeignKey("categories.id"), unique=True, index=True
     )
-    word: Mapped[str] = mapped_column(String(50))  # NYT's exact hint word (D11)
+    word: Mapped[str] = mapped_column(String(50))  # the source's exact hint word (D11)
 
     category: Mapped["Category"] = relationship(back_populates="hint_word")
 
@@ -213,7 +213,7 @@ class WordlePuzzle(Base):
     print_date: Mapped[str] = mapped_column(String(10), unique=True)  # YYYY-MM-DD (Melbourne)
     solution: Mapped[str] = mapped_column(String(5))  # UPPERCASE
     puzzle_number: Mapped[int] = mapped_column(Integer)  # svc ``days_since_launch``
-    nyt_id: Mapped[int] = mapped_column(Integer)  # svc ``id``
+    source_id: Mapped[int] = mapped_column(Integer)  # svc ``id``
     editor: Mapped[str] = mapped_column(String(100))
     hints_json: Mapped[str] = mapped_column(Text)  # JSON (shape in docstring above)
     artwork_path: Mapped[str] = mapped_column(String(500))
@@ -227,16 +227,16 @@ class WordlePuzzle(Base):
 # D32 keep an unused ``releases`` table; nothing reads it.
 
 
-class TrailsTheme(Base):
-    """One Trails theme bank entry (D42; plan §5.1).
+class StrandsTheme(Base):
+    """One Strands theme bank entry (D42; plan §5.1).
 
-    ``source`` is ``"seed"`` for the shipped bank (``app/trails/data/
+    ``source`` is ``"seed"`` for the shipped bank (``app/strands/data/
     themes.json``) or ``"family"`` for themes written on the admin page —
     family themes live only here, never in the repository. ``status`` is
     ``draft``, ``ready`` or ``retired``; only ready themes are scheduled.
     """
 
-    __tablename__ = "trails_themes"
+    __tablename__ = "strands_themes"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     slug: Mapped[str] = mapped_column(String(60), unique=True)
@@ -251,21 +251,22 @@ class TrailsTheme(Base):
     created_at: Mapped[datetime] = mapped_column(default=_utcnow)
 
 
-class TrailsPuzzle(Base):
-    """One day's Trails board (D42; plan §4; D43 — NYT Strands days).
+class StrandsPuzzle(Base):
+    """One day's Strands board (D42; plan §4; D43 — scraped source days).
 
     ``board_json`` is the board payload (clue, rows, crossing, themes,
     valid_words, author) and ``hints_json`` the four lightbulb rows. A puzzle
     is frozen once ``served_at`` is set: it is never regenerated.
 
-    ``source`` is ``generated`` (our own theme bank) or ``nyt`` (scraped
-    Strands JSON, D43). NYT rows carry sentinels for the generator columns
-    (``theme_slug="nyt"``, ``seed=<date>``, ``generator_version=0``) and
-    store the Sidekick artwork best-effort (``artwork_path``/
-    ``artwork_rendition`` nullable; credits are never stored — D43 privacy).
+    ``source`` is ``generated`` (our own theme bank) or ``scraped`` (the
+    daily source board, D43). Scraped rows carry sentinels for the generator
+    columns (``theme_slug="scraped"``, ``seed=<date>``,
+    ``generator_version=0``) and store the Sidekick artwork best-effort
+    (``artwork_path``/``artwork_rendition`` nullable; credits are never
+    stored — D43 privacy).
     """
 
-    __tablename__ = "trails_puzzles"
+    __tablename__ = "strands_puzzles"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     puzzle_date: Mapped[str] = mapped_column(String(10), unique=True)  # YYYY-MM-DD
@@ -289,12 +290,12 @@ class SudokuPuzzle(Base):
 
     One row per **(Melbourne puzzle_date, difficulty)** — a day ships easy,
     medium and hard together (research/sudoku-plan.md §1). ``puzzle_date``
-    is OUR canonical day D; ``nyt_print_date`` is NYT's print date on the
-    recorded page (D−1 at the 03:00 scrape, D for a daytime manual run —
-    plan §2). ``givens_json``/``solution_json`` are the 81-int grids
-    (0 = blank); ``hints_json`` is NYT's ordered blank-cell reveal order,
-    stored so the in-app hint reveals cells in NYT's exact order (the
-    D11 parallel). There is no artwork for Sudoku (plan §1).
+    is OUR canonical day D; ``source_print_date`` is the source's print date
+    on the recorded page (D−1 at the 03:00 scrape, D for a daytime manual
+    run — plan §2). ``givens_json``/``solution_json`` are the 81-int grids
+    (0 = blank); ``hints_json`` is the source's ordered blank-cell reveal
+    order, stored so the in-app hint reveals cells in the source's exact
+    order (the D11 parallel). There is no artwork for Sudoku (plan §1).
     """
 
     __tablename__ = "sudoku_puzzles"
@@ -303,10 +304,10 @@ class SudokuPuzzle(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     puzzle_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD (Melbourne day D)
     difficulty: Mapped[str] = mapped_column(String(10))  # easy | medium | hard
-    nyt_print_date: Mapped[str] = mapped_column(String(10))  # NYT print_date (D−1 at scrape time)
-    nyt_id: Mapped[int] = mapped_column(Integer)  # NYT puzzle_id
-    version: Mapped[int] = mapped_column(Integer)  # NYT correction version
+    source_print_date: Mapped[str] = mapped_column(String(10))  # the source's print date (D−1 at scrape time)
+    source_id: Mapped[int] = mapped_column(Integer)  # source puzzle id
+    version: Mapped[int] = mapped_column(Integer)  # source correction version
     givens_json: Mapped[str] = mapped_column(Text)  # puzzle[81], 0 = blank
     solution_json: Mapped[str] = mapped_column(Text)  # solution[81], validated 1–9
-    hints_json: Mapped[str] = mapped_column(Text)  # NYT's ordered blank-cell reveal order
+    hints_json: Mapped[str] = mapped_column(Text)  # the source's ordered blank-cell reveal order
     created_at: Mapped[datetime] = mapped_column(default=_utcnow)

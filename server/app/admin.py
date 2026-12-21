@@ -108,7 +108,7 @@ def _safe_release_filename(name: str) -> str | None:
     """Sanitise an uploaded APK filename: bare basename, ``.apk`` only.
 
     Rejects traversal (``..``), path separators (``/``, ``\\``), absolute
-    paths and anything not ending in ``.apk``. Returns ``None`` when the
+    paths and any name not ending in ``.apk``. Returns ``None`` when the
     name is unsafe, otherwise the stripped name.
 
     Note: ``python-multipart`` already reduces Windows *drive-letter* paths
@@ -214,7 +214,7 @@ def _page(title: str, body: str, *, nav: bool = True) -> str:
     nav_html = (
         '<nav><a href="/admin">Dashboard</a> · '
         '<a href="/admin/puzzles">Puzzles</a> · '
-        '<a href="/admin/trails">Trails</a> · '
+        '<a href="/admin/strands">Strands</a> · '
         '<a href="/admin/releases">Releases</a></nav>'
         if nav
         else ""
@@ -340,10 +340,10 @@ creates the admin account; afterwards only that address can sign in.</p>
         state = request.app.state
         async with state.session_factory() as session:
             # W1b/S2 review N2: the latest run PER GAME for EVERY game in the
-            # daily job (``jobs.GAMES`` — connections, wordle, trails, sudoku),
+            # daily job (``jobs.GAMES`` — connections, wordle, strands, sudoku),
             # not just the single latest row and not a hardcoded pair. The
             # manual trigger's "see the latest run below" banner must be able
-            # to show a trails-only failure as a trails row.
+            # to show a strands-only failure as a strands row.
             runs: dict[str, models.ScrapeRun | None] = {}
             for game, _ in jobs.GAMES:
                 runs[game] = (
@@ -435,7 +435,7 @@ creates the admin account; afterwards only that address can sign in.</p>
                     _kv_table(
                         [
                             ("Date", puzzle.print_date),
-                            ("NYT id", str(puzzle.nyt_id)),
+                            ("Source id", str(puzzle.source_id)),
                             ("Categories", str(category_count)),
                         ]
                     )
@@ -532,7 +532,7 @@ creates the admin account; afterwards only that address can sign in.</p>
 
         # Runs through the *injected* client factory (create_app seam), reuses
         # the Stage A3 job so every game in ``jobs.GAMES`` is scraped (W1b,
-        # S2: trails; S1: sudoku included), the per-game ScrapeRun rows +
+        # S2: strands; S1: sudoku included), the per-game ScrapeRun rows +
         # failure alerts (D8) behave exactly like the scheduled run.
         client = state.client_factory()
         try:
@@ -599,14 +599,14 @@ creates the admin account; afterwards only that address can sign in.</p>
                     "<tr>"
                     f'<td><a href="/admin/puzzles/{html.escape(p.print_date)}">'
                     f"{html.escape(p.print_date)}</a></td>"
-                    f"<td>{html.escape(str(p.nyt_id))}</td>"
+                    f"<td>{html.escape(str(p.source_id))}</td>"
                     f"<td>{counts.get(p.id, 0)}</td>"
                     "</tr>"
                     for p in puzzles
                 )
                 body = (
                     "<h2>Connections</h2>"
-                    '<table class="list"><thead><tr><th>Date</th><th>NYT id</th>'
+                    '<table class="list"><thead><tr><th>Date</th><th>Source id</th>'
                     "<th>Categories</th></tr></thead>"
                     f"<tbody>{rows}</tbody></table>"
                 )
@@ -670,7 +670,7 @@ creates the admin account; afterwards only that address can sign in.</p>
 
         body: list[str] = [
             "<h2>"
-            f"{html.escape(puzzle.print_date)} — NYT id {html.escape(str(puzzle.nyt_id))}"
+            f"{html.escape(puzzle.print_date)} — source id {html.escape(str(puzzle.source_id))}"
             f" — editor {html.escape(puzzle.editor)}</h2>"
         ]
         for category in categories:

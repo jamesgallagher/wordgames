@@ -17,7 +17,7 @@ package io.github.jamesgallagher.wordgames.domain.game
  * - Board controls: enter digit, erase, undo, **reset puzzle** (clears entered
  *   digits only — free, never costs a star, NOT part of the hints menu).
  * - Hints/reveals menu (opening costs 1★ once): hint (reveal the next blank in
- *   NYT's `hints` order), check cell, check puzzle, reveal cell, reveal puzzle
+ *   the source's `hints` order), check cell, check puzzle, reveal cell, reveal puzzle
  *   (give up). After the menu is opened once, hint/check/reveal-cell are free.
  * - Stars (plan §0): a solved game earns
  *   `max(1, time_band(elapsed) − 1 if hints_menu_opened)`; unsolved / gave-up
@@ -46,7 +46,7 @@ data class SudokuPuzzle(
     val givens: List<Int>,
     /** 81 digits — the unique solution; givens equal the solution at their cells. */
     val solution: List<Int>,
-    /** NYT's reveal order: an ordered permutation of every blank cell index (plan §1). */
+    /** the source's reveal order: an ordered permutation of every blank cell index (plan §1). */
     val hints: List<Int>,
 )
 
@@ -106,7 +106,7 @@ data class SudokuGameState(
 /**
  * The engine. Holds the current [state]; every action replaces it. Actions
  * after the game ends are ignored (the board freezes), mirroring
- * [WordleGame] / [TrailsGame].
+ * [WordleGame] / [StrandsGame].
  *
  * The hints/reveals menu actions ([hint], [checkCell], [checkPuzzle],
  * [revealCell]) are refused until [openHintsMenu] has been called: the menu
@@ -207,7 +207,7 @@ class SudokuGame(
      * The player opened the hints/reveals menu. The first open during play
      * costs one star ([SudokuGameState.stars] charges it via
      * [SudokuGame.starsFor]); later opens, and any open after the game ends,
-     * are free — exactly like [WordleGame.useHint] / [TrailsGame.openBulb].
+     * are free — exactly like [WordleGame.useHint] / [StrandsGame.openBulb].
      *
      * @return true when this call spent the star.
      */
@@ -218,7 +218,7 @@ class SudokuGame(
     }
 
     /**
-     * Hint: reveal the next blank in NYT's `hints` order — the first hint cell
+     * Hint: reveal the next blank in the source's `hints` order — the first hint cell
      * that is not revealed and does not already hold its solution digit (a
      * wrong or empty entry is overwritten with the solution; an already-correct
      * entry is skipped). Free once the menu is open.

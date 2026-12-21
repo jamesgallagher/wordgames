@@ -135,8 +135,8 @@ GAMES_JSON = json.dumps(
              "endpoints": {"puzzle": "/api/puzzle/{date}"}},
             {"key": "wordle", "name": "Wordle",
              "endpoints": {"puzzle": "/api/wordle/{date}"}},
-            {"key": "trails", "name": "Trails",
-             "endpoints": {"puzzle": "/api/trails/{date}"}},
+            {"key": "strands", "name": "Strands",
+             "endpoints": {"puzzle": "/api/strands/{date}"}},
         ],
         "day_roll_hour": 3,
     }
@@ -797,7 +797,7 @@ def test_verify_ok(bash, stub_bin, tmp_path, stub_server):
     assert games == {
         "connections": "/api/puzzle/today",
         "wordle": "/api/wordle/today",
-        "trails": "/api/trails/today",
+        "strands": "/api/strands/today",
     }
 
 
@@ -906,7 +906,7 @@ def test_scrape_all_propagates_output_and_exit(bash, stub_bin, tmp_path):
     result = _run(
         bash, stub_bin, "scrape-all", app_dir=app_dir, log_path=log,
         env_overrides={
-            "DOCKER_EXEC_OUTPUT": "connections: succeeded\nwordle: succeeded\ntrails: succeeded",
+            "DOCKER_EXEC_OUTPUT": "connections: succeeded\nwordle: succeeded\nstrands: succeeded",
             "DOCKER_EXEC_EXIT": "1",
         },
     )
@@ -918,4 +918,4 @@ def test_scrape_all_propagates_output_and_exit(bash, stub_bin, tmp_path):
     # the CLI's exit code and output are propagated, not swallowed
     assert result.returncode == 1
     assert "connections: succeeded" in result.stdout
-    assert "trails: succeeded" in result.stdout
+    assert "strands: succeeded" in result.stdout

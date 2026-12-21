@@ -1,20 +1,20 @@
-"""Daily-job retry/backoff/alert tests (Stage A3; W1b: both games; S2: trails).
+"""Daily-job retry/backoff/alert tests (Stage A3; W1b: both games; S2: strands).
 
 The "fake scraper" is the HTTP boundary: an ``httpx.MockTransport`` that
 serves the recorded Stage A2 Connections fixtures AND the recorded Wordle
 fixtures (svc JSON + Wordle Review) AND the recorded Strands fixtures (svc
 JSON + Sidekick article) AND the recorded Sudoku page (S1) — so the *real*
 ``scraper.scrape_date``, ``wordle.scrape_wordle_date``,
-``strands.scrape_strands_date`` and ``sudoku.scrape_sudoku_date`` run against
+``strands_scraper.scrape_strands_date`` and ``sudoku.scrape_sudoku_date`` run against
 the *real* temp SQLite from conftest. Sleep and the mail sender are injected
 seams; nothing of ours is mocked (AGENTS.md test rules). No live network.
 
-``run_daily_scrape`` scrapes ALL FOUR games (Connections, Wordle, Trails,
+``run_daily_scrape`` scrapes ALL FOUR games (Connections, Wordle, Strands,
 S1: Sudoku) for one Melbourne date and returns a per-game summary dict
-``{"connections": ..., "wordle": ..., "trails": ..., "sudoku": ...}`` with a
-``ScrapeRun`` row per game. S2 (D43 §6): on trails final failure the day is
+``{"connections": ..., "wordle": ..., "strands": ..., "sudoku": ...}`` with a
+``ScrapeRun`` row per game. S2 (D43 §6): on strands final failure the day is
 generated from the theme bank (fallback) and the outcome folds into the ONE
-trails alert. Sudoku has NO fallback — its final failure is its single alert.
+strands alert. Sudoku has NO fallback — its final failure is its single alert.
 """
 
 import json
@@ -25,9 +25,10 @@ import httpx
 from sqlalchemy import func, select
 
 from app import http as http_module
-from app import models, scraper, strands, sudoku, wordle
+from app import models, scraper, sudoku, wordle
 from app.jobs import run_daily_scrape
-from app.trails import daily
+from app.strands import daily
+from app.strands import scraper as strands_scraper
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PUZZLE_DATE = date(2026, 12, 9)
@@ -98,8 +99,8 @@ def _recorded_routes() -> dict[str, bytes]:
         wordle.wordle_puzzle_url(PUZZLE_DATE): _wordle_payload(),
         wordle.wordle_review_url(WORDLE_REVIEW_NUMBER, PUZZLE_DATE): review_bytes,
         wordle_artwork_url: FAKE_IMAGE,
-        strands.strands_puzzle_url(PUZZLE_DATE): _strands_payload(),
-        strands.sidekick_url(strands.puzzle_number(PUZZLE_DATE), PUZZLE_DATE): sidekick_bytes,
+        strands_scraper.strands_puzzle_url(PUZZLE_DATE): _strands_payload(),
+        strands_scraper.sidekick_url(strands_scraper.puzzle_number(PUZZLE_DATE), PUZZLE_DATE): sidekick_bytes,
         # S1: the Sudoku page for the job's date (print_date repinned; the
         # page URL carries no date, so this route serves every request).
         sudoku.sudoku_page_url(): sudoku_html_for(PUZZLE_DATE.isoformat()),
@@ -110,7 +111,7 @@ def _client(
     *,
     fail_connection_attempts: int = 0,
     fail_wordle_attempts: int = 0,
-    fail_trails_attempts: int = 0,
+    fail_strands_attempts: int = 0,
     fail_sudoku_attempts: int = 0,
     strands_payload: bytes | None = None,
 ) -> tuple[httpx.AsyncClient, list[str]]:
@@ -120,13 +121,13 @@ def _client(
     Sudoku page fetch are the games' entry points."""
     routes = _recorded_routes()
     if strands_payload is not None:
-        routes[strands.strands_puzzle_url(PUZZLE_DATE)] = strands_payload
+        routes[strands_scraper.strands_puzzle_url(PUZZLE_DATE)] = strands_payload
     puzzle_url = scraper.puzzle_url(PUZZLE_DATE)
     wordle_entry_urls = {
         wordle.wordle_puzzle_url(PUZZLE_DATE),
         wordle.wordle_review_url(WORDLE_REVIEW_NUMBER, PUZZLE_DATE),
     }
-    strands_entry_url = strands.strands_puzzle_url(PUZZLE_DATE)
+    strands_entry_url = strands_scraper.strands_puzzle_url(PUZZLE_DATE)
     sudoku_entry_url = sudoku.sudoku_page_url()
     requested: list[str] = []
 
@@ -144,7 +145,7 @@ def _client(
             return httpx.Response(500, content=b"server error")
         if url in wordle_entry_urls and requested.count(url) <= fail_wordle_attempts:
             return httpx.Response(500, content=b"server error")
-        if url == strands_entry_url and requested.count(url) <= fail_trails_attempts:
+        if url == strands_entry_url and requested.count(url) <= fail_strands_attempts:
             return httpx.Response(500, content=b"server error")
         if url == sudoku_entry_url and requested.count(url) <= fail_sudoku_attempts:
             return httpx.Response(500, content=b"server error")
@@ -203,12 +204,12 @@ async def test_retry_then_success_logs_scrape_run_and_delays(session_factory, ma
         sleep=fake_sleep,
     )
 
-    # Per-game summary: all four games succeeded (Wordle/Trails/Sudoku never
+    # Per-game summary: all four games succeeded (Wordle/Strands/Sudoku never
     # needed a retry).
-    assert set(results) == {"connections", "wordle", "trails", "sudoku"}
+    assert set(results) == {"connections", "wordle", "strands", "sudoku"}
     assert results["connections"] is not None and results["connections"].date == PUZZLE_DATE
     assert results["wordle"] is not None and results["wordle"].date == PUZZLE_DATE
-    assert results["trails"] is not None
+    assert results["strands"] is not None
     assert results["sudoku"] is not None and results["sudoku"].date == PUZZLE_DATE
     # Two failed Connections attempts (sleeps 60 s, 120 s), third succeeds.
     assert recorded_delays == [60, 120]
@@ -219,7 +220,7 @@ async def test_retry_then_success_logs_scrape_run_and_delays(session_factory, ma
     assert len(runs) == 4
     connections_run = await _run_for(session_factory, "connections")
     wordle_run = await _run_for(session_factory, "wordle")
-    trails_run = await _run_for(session_factory, "trails")
+    strands_run = await _run_for(session_factory, "strands")
     sudoku_run = await _run_for(session_factory, "sudoku")
     assert connections_run.puzzle_date == "2026-12-09"
     assert connections_run.status == "success"
@@ -229,10 +230,10 @@ async def test_retry_then_success_logs_scrape_run_and_delays(session_factory, ma
     assert wordle_run.status == "success"
     assert wordle_run.attempts == 1
     assert wordle_run.error is None
-    assert trails_run.puzzle_date == "2026-12-09"
-    assert trails_run.status == "success"
-    assert trails_run.attempts == 1
-    assert trails_run.error is None
+    assert strands_run.puzzle_date == "2026-12-09"
+    assert strands_run.status == "success"
+    assert strands_run.attempts == 1
+    assert strands_run.error is None
     assert sudoku_run.puzzle_date == "2026-12-09"
     assert sudoku_run.status == "success"
     assert sudoku_run.attempts == 1
@@ -249,11 +250,11 @@ async def test_retry_then_success_logs_scrape_run_and_delays(session_factory, ma
         assert wordle_row.print_date == "2026-12-09"
         assert wordle_row.solution == "ZILCH"
         assert wordle_row.puzzle_number == WORDLE_REVIEW_NUMBER
-        trails_row = (await session.execute(select(models.TrailsPuzzle))).scalar_one()
-        assert trails_row.puzzle_date == "2026-12-09"
-        assert trails_row.source == "nyt"
-        assert trails_row.number == strands.puzzle_number(PUZZLE_DATE)
-        assert trails_row.artwork_path is not None  # Sidekick artwork downloaded
+        strands_row = (await session.execute(select(models.StrandsPuzzle))).scalar_one()
+        assert strands_row.puzzle_date == "2026-12-09"
+        assert strands_row.source == "scraped"
+        assert strands_row.number == strands_scraper.puzzle_number(PUZZLE_DATE)
+        assert strands_row.artwork_path is not None  # Sidekick artwork downloaded
         sudoku_rows = (
             await session.execute(select(models.SudokuPuzzle))
         ).scalars().all()
@@ -286,12 +287,12 @@ async def test_final_failure_logs_scrape_run_and_sends_one_alert_per_game(
         sleep=fake_sleep,
     )
 
-    # Per-game summary: Connections and Wordle failed; Trails and Sudoku
-    # succeeded (their fixture routes are served, so no trails fallback and
+    # Per-game summary: Connections and Wordle failed; Strands and Sudoku
+    # succeeded (their fixture routes are served, so no strands fallback and
     # no sudoku alert here).
     assert results["connections"] is None
     assert results["wordle"] is None
-    assert results["trails"] is not None
+    assert results["strands"] is not None
     assert results["sudoku"] is not None
     # Each game retried independently: backoff after each of the first 4
     # failures, no sleep after the last — twice (once per game).
@@ -305,13 +306,13 @@ async def test_final_failure_logs_scrape_run_and_sends_one_alert_per_game(
         assert run.attempts == 5
         assert run.error is not None and "500" in run.error
         assert run.started_at is not None and run.finished_at is not None
-    trails_run = await _run_for(session_factory, "trails")
-    assert trails_run.status == "success"
+    strands_run = await _run_for(session_factory, "strands")
+    assert strands_run.status == "success"
     sudoku_run = await _run_for(session_factory, "sudoku")
     assert sudoku_run.status == "success"
 
     # Exactly one alert PER GAME, each naming its game, to ADMIN_EMAIL.
-    # Trails and Sudoku succeeded, so their alerts (and the low-bank signal)
+    # Strands and Sudoku succeeded, so their alerts (and the low-bank signal)
     # stay silent.
     assert len(alerts.alerts) == 2
     subjects = {subject for _, subject, _ in alerts.alerts}
@@ -321,11 +322,11 @@ async def test_final_failure_logs_scrape_run_and_sends_one_alert_per_game(
         assert "2026-12-09" in subject
         assert ("connections" in subject) != ("wordle" in subject)
         assert "sudoku" not in subject
-        assert "trails" not in subject
+        assert "strands" not in subject
         assert "500" in text
 
-    # No puzzle data written by the FAILED runs (trails' scraped board is the
-    # only TrailsPuzzle row; sudoku succeeded, so its three rows stand).
+    # No puzzle data written by the FAILED runs (strands' scraped board is the
+    # only StrandsPuzzle row; sudoku succeeded, so its three rows stand).
     async with session_factory() as session:
         for model in (
             models.Puzzle, models.Category, models.Word, models.HintWord,
@@ -333,10 +334,10 @@ async def test_final_failure_logs_scrape_run_and_sends_one_alert_per_game(
         ):
             count = (await session.execute(select(func.count()).select_from(model))).scalar_one()
             assert count == 0, f"{model.__tablename__} must stay empty after failures"
-        trails_count = (
-            await session.execute(select(func.count()).select_from(models.TrailsPuzzle))
+        strands_count = (
+            await session.execute(select(func.count()).select_from(models.StrandsPuzzle))
         ).scalar_one()
-        assert trails_count == 1
+        assert strands_count == 1
         sudoku_count = (
             await session.execute(select(func.count()).select_from(models.SudokuPuzzle))
         ).scalar_one()
@@ -357,11 +358,11 @@ async def test_wordle_only_failure_alerts_for_wordle_connections_still_succeeds(
         session_factory, client, alerts, settings, date=PUZZLE_DATE, sleep=no_sleep
     )
 
-    # Connections succeeded; Wordle failed; Trails succeeded.
+    # Connections succeeded; Wordle failed; Strands succeeded.
     assert results["connections"] is not None
     assert results["connections"].date == PUZZLE_DATE
     assert results["wordle"] is None
-    assert results["trails"] is not None
+    assert results["strands"] is not None
 
     connections_run = await _run_for(session_factory, "connections")
     wordle_run = await _run_for(session_factory, "wordle")
@@ -369,13 +370,13 @@ async def test_wordle_only_failure_alerts_for_wordle_connections_still_succeeds(
     assert wordle_run.status == "failed"
     assert wordle_run.error is not None and "500" in wordle_run.error
 
-    # Exactly one alert, naming Wordle — not Connections or Trails.
+    # Exactly one alert, naming Wordle — not Connections or Strands.
     assert len(alerts.alerts) == 1
     to, subject, text = alerts.alerts[0]
     assert to == "admin@example.com"
     assert "wordle" in subject
     assert "connections" not in subject
-    assert "trails" not in subject
+    assert "strands" not in subject
     assert "2026-12-09" in subject
     assert "500" in text
 
@@ -402,20 +403,20 @@ async def test_connections_only_failure_alerts_for_connections_wordle_still_succ
     assert results["connections"] is None
     assert results["wordle"] is not None
     assert results["wordle"].date == PUZZLE_DATE
-    assert results["trails"] is not None
+    assert results["strands"] is not None
 
     connections_run = await _run_for(session_factory, "connections")
     wordle_run = await _run_for(session_factory, "wordle")
     assert connections_run.status == "failed"
     assert wordle_run.status == "success"
 
-    # Exactly one alert, naming Connections — not Wordle or Trails.
+    # Exactly one alert, naming Connections — not Wordle or Strands.
     assert len(alerts.alerts) == 1
     to, subject, text = alerts.alerts[0]
     assert to == "admin@example.com"
     assert "connections" in subject
     assert "wordle" not in subject
-    assert "trails" not in subject
+    assert "strands" not in subject
     assert "500" in text
 
     # Wordle persisted; Connections did not.
@@ -461,7 +462,7 @@ async def test_scheduled_run_wipes_older_leaderboard_days_across_games_once(
     results = await run_daily_scrape(
         session_factory, client, alerts, settings, clock=clock, sleep=no_sleep
     )
-    assert set(results) == {"connections", "wordle", "trails", "sudoku"}
+    assert set(results) == {"connections", "wordle", "strands", "sudoku"}
     assert all(result is not None for result in results.values())
 
     async with session_factory() as session:
@@ -489,30 +490,30 @@ async def test_alert_failure_does_not_raise(session_factory, make_settings, tmp_
         session_factory, client, BrokenMailer(), settings, date=PUZZLE_DATE, sleep=no_sleep
     )
     # Job completed, logged both failures, survived the broken mailer.
-    # Trails succeeded (no alert needed), so the broken mailer is only hit
+    # Strands succeeded (no alert needed), so the broken mailer is only hit
     # by the two failed games.
     assert results["connections"] is None
     assert results["wordle"] is None
-    assert results["trails"] is not None
+    assert results["strands"] is not None
 
     runs = await _scrape_runs(session_factory)
     assert len(runs) == 4
     for game in ("connections", "wordle"):
         run = await _run_for(session_factory, game)
         assert run.status == "failed"
-    assert (await _run_for(session_factory, "trails")).status == "success"
+    assert (await _run_for(session_factory, "strands")).status == "success"
     assert (await _run_for(session_factory, "sudoku")).status == "success"
 
 
-# --- S2 (D43 §6): trails fallback on final failure -------------------------------
+# --- S2 (D43 §6): strands fallback on final failure ------------------------------
 
 
 async def _add_fallback_theme(session_factory):
     """A valid family theme in the bank — the fallback generator's input
-    (same shape as the test_trails_daily bank themes)."""
+    (same shape as the test_strands_daily bank themes)."""
     async with session_factory() as session:
         session.add(
-            models.TrailsTheme(
+            models.StrandsTheme(
                 slug="family-rainy",
                 clue="Wet weather",
                 explain="Things for wet weather",
@@ -528,45 +529,45 @@ async def _add_fallback_theme(session_factory):
         await session.commit()
 
 
-async def _trails_row(session_factory):
+async def _strands_row(session_factory):
     async with session_factory() as session:
         return (
-            await session.execute(select(models.TrailsPuzzle))
+            await session.execute(select(models.StrandsPuzzle))
         ).scalar_one_or_none()
 
 
-async def test_trails_final_failure_generates_fallback_with_computed_number_and_one_alert(
+async def test_strands_final_failure_generates_fallback_with_computed_number_and_one_alert(
     session_factory, make_settings, tmp_path
 ):
-    """NYT final failure → the day is generated from the theme bank with the
-    COMPUTED NYT-style number (not max+1), the generator's own lightbulb rows
+    """Source final failure → the day is generated from the theme bank with the
+    COMPUTED launch-based number (not max+1), the generator's own lightbulb rows
     (including "The theme"), and ONE alert stating both the scrape failure and
     the fallback. No Sidekick URL is ever built for a fallback day."""
     settings = make_settings(
         images_dir=str(tmp_path / "images"), admin_email="admin@example.com"
     )
     await _add_fallback_theme(session_factory)
-    client, requested = _client(fail_trails_attempts=99)
+    client, requested = _client(fail_strands_attempts=99)
     alerts = AlertRecorder()
 
     results = await run_daily_scrape(
         session_factory, client, alerts, settings, date=PUZZLE_DATE, sleep=no_sleep
     )
 
-    # Connections + Wordle succeeded; the trails scrape failed and the day
+    # Connections + Wordle succeeded; the strands scrape failed and the day
     # came from the theme bank.
     assert results["connections"] is not None and results["wordle"] is not None
-    assert results["trails"] is None
-    run = await _run_for(session_factory, "trails")
+    assert results["strands"] is None
+    run = await _run_for(session_factory, "strands")
     assert run.status == "failed"
     assert run.attempts == 5
 
-    row = await _trails_row(session_factory)
+    row = await _strands_row(session_factory)
     assert row is not None
     assert row.puzzle_date == "2026-12-09"
     assert row.source == "generated"
-    # The computed NYT-style number, NOT max+1 (there were no prior rows).
-    assert row.number == strands.puzzle_number(PUZZLE_DATE)
+    # The computed launch-based number, NOT max+1 (there were no prior rows).
+    assert row.number == strands_scraper.puzzle_number(PUZZLE_DATE)
     assert row.theme_slug == "family-rainy"
     # The generator's own lightbulb rows, including "The theme" (research §4.2).
     labels = [h["label"] for h in json.loads(row.hints_json)]
@@ -578,7 +579,7 @@ async def test_trails_final_failure_generates_fallback_with_computed_number_and_
     assert len(alerts.alerts) == 1
     to, subject, text = alerts.alerts[0]
     assert to == "admin@example.com"
-    assert "trails" in subject and "2026-12-09" in subject
+    assert "strands" in subject and "2026-12-09" in subject
     assert "failed after 5 attempt" in text
     assert "generated fallback served for 2026-12-09" in text
 
@@ -586,7 +587,7 @@ async def test_trails_final_failure_generates_fallback_with_computed_number_and_
     assert not any("strands-sidekick" in url for url in requested)
 
 
-async def test_trails_invalid_published_data_is_not_retried_and_falls_back(
+async def test_strands_invalid_published_data_is_not_retried_and_falls_back(
     session_factory, make_settings, tmp_path
 ):
     """D55: a payload that fails validation is final at once — ONE attempt,
@@ -613,60 +614,60 @@ async def test_trails_invalid_published_data_is_not_retried_and_falls_back(
         session_factory, client, alerts, settings, date=PUZZLE_DATE, sleep=fake_sleep
     )
 
-    assert results["trails"] is None
-    run = await _run_for(session_factory, "trails")
+    assert results["strands"] is None
+    run = await _run_for(session_factory, "strands")
     assert run.status == "failed"
     assert run.attempts == 1
     assert "PermanentScrapeError" in run.error and "8 rows" in run.error
     assert recorded_delays == []  # no backoff for any game
-    assert requested.count(strands.strands_puzzle_url(PUZZLE_DATE)) == 1
+    assert requested.count(strands_scraper.strands_puzzle_url(PUZZLE_DATE)) == 1
 
-    row = await _trails_row(session_factory)
+    row = await _strands_row(session_factory)
     assert row is not None and row.source == "generated"
 
     assert len(alerts.alerts) == 1
     _, subject, text = alerts.alerts[0]
-    assert "trails" in subject
+    assert "strands" in subject
     assert "failed after 1 attempt" in text
     assert "not retried" in text
     assert "generated fallback served for 2026-12-09" in text
 
 
-async def test_trails_final_failure_fresh_db_imports_seeds_and_generates(
+async def test_strands_final_failure_fresh_db_imports_seeds_and_generates(
     session_factory, make_settings, tmp_path
 ):
     """S2 review N1: on a FRESH database the fallback imports the seed bank
     BEFORE generating (``import_seed_themes`` before ``ensure_day``), so the
     failed day still gets a generated board — the seed file ships with the
     server, so "no puzzle" must not be reported just because no import has
-    happened yet. The row keeps the computed NYT-style number, like every
+    happened yet. The row keeps the computed launch-based number, like every
     other fallback day."""
     settings = make_settings(
         images_dir=str(tmp_path / "images"), admin_email="admin@example.com"
     )
-    client, _ = _client(fail_trails_attempts=99)
+    client, _ = _client(fail_strands_attempts=99)
     alerts = AlertRecorder()
 
     results = await run_daily_scrape(
         session_factory, client, alerts, settings, date=PUZZLE_DATE, sleep=no_sleep
     )
-    assert results["trails"] is None
+    assert results["strands"] is None
     # The seed bank was imported by the fallback itself …
     async with session_factory() as session:
         theme_count = (
-            await session.execute(select(func.count()).select_from(models.TrailsTheme))
+            await session.execute(select(func.count()).select_from(models.StrandsTheme))
         ).scalar_one()
     assert theme_count == 60
     # … and the failed day got a generated fallback board from it.
-    row = await _trails_row(session_factory)
+    row = await _strands_row(session_factory)
     assert row is not None
     assert row.puzzle_date == "2026-12-09"
     assert row.source == "generated"
-    assert row.number == strands.puzzle_number(PUZZLE_DATE)
+    assert row.number == strands_scraper.puzzle_number(PUZZLE_DATE)
     async with session_factory() as session:
         theme = (
-            await session.execute(select(models.TrailsTheme).where(
-                models.TrailsTheme.slug == row.theme_slug
+            await session.execute(select(models.StrandsTheme).where(
+                models.StrandsTheme.slug == row.theme_slug
             ))
         ).scalar_one()
     assert theme.source == "seed"  # chosen from the imported seed bank
@@ -676,11 +677,11 @@ async def test_trails_final_failure_fresh_db_imports_seeds_and_generates(
     assert len(alerts.alerts) == 1
     to, subject, text = alerts.alerts[0]
     assert to == "admin@example.com"
-    assert "trails" in subject and "2026-12-09" in subject
+    assert "strands" in subject and "2026-12-09" in subject
     assert "generated fallback served for 2026-12-09" in text
 
 
-async def test_trails_final_failure_no_ready_themes_alerts_no_puzzle(
+async def test_strands_final_failure_no_ready_themes_alerts_no_puzzle(
     session_factory, make_settings, tmp_path
 ):
     """The genuinely-empty case still holds after N1: every seed slug already
@@ -694,7 +695,7 @@ async def test_trails_final_failure_no_ready_themes_alerts_no_puzzle(
     async with session_factory() as session:
         for theme in daily.load_seed_file():
             session.add(
-                models.TrailsTheme(
+                models.StrandsTheme(
                     slug=theme.id,
                     clue=theme.clue,
                     explain=theme.explain,
@@ -706,16 +707,16 @@ async def test_trails_final_failure_no_ready_themes_alerts_no_puzzle(
                 )
             )
         await session.commit()
-    client, _ = _client(fail_trails_attempts=99)
+    client, _ = _client(fail_strands_attempts=99)
     alerts = AlertRecorder()
 
     results = await run_daily_scrape(
         session_factory, client, alerts, settings, date=PUZZLE_DATE, sleep=no_sleep
     )
-    assert results["trails"] is None
+    assert results["strands"] is None
     async with session_factory() as session:
         puzzle_count = (
-            await session.execute(select(func.count()).select_from(models.TrailsPuzzle))
+            await session.execute(select(func.count()).select_from(models.StrandsPuzzle))
         ).scalar_one()
     assert puzzle_count == 0  # no board could be generated
 
@@ -723,7 +724,7 @@ async def test_trails_final_failure_no_ready_themes_alerts_no_puzzle(
     assert len(failure) == 1
     to, subject, text = failure[0]
     assert to == "admin@example.com"
-    assert "trails" in subject and "2026-12-09" in subject
+    assert "strands" in subject and "2026-12-09" in subject
     assert "no puzzle for 2026-12-09" in text
     assert "no ready themes" in text
     # The bank check also alerts: 0 fresh ready themes < LOW_BANK.
@@ -731,12 +732,12 @@ async def test_trails_final_failure_no_ready_themes_alerts_no_puzzle(
     assert len(low) == 1
 
 
-async def test_trails_fallback_does_not_overwrite_an_existing_nyt_row(
+async def test_strands_fallback_does_not_overwrite_an_existing_scraped_row(
     session_factory, make_settings, tmp_path
 ):
-    """Freeze rule (research §5): the fallback never replaces an existing NYT
-    row — a day that was scraped but not yet served keeps its NYT board when
-    a LATER scrape attempt fails. (A SERVED row never even reaches the
+    """Freeze rule (research §5): the fallback never replaces an existing scraped
+    row — a day that was scraped but not yet served keeps its scraped board
+    when a LATER scrape attempt fails. (A SERVED row never even reaches the
     fallback: ``scrape_strands_date`` short-circuits and succeeds on it —
     covered by S1's ``test_scrape_strands_date_served_row_is_frozen``.)"""
     settings = make_settings(
@@ -744,33 +745,33 @@ async def test_trails_fallback_does_not_overwrite_an_existing_nyt_row(
     )
     async with session_factory() as session:
         session.add(
-            models.TrailsPuzzle(
+            models.StrandsPuzzle(
                 puzzle_date="2026-12-09",
                 number=7,
-                theme_slug="nyt",
+                theme_slug="scraped",
                 board_json='{"frozen": true}',
                 hints_json="[]",
                 seed="2026-12-09",
                 generator_version=0,
-                source="nyt",
+                source="scraped",
             )
         )
         await session.commit()
-    client, _ = _client(fail_trails_attempts=99)
+    client, _ = _client(fail_strands_attempts=99)
     alerts = AlertRecorder()
 
     results = await run_daily_scrape(
         session_factory, client, alerts, settings, date=PUZZLE_DATE, sleep=no_sleep
     )
-    assert results["trails"] is None
+    assert results["strands"] is None
 
-    row = await _trails_row(session_factory)
-    assert row.source == "nyt"
+    row = await _strands_row(session_factory)
+    assert row.source == "scraped"
     assert row.board_json == '{"frozen": true}'
     assert row.number == 7
 
     # ONE alert: the scrape failure + "a board already exists" (no generated
-    # fallback was needed — the NYT row stands).
+    # fallback was needed — the scraped row stands).
     assert len(alerts.alerts) == 1
     assert "already exists" in alerts.alerts[0][2]
 
@@ -782,7 +783,7 @@ async def test_low_bank_alert_is_sent_once_from_the_daily_job(
     session_factory, make_settings, tmp_path
 ):
     """S2 review N4: the low-bank SEND inside ``run_daily_scrape`` is covered
-    — with fewer than ``trails_daily.LOW_BANK`` fresh ready themes the job
+    — with fewer than ``strands_daily.LOW_BANK`` fresh ready themes the job
     mails exactly ONE "fallback bank low" alert. Every game succeeds here, so
     the alert can only come from the bank check (``check_fallback_bank``)."""
     settings = make_settings(
@@ -795,7 +796,7 @@ async def test_low_bank_alert_is_sent_once_from_the_daily_job(
         fresh_slugs = {theme.id for theme in themes[:3]}
         for theme in themes:
             session.add(
-                models.TrailsTheme(
+                models.StrandsTheme(
                     slug=theme.id,
                     clue=theme.clue,
                     explain=theme.explain,

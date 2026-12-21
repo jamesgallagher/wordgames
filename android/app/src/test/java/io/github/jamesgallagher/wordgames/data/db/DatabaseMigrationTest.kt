@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -46,6 +47,7 @@ class DatabaseMigrationTest {
         private const val V2_DB_NAME = "wordgames-migration-v2v3-test.db"
         private const val V3_DB_NAME = "wordgames-migration-v3v4-test.db"
         private const val V4_DB_NAME = "wordgames-migration-v4v5-test.db"
+        private const val V5_DB_NAME = "wordgames-migration-v5v6-test.db"
 
         // Exact v1 statements from the exported schema 1.json.
         private const val V1_GAMES_SQL =
@@ -65,8 +67,13 @@ class DatabaseMigrationTest {
         private const val V3_IDENTITY_HASH = "9fe845d98de67535ed9fd658bf3e727f"
 
         // v4 identity hash from the exported schema 4.json (the schema after
-        // MIGRATION_3_4: the v3 tables + the three Trails tables).
+        // MIGRATION_3_4: the v3 tables + the three per-date tables, under
+        // their original names).
         private const val V4_IDENTITY_HASH = "cc35abe8c93d40987987478afddc1ac3"
+
+        // v5 identity hash from the exported schema 5.json (the schema after
+        // MIGRATION_4_5: the v4 tables + the two Sudoku tables).
+        private const val V5_IDENTITY_HASH = "06192aec2c326c2fdbbf2922b4013ce8"
     }
 
     @Test
@@ -101,10 +108,11 @@ class DatabaseMigrationTest {
 
             // 2. Open through the real Room stack with the production
             //    migrations — Room runs MIGRATION_1_2 then MIGRATION_2_3 then
-            //    MIGRATION_3_4 then MIGRATION_4_5 itself (the database is now
-            //    v5, so a v1 install upgrades all the way).
+            //    MIGRATION_3_4 then MIGRATION_4_5 then MIGRATION_5_6 itself
+            //    (the database is now v6, so a v1 install upgrades all the
+            //    way).
             val db = Room.databaseBuilder(context, WordGamesDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .allowMainThreadQueries()
                 .build()
 
@@ -136,9 +144,9 @@ class DatabaseMigrationTest {
                 assertEquals("""{"mistakes":2}""", db.gameStateDao().getByDate("2026-12-10")?.stateJson)
 
                 // 3c. The v3 Wordle tables exist and work through the real DAOs
-                //     (the full v1 → v2 → v3 → v4 path an upgraded install
-                //     takes; the v4 Trails tables are covered by the v3 → v4
-                //     test below).
+                //     (the full v1 → v2 → v3 → v4 → v5 → v6 path an upgraded
+                //     install takes; the per-date tables are covered by the
+                //     v3 → v4 test below).
                 db.wordlePuzzleDao().upsert(
                     WordlePuzzleEntity(
                         date = "2026-12-10",
@@ -224,9 +232,9 @@ class DatabaseMigrationTest {
 
             // 2. Open through the real Room stack with the production
             //    migrations — Room sees version 2 and runs MIGRATION_2_3 then
-            //    MIGRATION_3_4 then MIGRATION_4_5 itself.
+            //    MIGRATION_3_4 then MIGRATION_4_5 then MIGRATION_5_6 itself.
             val db = Room.databaseBuilder(context, WordGamesDatabase::class.java, V2_DB_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .allowMainThreadQueries()
                 .build()
 
@@ -292,8 +300,8 @@ class DatabaseMigrationTest {
     }
 
     /**
-     * v3 → v4 migration test (T2 — Trails app foundation), mirroring the
-     * v2 → v3 test above as deeply as practical without new dependencies
+     * v3 → v4 migration test (T2 — the third game's app foundation), mirroring
+     * the v2 → v3 test above as deeply as practical without new dependencies
      * (AGENTS.md D26: real file-based SQLite, real Room, real migration — no
      * mocks):
      *
@@ -303,15 +311,16 @@ class DatabaseMigrationTest {
      *    rows — via raw SQL.
      * 2. The database is opened through the real Room stack with the production
      *    migrations registered, so Room itself runs [MIGRATION_3_4] then
-     *    [MIGRATION_4_5] (the same objects
+     *    [MIGRATION_4_5] then [MIGRATION_5_6] (the same objects
      *    [io.github.jamesgallagher.wordgames.di.AppContainer] registers).
-     * 3. Assertions: the migration's statements are exactly the three Trails
-     *    tables; existing v3 rows survive untouched; the new tables carry the
-     *    exact generic opaque-JSON schema (date PK + JSON payload + timestamp)
-     *    and work through the real DAOs.
+     * 3. Assertions: the migration's statements are exactly the three
+     *    per-date tables under their ORIGINAL names (pinned); existing v3 rows
+     *    survive untouched; the per-date tables end up renamed to the Strands
+     *    names by the v5 → v6 step, carry the exact generic opaque-JSON schema
+     *    (date PK + JSON payload + timestamp) and work through the real DAOs.
      */
     @Test
-    fun `v3 migrates to v4 keeping rows and Trails tables`() {
+    fun `v3 migrates to v4 keeping rows and adding the per-date tables`() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val dbFile = context.getDatabasePath(V3_DB_NAME)
         dbFile.delete() // clean slate for this run
@@ -376,15 +385,17 @@ class DatabaseMigrationTest {
 
             // 2. Open through the real Room stack with the production
             //    migrations — Room sees version 3 and runs MIGRATION_3_4 then
-            //    MIGRATION_4_5 itself.
+            //    MIGRATION_4_5 then MIGRATION_5_6 itself.
             val db = Room.databaseBuilder(context, WordGamesDatabase::class.java, V3_DB_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .allowMainThreadQueries()
                 .build()
 
             runBlocking {
-                // 3a. The migration's statements are exactly the three Trails
-                //     tables (pinned so any schema drift fails the test).
+                // 3a. The migration's statements are exactly the three
+                //     per-date tables under their original names (pinned so
+                //     any schema drift fails the test — the v5 → v6 step
+                //     renames them; see the v5 → v6 test below).
                 assertEquals(
                     listOf(
                         "CREATE TABLE IF NOT EXISTS `trails_puzzles` (`date` TEXT NOT NULL, `rawJson` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`date`))",
@@ -405,14 +416,15 @@ class DatabaseMigrationTest {
                 assertEquals("""{"guesses":3}""", db.wordleGameStateDao().getByDate("2026-12-09")?.stateJson)
                 assertEquals("[0,1]", db.wordleHintRevealDao().getByDate("2026-12-09")?.revealedJson)
 
-                // 3c. The three new v4 tables carry the exact generic schema and
-                //     work through the real DAOs.
-                assertOpaqueJsonTable(db, "trails_puzzles", "rawJson", "fetchedAt")
-                assertOpaqueJsonTable(db, "trails_hints", "rawJson", "fetchedAt")
-                assertOpaqueJsonTable(db, "trails_game_states", "stateJson", "savedAt")
+                // 3c. The three per-date tables end up under the Strands names
+                //     (the v5 → v6 rename ran in the same open), carry the
+                //     exact generic schema and work through the real DAOs.
+                assertOpaqueJsonTable(db, "strands_puzzles", "rawJson", "fetchedAt")
+                assertOpaqueJsonTable(db, "strands_hints", "rawJson", "fetchedAt")
+                assertOpaqueJsonTable(db, "strands_game_states", "stateJson", "savedAt")
 
-                db.trailsPuzzleDao().upsert(
-                    TrailsPuzzleEntity(
+                db.strandsPuzzleDao().upsert(
+                    StrandsPuzzleEntity(
                         date = "2026-12-09",
                         rawJson = """{"date":"2026-12-09","number":1}""",
                         fetchedAt = 7L,
@@ -420,20 +432,20 @@ class DatabaseMigrationTest {
                 )
                 assertEquals(
                     """{"date":"2026-12-09","number":1}""",
-                    db.trailsPuzzleDao().getByDate("2026-12-09")?.rawJson,
+                    db.strandsPuzzleDao().getByDate("2026-12-09")?.rawJson,
                 )
 
-                db.trailsHintDao().upsert(
-                    TrailsHintEntity(date = "2026-12-09", rawJson = """{"date":"2026-12-09"}""", fetchedAt = 7L),
+                db.strandsHintDao().upsert(
+                    StrandsHintEntity(date = "2026-12-09", rawJson = """{"date":"2026-12-09"}""", fetchedAt = 7L),
                 )
-                assertEquals("""{"date":"2026-12-09"}""", db.trailsHintDao().getByDate("2026-12-09")?.rawJson)
+                assertEquals("""{"date":"2026-12-09"}""", db.strandsHintDao().getByDate("2026-12-09")?.rawJson)
 
-                db.trailsGameStateDao().upsert(
-                    TrailsGameStateEntity(date = "2026-12-09", stateJson = """{"found":["STORM"]}""", savedAt = 7L),
+                db.strandsGameStateDao().upsert(
+                    StrandsGameStateEntity(date = "2026-12-09", stateJson = """{"found":["STORM"]}""", savedAt = 7L),
                 )
                 assertEquals(
                     """{"found":["STORM"]}""",
-                    db.trailsGameStateDao().getByDate("2026-12-09")?.stateJson,
+                    db.strandsGameStateDao().getByDate("2026-12-09")?.stateJson,
                 )
             }
 
@@ -454,10 +466,13 @@ class DatabaseMigrationTest {
      *    [MIGRATION_3_4_STATEMENTS]), the v4 identity hash from the exported
      *    schema `4.json`, and real v4 rows — via raw SQL.
      * 2. The database is opened through the real Room stack with the production
-     *    migrations registered, so Room itself runs [MIGRATION_4_5] (the same
-     *    object [io.github.jamesgallagher.wordgames.di.AppContainer] registers).
+     *    migrations registered, so Room itself runs [MIGRATION_4_5] then
+     *    [MIGRATION_5_6] (the same objects
+     *    [io.github.jamesgallagher.wordgames.di.AppContainer] registers).
      * 3. Assertions: the migration's statements are exactly the two Sudoku
-     *    tables; existing v4 rows survive untouched; the new tables carry the
+     *    tables (with the source-id column's ORIGINAL name — pinned); existing
+     *    v4 rows survive untouched (the per-date rows end up under the Strands
+     *    names via the v5 → v6 rename); the new tables carry the
      *    (puzzleDate, difficulty) composite-key schema and work through the
      *    real DAOs.
      */
@@ -539,9 +554,10 @@ class DatabaseMigrationTest {
             }
 
             // 2. Open through the real Room stack with the production
-            //    migrations — Room sees version 4 and runs MIGRATION_4_5 itself.
+            //    migrations — Room sees version 4 and runs MIGRATION_4_5 then
+            //    MIGRATION_5_6 itself.
             val db = Room.databaseBuilder(context, WordGamesDatabase::class.java, V4_DB_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .allowMainThreadQueries()
                 .build()
 
@@ -566,15 +582,19 @@ class DatabaseMigrationTest {
                 assertNotNull(db.wordleHintDao().getByDate("2026-12-09"))
                 assertEquals("""{"guesses":3}""", db.wordleGameStateDao().getByDate("2026-12-09")?.stateJson)
                 assertEquals("[0,1]", db.wordleHintRevealDao().getByDate("2026-12-09")?.revealedJson)
-                assertNotNull(db.trailsPuzzleDao().getByDate("2026-12-09"))
-                assertNotNull(db.trailsHintDao().getByDate("2026-12-09"))
+                // The per-date rows survived the v4 → v5 step and were renamed
+                // to the Strands names by the v5 → v6 step in the same open.
+                assertNotNull(db.strandsPuzzleDao().getByDate("2026-12-09"))
+                assertNotNull(db.strandsHintDao().getByDate("2026-12-09"))
                 assertEquals(
                     """{"found":["STORM"]}""",
-                    db.trailsGameStateDao().getByDate("2026-12-09")?.stateJson,
+                    db.strandsGameStateDao().getByDate("2026-12-09")?.stateJson,
                 )
 
                 // 3c. The two new v5 tables carry the (puzzleDate, difficulty)
                 //     composite-key schema and work through the real DAOs.
+                //     The source-id column ended up renamed by the v5 → v6
+                //     step (see the v5 → v6 test below).
                 assertCompositeKeyTable(
                     db,
                     "sudoku_puzzles",
@@ -584,7 +604,7 @@ class DatabaseMigrationTest {
                         "givensJson",
                         "solutionJson",
                         "hintsJson",
-                        "nytId",
+                        "sourceId",
                         "version",
                         "fetchedAt",
                     ),
@@ -605,7 +625,7 @@ class DatabaseMigrationTest {
                             givensJson = "[1, 2]",
                             solutionJson = "[1, 2]",
                             hintsJson = "[]",
-                            nytId = 2401,
+                            sourceId = 2401,
                             version = 0,
                             fetchedAt = 7L,
                         ),
@@ -615,7 +635,7 @@ class DatabaseMigrationTest {
                 assertEquals(1, sudokuRows.size)
                 assertEquals("easy", sudokuRows.single().difficulty)
                 assertEquals("[1, 2]", sudokuRows.single().givensJson)
-                assertEquals(2401, sudokuRows.single().nytId)
+                assertEquals(2401, sudokuRows.single().sourceId)
                 assertEquals(0, sudokuRows.single().version)
                 assertEquals(1, db.sudokuPuzzleDao().countByDate("2026-12-09"))
 
@@ -639,6 +659,174 @@ class DatabaseMigrationTest {
             db.close()
         } finally {
             dbFile.delete()
+        }
+    }
+
+    /**
+     * v5 → v6 migration test (the Strands rename), mirroring the tests above
+     * as deeply as practical without new dependencies (AGENTS.md D26: real
+     * file-based SQLite, real Room, real migration — no mocks):
+     *
+     * 1. A real file-based database is seeded with the *exact* v5 schema (the
+     *    v1 tables + [MIGRATION_1_2_STATEMENTS] + [MIGRATION_2_3_STATEMENTS] +
+     *    [MIGRATION_3_4_STATEMENTS] + [MIGRATION_4_5_STATEMENTS] — the OLD
+     *    identifiers on purpose, that is what v5 looked like), the v5 identity
+     *    hash from the exported schema `5.json`, and real v5 rows — via raw
+     *    SQL.
+     * 2. The database is opened through the real Room stack with the production
+     *    migrations registered, so Room itself runs [MIGRATION_5_6] (the same
+     *    object [io.github.jamesgallagher.wordgames.di.AppContainer] registers).
+     * 3. Assertions: the migration's statements are exactly the four renames
+     *    (pinned); the three per-date tables are renamed with every row
+     *    preserved and readable through the real DAOs; the old table names are
+     *    gone; the Sudoku cache's source-id column is renamed with its row
+     *    preserved; every other shipped table survived untouched.
+     */
+    @Test
+    fun `v5 migrates to v6 renaming tables and columns with rows preserved`() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val dbFile = context.getDatabasePath(V5_DB_NAME)
+        dbFile.delete() // clean slate for this run
+
+        try {
+            // 1. Seed a real v5 database with raw SQL: the exact v5 schema
+            //    (v1 tables + MIGRATION_1_2 + MIGRATION_2_3 + MIGRATION_3_4 +
+            //    MIGRATION_4_5), the v5 identity hash, and real v5 rows —
+            //    pinned to SQLite version 5 so Room sees an upgrade to 6.
+            context.openOrCreateDatabase(V5_DB_NAME, 0, null).use { raw ->
+                raw.version = 5
+                raw.execSQL(V1_GAMES_SQL)
+                raw.execSQL(V1_PUZZLES_SQL)
+                MIGRATION_1_2_STATEMENTS.forEach { raw.execSQL(it) }
+                MIGRATION_2_3_STATEMENTS.forEach { raw.execSQL(it) }
+                MIGRATION_3_4_STATEMENTS.forEach { raw.execSQL(it) }
+                MIGRATION_4_5_STATEMENTS.forEach { raw.execSQL(it) }
+                raw.execSQL(
+                    "CREATE TABLE IF NOT EXISTS room_master_table " +
+                        "(id INTEGER PRIMARY KEY,identity_hash TEXT)",
+                )
+                raw.execSQL(
+                    "INSERT OR REPLACE INTO room_master_table (id,identity_hash) " +
+                        "VALUES(42, '$V5_IDENTITY_HASH')",
+                )
+                // Real v5 rows across every shipped table — the three per-date
+                // tables under their OLD names, and the Sudoku cache with the
+                // OLD source-id column name.
+                raw.execSQL(
+                    "INSERT INTO games (`key`,name,description,available,endpointsJson,orderIndex,fetchedAt) " +
+                        "VALUES ('connections','Connections','daily puzzle',1,'{\"puzzle\":\"/api/puzzle/today\"}',0,1000)",
+                )
+                raw.execSQL(
+                    "INSERT INTO puzzles (date,rawJson,fetchedAt) " +
+                        "VALUES ('2026-12-09','{\"date\":\"2026-12-09\"}',1000)",
+                )
+                raw.execSQL(
+                    "INSERT INTO trails_puzzles (date,rawJson,fetchedAt) " +
+                        "VALUES ('2026-12-09','{\"date\":\"2026-12-09\",\"number\":7}',1000)",
+                )
+                raw.execSQL(
+                    "INSERT INTO trails_hints (date,rawJson,fetchedAt) " +
+                        "VALUES ('2026-12-09','{\"date\":\"2026-12-09\"}',1000)",
+                )
+                raw.execSQL(
+                    "INSERT INTO trails_game_states (date,stateJson,savedAt) " +
+                        "VALUES ('2026-12-09','{\"found\":[\"STORM\",\"CLOUDS\"],\"bulbUsed\":true}',1000)",
+                )
+                raw.execSQL(
+                    "INSERT INTO sudoku_puzzles (puzzleDate,difficulty,givensJson,solutionJson,hintsJson,nytId,version,fetchedAt) " +
+                        "VALUES ('2026-12-09','easy','[1, 2]','[1, 2]','[]',2401,0,1000)",
+                )
+            }
+
+            // 2. Open through the real Room stack with the production
+            //    migrations — Room sees version 5 and runs MIGRATION_5_6
+            //    itself.
+            val db = Room.databaseBuilder(context, WordGamesDatabase::class.java, V5_DB_NAME)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .allowMainThreadQueries()
+                .build()
+
+            runBlocking {
+                // 3a. The migration's statements are exactly the four renames
+                //     (pinned so any schema drift fails the test).
+                assertEquals(
+                    listOf(
+                        "ALTER TABLE `trails_puzzles` RENAME TO `strands_puzzles`",
+                        "ALTER TABLE `trails_hints` RENAME TO `strands_hints`",
+                        "ALTER TABLE `trails_game_states` RENAME TO `strands_game_states`",
+                        "ALTER TABLE `sudoku_puzzles` RENAME COLUMN `nytId` TO `sourceId`",
+                    ),
+                    MIGRATION_5_6_STATEMENTS,
+                )
+
+                // 3b. The renamed tables carry the v5 rows, readable through
+                //     the real DAOs — a RENAME preserves every byte of data.
+                val strandsPuzzle = db.strandsPuzzleDao().getByDate("2026-12-09")
+                assertNotNull(strandsPuzzle)
+                assertEquals("""{"date":"2026-12-09","number":7}""", strandsPuzzle!!.rawJson)
+                val strandsHint = db.strandsHintDao().getByDate("2026-12-09")
+                assertNotNull(strandsHint)
+                assertEquals("""{"date":"2026-12-09"}""", strandsHint!!.rawJson)
+                val strandsState = db.strandsGameStateDao().getByDate("2026-12-09")
+                assertNotNull(strandsState)
+                assertEquals(
+                    """{"found":["STORM","CLOUDS"],"bulbUsed":true}""",
+                    strandsState!!.stateJson,
+                )
+
+                // 3c. The Sudoku cache's source-id column is renamed, its row
+                //     preserved (the composite-key shape is otherwise
+                //     unchanged).
+                assertCompositeKeyTable(
+                    db,
+                    "sudoku_puzzles",
+                    listOf(
+                        "puzzleDate",
+                        "difficulty",
+                        "givensJson",
+                        "solutionJson",
+                        "hintsJson",
+                        "sourceId",
+                        "version",
+                        "fetchedAt",
+                    ),
+                    listOf("puzzleDate", "difficulty"),
+                )
+                val sudokuRows = db.sudokuPuzzleDao().getByDate("2026-12-09")
+                assertEquals(1, sudokuRows.size)
+                assertEquals("easy", sudokuRows.single().difficulty)
+                assertEquals("[1, 2]", sudokuRows.single().givensJson)
+                assertEquals(2401, sudokuRows.single().sourceId)
+                assertEquals(0, sudokuRows.single().version)
+
+                // 3d. The old table names are gone; every other shipped table
+                //     survived untouched.
+                assertFalse(tableExists(db, "trails_puzzles"))
+                assertFalse(tableExists(db, "trails_hints"))
+                assertFalse(tableExists(db, "trails_game_states"))
+                assertEquals(1, db.gameDao().getAll().size)
+                assertNotNull(db.puzzleDao().getByDate("2026-12-09"))
+            }
+
+            db.close()
+        } finally {
+            dbFile.delete()
+        }
+    }
+
+    /**
+     * True when [table] exists in the live database schema — read through
+     * SQLite's `sqlite_master` (real DB, never mocked — D26).
+     */
+    private fun tableExists(db: WordGamesDatabase, table: String): Boolean {
+        val cursor = db.openHelper.readableDatabase.query(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            arrayOf(table),
+        )
+        try {
+            return cursor.moveToFirst()
+        } finally {
+            cursor.close()
         }
     }
 

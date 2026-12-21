@@ -4,7 +4,7 @@ Scope this project's work to the right persona and enforce the review gate.
 
 1. Route by work type:
    - Scrape pipeline, FastAPI endpoints, scheduler, auth/OTP, SQLite schema, Docker/Unraid template → `fixer` for a single scoped card; `builder-heavy` when the change spans several modules or is ambiguous.
-   - Codebase scouting, NYT endpoint/quirk research, dependency questions → `explorer`.
+   - Codebase scouting, puzzle-source endpoint/quirk research, dependency questions → `explorer`.
    - Architecture decisions, debugging, simplification passes → `oracle`.
    - Android Compose UI: game menu, board screen, hint screen, icon/layout polish → `designer`.
    - Acceptance review of any completed card → `card-reviewer`. Never review your own work.

@@ -60,9 +60,9 @@ class LeaderboardRepositoryTest {
         db.wordlePuzzleDao(),
         db.wordleHintDao(),
         db.wordleGameStateDao(),
-        db.trailsPuzzleDao(),
-        db.trailsHintDao(),
-        db.trailsGameStateDao(),
+        db.strandsPuzzleDao(),
+        db.strandsHintDao(),
+        db.strandsGameStateDao(),
         db.sudokuPuzzleDao(),
         db.sudokuGameStateDao(),
         FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
@@ -182,7 +182,7 @@ class LeaderboardRepositoryTest {
         puzzleNumber = 2001,
         editor = "Sam",
         solution = "ZILCH",
-        nytId = 2383,
+        sourceId = 2383,
     )
 
     private fun wordleGame(words: Set<String> = setOf("crimp", "chase", "slate", "audio", "round", "mount", "zilch")) =

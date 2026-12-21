@@ -69,9 +69,9 @@ class HintRepositoryTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
-            db.trailsPuzzleDao(),
-            db.trailsHintDao(),
-            db.trailsGameStateDao(),
+            db.strandsPuzzleDao(),
+            db.strandsHintDao(),
+            db.strandsGameStateDao(),
             db.sudokuPuzzleDao(),
             db.sudokuGameStateDao(),
             FileArtworkCache(context.filesDir),
@@ -255,9 +255,9 @@ class HintRepositoryTest {
         assertEquals(listOf(1), saved.solvedColourIndices)
         assertEquals(SavedOutcome.Ongoing, saved.outcome)
         // Puzzle identity (rule-6 robustness card, Part 2): the saved row
-        // carries the nytId and the structure fingerprint of the puzzle it was
+        // carries the sourceId and the structure fingerprint of the puzzle it was
         // played against, so a restore can verify it still matches.
-        assertEquals(puzzle.nytId, saved.nytId)
+        assertEquals(puzzle.sourceId, saved.sourceId)
         assertEquals(puzzleStructureChecksum(puzzle), saved.contentChecksum)
         // The row is keyed by date; a roll-over date finds nothing.
         assertNull(repository.loadSavedGame("2026-12-10"))

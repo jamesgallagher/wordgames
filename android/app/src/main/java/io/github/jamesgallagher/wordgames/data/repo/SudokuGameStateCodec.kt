@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
  * (Melbourne date, difficulty) in the `sudoku_game_state` Room table — a
  * Sudoku day carries three puzzles (plan §4.3), so each difficulty has its own
  * in-progress game. The Sudoku mirror of [SavedGameState] /
- * [SavedWordleGameState] / [SavedTrailsGameState], with the same repository
+ * [SavedWordleGameState] / [SavedStrandsGameState], with the same repository
  * discipline (the puzzle is re-fetched from the puzzle cache, so only the play
  * state is stored here).
  *
@@ -36,14 +36,14 @@ import kotlinx.serialization.Serializable
  * board (givens + solution + the reveal order; see
  * [sudokuStructureChecksum]). The restore path validates the saved identity
  * against the served puzzle with [SavedSudokuGameState.matchesPuzzle] before
- * restoring; a mismatch (NYT correction re-scraped for the same date, scraper
+ * restoring; a mismatch (source correction re-scraped for the same date, scraper
  * re-run) discards the saved state and starts a fresh game. The engine's play
- * shape ([SudokuPuzzle], A2) carries no NYT id/version, so the fingerprint is
- * the identity; the NYT id and version ride in the `sudoku_puzzles` cache rows
+ * shape ([SudokuPuzzle], A2) carries no source id/version, so the fingerprint is
+ * the identity; the source id and version ride in the `sudoku_puzzles` cache rows
  * (plan §4.2), not here. The JSON payload evolves only — the
  * `sudoku_game_state` table schema is unchanged, so no Room migration is
  * needed for payload changes; this mirrors [SavedGameState.matchesPuzzle] /
- * [SavedWordleGameState.matchesPuzzle] / [SavedTrailsGameState.matchesPuzzle]
+ * [SavedWordleGameState.matchesPuzzle] / [SavedStrandsGameState.matchesPuzzle]
  * exactly.
  */
 @Serializable
@@ -93,9 +93,9 @@ private const val FINGERPRINT_RECORD = '\u001E'
 
 /**
  * Puzzle **structure fingerprint** — everything about the Sudoku board that is
- * game-relevant, and nothing that is not: the givens, the solution and NYT's
+ * game-relevant, and nothing that is not: the givens, the solution and the source's
  * reveal order (the hint order — a re-served board with a different reveal
- * order is a different game experience, mirroring [trailsStructureChecksum]'s
+ * order is a different game experience, mirroring [strandsStructureChecksum]'s
  * themes).
  *
  * **Format** (deterministic, unambiguous by construction):
@@ -110,7 +110,7 @@ private const val FINGERPRINT_RECORD = '\u001E'
  * by the record separator.
  *
  * **Deliberately excluded**: `date` (the saved row is keyed by Melbourne date
- * already) and `difficulty` (the row is keyed by it too). The NYT id/version
+ * already) and `difficulty` (the row is keyed by it too). The source id/version
  * are not part of the fingerprint — the engine's play shape carries neither,
  * and a version bump alone never over-invalidates a board whose content is
  * unchanged (see [SavedSudokuGameState.matchesPuzzle]).
@@ -147,7 +147,7 @@ fun SudokuGameState.toSaved(nowMs: Long): SavedSudokuGameState = SavedSudokuGame
 
 /**
  * Puzzle-identity validation (mirrors [SavedGameState.matchesPuzzle] /
- * [SavedWordleGameState.matchesPuzzle] / [SavedTrailsGameState.matchesPuzzle]):
+ * [SavedWordleGameState.matchesPuzzle] / [SavedStrandsGameState.matchesPuzzle]):
  * true when [saved] was written for the same puzzle as [puzzle] and may
  * therefore be restored.
  *
@@ -157,7 +157,7 @@ fun SudokuGameState.toSaved(nowMs: Long): SavedSudokuGameState = SavedSudokuGame
  *    fresh.
  * 2. **Structure must match** — the saved [SavedSudokuGameState.puzzleChecksum]
  *    must equal [sudokuStructureChecksum] of the served puzzle. The engine's
- *    play shape carries no NYT id/version to compare (A2), so the fingerprint
+ *    play shape carries no source id/version to compare (A2), so the fingerprint
  *    is the whole identity: a corrected or re-scraped board fails it, and a
  *    re-served identical board passes.
  */

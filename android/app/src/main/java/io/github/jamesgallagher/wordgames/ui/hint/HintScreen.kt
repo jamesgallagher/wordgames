@@ -42,14 +42,14 @@ import io.github.jamesgallagher.wordgames.domain.game.GameColours
  * **no penalty and no gating**. Reveals persist per puzzle date.
  *
  * Documented UI choices:
- * - **No boilerplate paragraph** (D9 explicitly drops NYT's static
+ * - **No boilerplate paragraph** (D9 explicitly drops the source's static
  *   "Need a Hint?" explainer text).
- * - **Plain colour rows**: NYT's asymmetric labels ("Straightforward" /
+ * - **Plain colour rows**: the source's asymmetric labels ("Straightforward" /
  *   "Tricky") are NOT required by D9 — each row shows its swatch + the
  *   difficulty name from GameColours, nothing more.
  * - **Words only**: category titles are the hidden answer and are never
  *   shown here (D9 / §5b).
- * - **Null word** (NYT has not published it): the row is present; tapping
+ * - **Null word** (the source has not published it): the row is present; tapping
  *   it shows "Not published yet" (the ViewModel's documented state).
  * - **Artwork**: loaded from the local file cache with no new dependency —
  *   `BitmapFactory.decodeFile` on IO → Compose `ImageBitmap`. A missing or
@@ -192,7 +192,7 @@ private fun ReadyContent(content: HintContentUi, onRevealTap: (Int) -> Unit) {
 }
 
 /**
- * One colour row: swatch + difficulty name (plain rows — documented: NYT's
+ * One colour row: swatch + difficulty name (plain rows — documented: the source's
  * asymmetric labels are not required by D9). Tapping reveals that colour's
  * word beneath the row in ALL CAPS (§5b); a null word shows the documented
  * "Not published yet" state.

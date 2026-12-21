@@ -6,11 +6,11 @@ import io.github.jamesgallagher.wordgames.ui.theme.isAppInDarkTheme
 
 /**
  * The Sudoku board's palette, one per theme (D58), following the
- * [WordleColours] / [TrailsColours] convention: ARGB-8888 [Long]s, no Android
+ * [WordleColours] / [StrandsColours] convention: ARGB-8888 [Long]s, no Android
  * or Compose types, so the colours, their priority and their contrast are
  * pure-JVM unit-testable (AGENTS.md D26).
  *
- * The look keeps the NYT reference's warm peers and orange selection, with
+ * The look keeps the reference's warm peers and orange selection, with
  * two changes that every popular Sudoku app makes:
  * - **Your digits are a different colour from the puzzle's.** Givens (and
  *   cells the game revealed, which are just as fixed) are dark ink on a

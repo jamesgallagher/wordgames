@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
-import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_STRANDS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 import io.github.jamesgallagher.wordgames.domain.Game
 import io.github.jamesgallagher.wordgames.domain.game.GameColours
@@ -162,7 +162,7 @@ private fun GameBadge(game: Game) {
         val art: (DrawScope.() -> Unit)? = when (game.key) {
             GAME_KEY_CONNECTIONS -> { { drawConnectionsArt() } }
             GAME_KEY_WORDLE -> { { drawWordleArt() } }
-            GAME_KEY_TRAILS -> { { drawTrailsArt() } }
+            GAME_KEY_STRANDS -> { { drawStrandsArt() } }
             GAME_KEY_SUDOKU -> { { drawSudokuArt() } }
             else -> null
         }
@@ -241,7 +241,7 @@ private fun DrawScope.drawSudokuArt() {
 }
 
 /** A word traced through a letter grid. */
-private fun DrawScope.drawTrailsArt() {
+private fun DrawScope.drawStrandsArt() {
     val step = size.width / 3
     fun cell(row: Int, column: Int) = Offset((column + 0.5f) * step, (row + 0.5f) * step)
     val trail = listOf(cell(0, 0), cell(1, 1), cell(0, 2), cell(1, 2), cell(2, 1))

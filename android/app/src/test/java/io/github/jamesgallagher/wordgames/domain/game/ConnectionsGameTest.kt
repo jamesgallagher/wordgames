@@ -22,7 +22,7 @@ class ConnectionsGameTest {
     /** Mirrors `fixtures/puzzle-2026-12-09.json` (editor placeholder "Alex"). */
     private fun puzzle(): Puzzle = Puzzle(
         date = "2026-12-09",
-        nytId = 1399,
+        sourceId = 1399,
         editor = "Alex",
         categories = listOf(
             Category(
@@ -133,7 +133,7 @@ class ConnectionsGameTest {
         assertEquals(GameFeedback.OneAway, game.state.feedback)
         assertEquals(1, game.state.mistakes)
         assertEquals(GameOutcome.Ongoing, game.state.outcome)
-        // NYT parity: the selection survives a wrong guess so the player can
+        // source parity: the selection survives a wrong guess so the player can
         // tweak it (that is the whole point of "One away…").
         assertEquals(listOf(3, 6, 9, 2), game.state.selected)
     }

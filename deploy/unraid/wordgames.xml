@@ -16,7 +16,7 @@
   <Support>https://github.com/jamesgallagher/wordgames</Support>
   <Project>https://github.com/jamesgallagher/wordgames</Project>
   <Icon>https://raw.githubusercontent.com/jamesgallagher/wordgames/main/design/icon/png/unraid-512.png</Icon>
-  <Overview>Daily NYT Connections server: one FastAPI + SQLite container, scraped at 03:00 Melbourne and served to the Word Games Android app, its admin page and the /download APK page.</Overview>
+  <Overview>Daily puzzle server: one FastAPI + SQLite container, scraped at 03:00 Melbourne and served to the Word Games Android app, its admin page and the /download APK page.</Overview>
   <Category>Other:</Category>
   <WebUI>http://[IP]:[PORT:8087]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/jamesgallagher/wordgames/main/deploy/unraid/wordgames.xml</TemplateURL>
@@ -39,6 +39,7 @@
   <Config Name="JWT secret" Target="JWT_SECRET" Default="" Mode="" Description="Required. Session/JWT signing secret, at least 32 random characters; blank or missing stops the server at startup. Secret - masked in the GUI, never committed." Type="Variable" Display="always" Required="true" Mask="true"/>
   <Config Name="Scheduler enabled" Target="SCHEDULER_ENABLED" Default="" Mode="" Description="true starts the daily Melbourne scrape at SCRAPE_HOUR (D2); false or blank leaves it off (tests/CI default)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Puzzle timezone" Target="PUZZLE_TIMEZONE" Default="" Mode="" Description="Puzzle today timezone; Australia/Melbourne per repo conventions." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Puzzle source URL" Target="PUZZLE_SOURCE_URL" Default="" Mode="" Description="Base URL of the daily puzzle source (scheme + host, no path). Required for scraping; leave blank to serve cached puzzles only — an unconfigured source makes the daily scrape fail with a clear error, but the server, the cached puzzles and the admin page keep working." Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="Scrape hour" Target="SCRAPE_HOUR" Default="" Mode="" Description="Hour of the day (0-23, puzzle timezone) of the daily scrape. The puzzle day and the Family Leaderboard roll over at this hour. Blank means 3; any other value stops startup." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Scrape max attempts" Target="SCRAPE_MAX_ATTEMPTS" Default="" Mode="" Description="Retry attempts per scrape run. Optional: blank falls back to the built-in default 5; a non-integer value is refused at startup." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Scrape retry delays" Target="SCRAPE_RETRY_DELAYS" Default="" Mode="" Description="Comma-separated backoff seconds, e.g. 60,120,300,600; blank or malformed falls back to the default sequence with a warning." Type="Variable" Display="advanced" Required="false" Mask="false"/>

@@ -57,9 +57,9 @@ class WordleGameStateCodecTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
-            db.trailsPuzzleDao(),
-            db.trailsHintDao(),
-            db.trailsGameStateDao(),
+            db.strandsPuzzleDao(),
+            db.strandsHintDao(),
+            db.strandsGameStateDao(),
             db.sudokuPuzzleDao(),
             db.sudokuGameStateDao(),
             FileArtworkCache(context.filesDir),
@@ -78,7 +78,7 @@ class WordleGameStateCodecTest {
         puzzleNumber = 2001,
         editor = "Sam",
         solution = solution,
-        nytId = 2383,
+        sourceId = 2383,
     )
 
     private fun midGame() = WordleGameState(
@@ -260,7 +260,7 @@ class WordleGameStateCodecTest {
     fun `toSaved writes the puzzle identity the restore validation reads`() {
         val saved = midGame().toSaved()
         assertEquals("ZILCH", saved.solution)
-        assertEquals(2383, saved.nytId)
+        assertEquals(2383, saved.sourceId)
         assertEquals(2001, saved.puzzleNumber)
     }
 
@@ -271,7 +271,7 @@ class WordleGameStateCodecTest {
 
     @Test
     fun `a solution edit for the same date invalidates the saved row`() {
-        // The server replaces the puzzle (NYT correction/rescue, scraper re-run):
+        // The server replaces the puzzle (source correction/rescue, scraper re-run):
         // a different word → the saved state references a board that no longer
         // exists → fresh game.
         val saved = midGame().toSaved()
@@ -279,9 +279,9 @@ class WordleGameStateCodecTest {
     }
 
     @Test
-    fun `an nytId mismatch when both are present invalidates the saved row`() {
+    fun `an sourceId mismatch when both are present invalidates the saved row`() {
         val saved = midGame().toSaved()
-        assertFalse(saved.matchesPuzzle(puzzle().copy(nytId = 4242)))
+        assertFalse(saved.matchesPuzzle(puzzle().copy(sourceId = 4242)))
     }
 
     @Test
@@ -293,7 +293,7 @@ class WordleGameStateCodecTest {
     @Test
     fun `a pre-change row without identity is unverifiable — fresh game`() {
         // Exactly the payload shape SavedWordleGameState had before the W4
-        // identity change: no solution/nytId/puzzleNumber fields.
+        // identity change: no solution/sourceId/puzzleNumber fields.
         val preChange = SavedWordleGameState(
             guesses = listOf("CRIMP"),
             currentGuess = "",
@@ -305,17 +305,17 @@ class WordleGameStateCodecTest {
         )
         // The real codec decodes it with all three identity fields null.
         assertNull(preChange.solution)
-        assertNull(preChange.nytId)
+        assertNull(preChange.sourceId)
         assertNull(preChange.puzzleNumber)
         // Unverifiable identity → mismatch → the game starts fresh.
         assertFalse(preChange.matchesPuzzle(puzzle()))
     }
 
     @Test
-    fun `nytId-null puzzles fall back to the solution fingerprint`() {
-        val noId = puzzle().copy(nytId = null)
-        val saved = midGame().toSaved() // saved nytId = 2383, puzzleNumber = 2001
-        // The served puzzle carries no nytId → the id check is skipped and the
+    fun `sourceId-null puzzles fall back to the solution fingerprint`() {
+        val noId = puzzle().copy(sourceId = null)
+        val saved = midGame().toSaved() // saved sourceId = 2383, puzzleNumber = 2001
+        // The served puzzle carries no sourceId → the id check is skipped and the
         // solution decides: same word → restore.
         assertTrue(saved.matchesPuzzle(noId))
         // A different word → fresh game (the solution is the fingerprint).
@@ -323,10 +323,31 @@ class WordleGameStateCodecTest {
     }
 
     @Test
+    fun `a row saved with the pre-rename id key still restores — the tolerant codec ignores it`() {
+        // A saved row written by the OLD app carried the puzzle id under the
+        // pre-rename wire key. The payload field is renamed, and the tolerant
+        // Json config (ignoreUnknownKeys) is the mechanism — no legacy alias
+        // is kept: the old key is an unknown key on decode, so it is ignored
+        // and the id field stays null. The solution fingerprint (always
+        // written by toSaved) then decides the restore.
+        val oldRow = WordGamesJson.json.decodeFromString(
+            SavedWordleGameState.serializer(),
+            """{"guesses":["CRIMP"],"guessesUsed":1,"solution":"ZILCH","nytId":2383,"puzzleNumber":2001}""",
+        )
+        assertNull(oldRow.sourceId) // the old key was ignored, not mapped
+        assertEquals("ZILCH", oldRow.solution)
+        // Fingerprint fallback: the served puzzle carries the same solution →
+        // the saved game restores even though its old id key is gone.
+        assertTrue(oldRow.matchesPuzzle(puzzle()))
+        // A different word → fresh game (the solution is the fingerprint).
+        assertFalse(oldRow.matchesPuzzle(puzzle(solution = "CRANE")))
+    }
+
+    @Test
     fun `a payload that omits puzzleNumber does not over-invalidate`() {
         // puzzleNumber defaults to 0 ("omitted"); a saved row with a real number
         // must NOT be invalidated merely because the served payload omits it —
-        // the solution decides (mirrors the null-nytId fallback).
+        // the solution decides (mirrors the null-sourceId fallback).
         val saved = midGame().toSaved() // saved puzzleNumber = 2001
         assertTrue(saved.matchesPuzzle(puzzle().copy(puzzleNumber = 0)))
     }

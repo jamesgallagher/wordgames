@@ -209,9 +209,9 @@ class ConnectionsViewModel(
         // THIS puzzle — [SavedGameState.matchesPuzzle] validates the saved
         // structure fingerprint (colour assignment, titles, group membership,
         // word content and board positions) against the served payload on
-        // EVERY restore, and additionally requires the two nytIds to agree
+        // EVERY restore, and additionally requires the two sourceIds to agree
         // when both are present. A server-side replacement OR edit for the
-        // same date (NYT correction/rescue puzzle, scraper re-run) or a
+        // same date (source correction/rescue puzzle, scraper re-run) or a
         // pre-change row without identity → the saved state is discarded and
         // the game starts fresh.
         var restoredElapsed = 0L
@@ -367,7 +367,7 @@ class ConnectionsViewModel(
             BoardTile(position = position, content = wordAt[position].orEmpty())
         }
 
-        // Banner stacking order (documented): newest solved first — NYT puts
+        // Banner stacking order (documented): newest solved first — the source puts
         // the most recent reveal on top of the stack above the grid.
         val banners = snapshot.solved.asReversed().map { category ->
             SolvedBanner(

@@ -175,7 +175,7 @@ class NarrowLayoutTest {
 
     @Test
     fun `menu game names stay whole on one line`() {
-        for ((width, scale) in sizes) for (name in listOf("Connections", "Wordle", "Trails")) {
+        for ((width, scale) in sizes) for (name in listOf("Connections", "Wordle", "Strands")) {
             assertWholeOnOneLine(gameName(name, width, scale), "$width dp x$scale")
         }
     }

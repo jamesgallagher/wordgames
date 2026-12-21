@@ -1,26 +1,26 @@
 """Daily Sudoku scrape pipeline (card S1 — server data layer).
 
-One fetch of ``https://www.nytimes.com/puzzles/sudoku`` embeds ALL THREE
-puzzles (easy/medium/hard) in ``window.gameData = {...}`` — a JS object
-literal parsed with the D28 pattern (``json.JSONDecoder().raw_decode``,
+One fetch of the source's Sudoku page (``{PUZZLE_SOURCE_URL}/puzzles/sudoku``)
+embeds ALL THREE puzzles (easy/medium/hard) in ``window.gameData = {...}`` —
+a JS object literal parsed with the D28 pattern (``json.JSONDecoder().raw_decode``,
 trailing ``;`` tolerated, value-position ``undefined``/``NaN``/``Infinity``
 → ``null``; the literal rewriting is ``scraper._js_literals_to_json``).
 
 Each difficulty is validated (research/sudoku-plan.md §1/§4.1): ``puzzle``
 and ``solution`` are 81-int lists, ``solution`` is a valid sudoku (every
 row/col/box is 1–9), the givens equal the solution at those cells, and
-``hints`` is an ordered permutation of the blank-cell indices (NYT's
+``hints`` is an ordered permutation of the blank-cell indices (the source's
 cell-reveal order). Any violation of PUBLISHED content raises
 ``PermanentScrapeError`` (D55 — the daily job stops retrying). HTTP
 errors, a stale or missing ``print_date``, and a page that is not yet
 fully published all raise ``ScraperError`` (retryable — a later attempt
 may see the right day).
 
-Timing (plan §2): NYT publishes the next Sudoku the night before, so at
-the 03:00 Melbourne scrape the page still shows date D−1 — that puzzle is
+Timing (plan §2): the source publishes the next Sudoku the night before, so
+at the 03:00 Melbourne scrape the page still shows date D−1 — that puzzle is
 stored as OUR date D. The scraper accepts ``print_date`` ∈ {D, D−1} (the
 scheduled 03:00 run sees D−1; a daytime manual run sees D) and retries on
-anything older, so a stale page is never silently stored.
+any older date, so a stale page is never silently stored.
 
 There is NO artwork for Sudoku (plan §1) — no image download step; the
 ``images_dir`` argument exists only to match the ``jobs.GAMES`` signature.
@@ -40,13 +40,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import models
 from app.scraper import (
-    NYT_BASE,
     PermanentScrapeError,
     ScraperError,
     _js_literals_to_json,
+    source_base,
 )
 
-# The difficulties NYT ships together on the page, easiest first.
+# The difficulties the source ships together on the page, easiest first.
 DIFFICULTIES: tuple[str, ...] = ("easy", "medium", "hard")
 
 _GAME_DATA_MARKER = "window.gameData"
@@ -60,18 +60,18 @@ _GAME_DATA_MARKER = "window.gameData"
 @dataclass(frozen=True)
 class ParsedSudokuDifficulty:
     difficulty: str  # easy | medium | hard
-    nyt_id: int  # puzzle_id
-    version: int  # NYT correction version
-    nyt_print_date: str  # NYT print_date (D−1 at the 03:00 scrape)
+    source_id: int  # puzzle_id
+    version: int  # source correction version
+    source_print_date: str  # the source's print_date (D−1 at the 03:00 scrape)
     givens: tuple[int, ...]  # 81 ints, 0 = blank
     solution: tuple[int, ...]  # 81 ints, 1–9
-    hints: tuple[int, ...]  # NYT's ordered blank-cell reveal order
+    hints: tuple[int, ...]  # the source's ordered blank-cell reveal order
 
 
 @dataclass(frozen=True)
 class SudokuScrapeResult:
     date: date  # the Melbourne puzzle day D we stored the puzzles for
-    nyt_print_date: str  # NYT's print_date on the recorded page
+    source_print_date: str  # the source's print_date on the recorded page
     difficulties: tuple[ParsedSudokuDifficulty, ...]
 
 
@@ -82,7 +82,7 @@ class SudokuScrapeResult:
 
 def sudoku_page_url() -> str:
     """The single page embedding all three difficulties (plan §1)."""
-    return f"{NYT_BASE}/puzzles/sudoku"
+    return f"{source_base()}/puzzles/sudoku"
 
 
 async def fetch_sudoku_html(client: httpx.AsyncClient) -> str:
@@ -159,7 +159,7 @@ def _is_valid_sudoku(solution: list[int]) -> bool:
 def parse_difficulty(obj: object, difficulty: str) -> ParsedSudokuDifficulty:
     """Validate one difficulty's published object (plan §4.1).
 
-    Any violation of content NYT has already published raises
+    Any violation of content the source has already published raises
     ``PermanentScrapeError`` (D55): the daily job must not retry a payload
     that will come back the same.
     """
@@ -173,10 +173,10 @@ def parse_difficulty(obj: object, difficulty: str) -> ParsedSudokuDifficulty:
             f"sudoku {difficulty} has no puzzle_data object: {puzzle_data!r}"
         )
 
-    nyt_id = obj.get("puzzle_id")
-    if isinstance(nyt_id, bool) or not isinstance(nyt_id, int):
+    source_id = obj.get("puzzle_id")
+    if isinstance(source_id, bool) or not isinstance(source_id, int):
         raise PermanentScrapeError(
-            f"sudoku {difficulty} puzzle_id is not an integer: {nyt_id!r}"
+            f"sudoku {difficulty} puzzle_id is not an integer: {source_id!r}"
         )
     version = obj.get("version")
     if isinstance(version, bool) or not isinstance(version, int):
@@ -227,9 +227,9 @@ def parse_difficulty(obj: object, difficulty: str) -> ParsedSudokuDifficulty:
 
     return ParsedSudokuDifficulty(
         difficulty=difficulty,
-        nyt_id=nyt_id,
+        source_id=source_id,
         version=version,
-        nyt_print_date=print_date,
+        source_print_date=print_date,
         givens=tuple(givens),
         solution=tuple(solution),
         hints=tuple(hints),
@@ -256,11 +256,11 @@ def parse_sudoku(data: dict) -> tuple[ParsedSudokuDifficulty, ...]:
 
 
 def _allowed_print_dates(puzzle_date: date) -> tuple[str, str]:
-    """The NYT print dates a scrape for *puzzle_date* may see (plan §2).
+    """The source print dates a scrape for *puzzle_date* may see (plan §2).
 
-    At the 03:00 Melbourne scrape the page still shows D−1 (NYT releases the
-    next puzzle the night before, 10 PM/6 PM ET); a daytime manual run sees
-    D. Anything older means a stale page — retryable, never stored.
+    At the 03:00 Melbourne scrape the page still shows D−1 (the source releases
+    the next puzzle the night before, 10 PM/6 PM ET); a daytime manual run sees
+    D. Any older date means a stale page — retryable, never stored.
     """
     return (
         (puzzle_date - timedelta(days=1)).isoformat(),
@@ -288,11 +288,11 @@ async def scrape_sudoku_date(
 
     allowed = _allowed_print_dates(puzzle_date)
     for difficulty in difficulties:
-        if difficulty.nyt_print_date not in allowed:
+        if difficulty.source_print_date not in allowed:
             # Stale/not-yet-published page: retryable (ScraperError), never
             # PermanentScrapeError — a later attempt may see the right day.
             raise ScraperError(
-                f"sudoku print_date mismatch: {difficulty.nyt_print_date!r} is not "
+                f"sudoku print_date mismatch: {difficulty.source_print_date!r} is not "
                 f"one of {allowed} for puzzle date {puzzle_date.isoformat()}"
             )
 
@@ -306,8 +306,8 @@ async def scrape_sudoku_date(
             )
         ).scalar_one_or_none()
         fields = {
-            "nyt_print_date": difficulty.nyt_print_date,
-            "nyt_id": difficulty.nyt_id,
+            "source_print_date": difficulty.source_print_date,
+            "source_id": difficulty.source_id,
             "version": difficulty.version,
             "givens_json": json.dumps(list(difficulty.givens)),
             "solution_json": json.dumps(list(difficulty.solution)),
@@ -329,6 +329,6 @@ async def scrape_sudoku_date(
 
     return SudokuScrapeResult(
         date=puzzle_date,
-        nyt_print_date=difficulties[0].nyt_print_date,
+        source_print_date=difficulties[0].source_print_date,
         difficulties=difficulties,
     )

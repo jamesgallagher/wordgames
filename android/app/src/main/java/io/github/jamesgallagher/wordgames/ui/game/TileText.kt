@@ -8,7 +8,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-/** Standard tile text size as a share of the tile's width, measured from the NYT board. */
+/** Standard tile text size as a share of the tile's width, measured from the source's board. */
 internal const val TILE_FONT_SHARE = 0.17f
 
 /** Clear space on each side of a tile's text, as a share of the tile's width. */

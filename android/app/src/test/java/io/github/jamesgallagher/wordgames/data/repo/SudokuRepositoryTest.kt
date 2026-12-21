@@ -26,7 +26,7 @@ import java.time.Instant
  * Sudoku puzzle repository behaviour (A1 / D7) against a fake HTTP boundary
  * and a real in-memory Room database (AGENTS.md D26: repository, Room and the
  * codecs run for real — only HTTP and the clock are fakes). Mirrors
- * [TrailsRepositoryTest] exactly: offline-first, 404 → NotFound
+ * [StrandsRepositoryTest] exactly: offline-first, 404 → NotFound
  * (authoritative), 429/IOException → cache. Sudoku has no artwork and no
  * app-called hint endpoint (plan §1: hints are grid-based; the reveal order +
  * solutions ship in the puzzle payload), so the day's three puzzles are the
@@ -71,9 +71,9 @@ class SudokuRepositoryTest {
         db.wordlePuzzleDao(),
         db.wordleHintDao(),
         db.wordleGameStateDao(),
-        db.trailsPuzzleDao(),
-        db.trailsHintDao(),
-        db.trailsGameStateDao(),
+        db.strandsPuzzleDao(),
+        db.strandsHintDao(),
+        db.strandsGameStateDao(),
         db.sudokuPuzzleDao(),
         db.sudokuGameStateDao(),
         FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
@@ -83,7 +83,7 @@ class SudokuRepositoryTest {
     )
 
     // ------------------------------------------------------------------
-    // The day's puzzles: offline-first, mirroring the Wordle/Trails paths
+    // The day's puzzles: offline-first, mirroring the Wordle/Strands paths
     // ------------------------------------------------------------------
 
     @Test
@@ -97,7 +97,7 @@ class SudokuRepositoryTest {
         assertEquals(setOf("easy", "medium", "hard"), found.day.puzzles.keys)
 
         // The engine's play shape per difficulty (plan §4.3): 81 givens +
-        // 81 solution digits + NYT's reveal order.
+        // 81 solution digits + the source's reveal order.
         val easy = found.day.puzzles.getValue("easy")
         assertEquals(today, easy.date)
         assertEquals("easy", easy.difficulty)
@@ -115,7 +115,7 @@ class SudokuRepositoryTest {
         assertEquals(listOf("easy", "hard", "medium"), rows.map { it.difficulty })
         val easyRow = rows.first { it.difficulty == "easy" }
         assertEquals(clock.now().toEpochMilli(), easyRow.fetchedAt)
-        assertEquals(2401, easyRow.nytId)
+        assertEquals(2401, easyRow.sourceId)
         assertEquals(0, easyRow.version)
     }
 

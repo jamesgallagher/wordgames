@@ -13,7 +13,7 @@ sealed interface GameOutcome {
 /**
  * Transient feedback after a wrong submission (research §2's "One away…"
  * flash). [Miss] is recorded for completeness/testability, but the screen
- * does not flash it — a plain miss just consumes a mistake, like NYT.
+ * does not flash it — a plain miss just consumes a mistake, like the source.
  * [AlreadyGuessed]: the same four words were already submitted as a wrong
  * guess — "You've already tried that!", no mistake used.
  */
@@ -222,7 +222,7 @@ class ConnectionsGame(val puzzle: Puzzle) {
      * - **Wrong** → one mistake is consumed; if exactly three of the four
      *   words belong to a single unsolved category the feedback is
      *   [GameFeedback.OneAway], otherwise [GameFeedback.Miss]. The selection
-     *   is kept (NYT parity: the player tweaks the guess — the whole point of
+     *   is kept (source parity: the player tweaks the guess — the whole point of
      *   "One away…"), and the [MAX_MISTAKES]-th mistake loses.
      * - **Already guessed** → the same four words (any order) were already
      *   submitted as a wrong guess: [GameFeedback.AlreadyGuessed], no
@@ -296,10 +296,10 @@ class ConnectionsGame(val puzzle: Puzzle) {
     }
 
     companion object {
-        /** NYT parity: four mistakes ends the game (research §2). */
+        /** source parity: four mistakes ends the game (research §2). */
         const val MAX_MISTAKES = 4
 
-        /** NYT parity: submissions are exactly four words (research §2). */
+        /** source parity: submissions are exactly four words (research §2). */
         const val MAX_SELECTED = 4
 
         /** Stars at the start of a game; hint and wrong guesses crack them. */

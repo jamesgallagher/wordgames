@@ -62,9 +62,9 @@ class SudokuGameStateCodecTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
-            db.trailsPuzzleDao(),
-            db.trailsHintDao(),
-            db.trailsGameStateDao(),
+            db.strandsPuzzleDao(),
+            db.strandsHintDao(),
+            db.strandsGameStateDao(),
             db.sudokuPuzzleDao(),
             db.sudokuGameStateDao(),
             FileArtworkCache(context.filesDir),
@@ -357,7 +357,7 @@ class SudokuGameStateCodecTest {
 
     @Test
     fun `a corrected board for the same date invalidates the saved row`() {
-        // NYT correction re-scraped (or a different reveal order): the saved
+        // source correction re-scraped (or a different reveal order): the saved
         // state references a board that no longer exists → fresh game.
         val saved = midGameState().toSaved(nowMs = 0L)
         val puzzle = puzzle()

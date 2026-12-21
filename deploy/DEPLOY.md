@@ -23,7 +23,7 @@ snapshot + previous release manifest).
 The only manual step afterwards is the user tapping **"Update"** on their phone
 (the in-app updater offers the new version — D17).
 
-Run `pwsh deploy/deploy.ps1 -DryRun` FIRST whenever anything in the pipeline
+Run `pwsh deploy/deploy.ps1 -DryRun` FIRST whenever any part of the pipeline
 (`deploy/`, `server/app/cli.py`, `remote-deploy.sh`, CI workflows) changed
 since the last deploy — the newest row of the Deploy log marks it. A dry run
 performs every read-only check and changes nothing (no commit, no container
@@ -100,7 +100,7 @@ SSH_ORIGINAL_COMMAND='<verb> <args>' /mnt/user/appdata/wordgames/deploy/remote-d
 The remote shell parses the `SSH_ORIGINAL_COMMAND='...'` prefix as an env
 assignment and runs the script; the script's `$SSH_ORIGINAL_COMMAND` dispatch
 is unchanged. **Every verb and argument token must match `[A-Za-z0-9._-]+`** —
-`deploy.ps1` refuses anything else BEFORE invoking ssh, so nothing can break
+`deploy.ps1` refuses any other token BEFORE invoking ssh, so nothing can break
 out of the remote single quotes. Real tokens all fit: commit shas,
 `wordgames-4.apk`, versionCode digits, versionName `0.4.0`, backup names,
 verbs `current-image`/`scrape-all`. `publish` still streams the APK as raw
@@ -119,7 +119,7 @@ URL or any env value) and exits 1.
    actually uses lives in `remote-deploy.conf` on the server, and `deploy.ps1`
    never reads the build-box value); `WORDGAMES_PUBLIC_URL` is not still the
    `example.com` placeholder (fail-closed: a config error must fail BEFORE
-   anything changes). Branch is `main`; working tree clean; `HEAD ==
+   any change). Branch is `main`; working tree clean; `HEAD ==
    origin/main`; CI green for HEAD (`tests` + `privacy-check`
    completed/success); the deployable server image tag is resolved from the
    NEWEST SUCCESSFUL `Server image` run on `main` (`gh run list --workflow

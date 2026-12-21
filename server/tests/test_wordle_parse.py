@@ -1,7 +1,7 @@
 """Wordle parsing tests (card W1a): recorded fixtures only, no mocks.
 
 ``parse_wordle`` / ``parse_wordle_review`` run against the recorded 2026-12-11
-fixture (AGENTS.md D26: never mock our own parsers; tests never hit live NYT).
+fixture (AGENTS.md D26: never mock our own parsers; tests never hit live source endpoints).
 """
 
 import json
@@ -29,7 +29,7 @@ def test_parse_wordle_fixture():
     parsed = parse_wordle(payload)
     assert parsed.solution == "ZILCH"  # stored UPPERCASE
     assert parsed.puzzle_number == 2001  # days_since_launch
-    assert parsed.nyt_id == 2383
+    assert parsed.source_id == 2383
     assert parsed.editor == "Sam"
 
 
@@ -57,7 +57,7 @@ def test_parse_wordle_review_fixture():
     assert "\u2019" not in review.spoiler_text
     assert "Today's word is ZILCH" in review.spoiler_text
     assert review.artwork_url == (
-        "https://static01.nyt.com/images/2026/12/10/crosswords/"
+        "https://example.test/images/2026/12/10/crosswords/"
         "11wordle-review-art-2001/11wordle-review-art-2001-mediumSquareAt3X.jpg"
     )
     assert review.artwork_credit == "Sam"
@@ -74,7 +74,7 @@ def _synthetic_review_html(blocks: list[dict], with_artwork: bool = True) -> str
                 {
                     "@type": "Article",
                     "image": {
-                        "url": "https://static01.nyt.com/images/x/y-mediumSquareAt3X.jpg",
+                        "url": "https://example.test/images/x/y-mediumSquareAt3X.jpg",
                         "creditText": "Test Artist",
                     },
                 }

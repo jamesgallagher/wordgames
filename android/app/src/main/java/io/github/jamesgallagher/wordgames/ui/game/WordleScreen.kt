@@ -76,7 +76,7 @@ import kotlin.math.PI
 // Documented UI choices (confirmed design checkpoint, W4)
 // ---------------------------------------------------------------------------
 // - **Fixed, non-scrolling portrait layout**: board top (centred), keyboard
-//   pinned bottom — NYT parity. Tile size is derived from the available width
+//   pinned bottom — source parity. Tile size is derived from the available width
 //   AND height so the whole board + keyboard always fits without scrolling.
 // - **Reveal**: per-tile flip (scaleY squash-and-swap), staggered left-to-right
 //   — the one well-timed animation moment. Reduced motion → instant reveal.
@@ -105,11 +105,11 @@ private val MESSAGE_SLOT_HEIGHT = 28.dp
 /** The shake amplitude (peak displacement of the row). */
 private val SHAKE_AMPLITUDE = 8.dp
 
-/** Keyboard letter rows (NYT QWERTY layout). */
+/** Keyboard letter rows (the source's QWERTY layout). */
 private val KEYBOARD_ROWS = listOf("QWERTYUIOP", "ASDFGHJKL")
 private val KEYBOARD_BOTTOM_LETTERS = "ZXCVBNM"
 
-/** NYT-parity transient messages (functional strings, verbatim). */
+/** source-parity transient messages (functional strings, verbatim). */
 const val NOT_IN_WORD_LIST = "Not in word list"
 const val ALREADY_GUESSED = "Already guessed"
 
@@ -179,7 +179,7 @@ fun rememberReducedMotion(): Boolean {
 }
 
 /**
- * Wordle game screen (W4), per the confirmed design: a fixed NYT-style 6×5
+ * Wordle game screen (W4), per the confirmed design: a fixed source-style 6×5
  * board with a pinned QWERTY keyboard, the shared star row (D34) and play
  * clock (D35), the light-bulb hint button, and an end screen that keeps the
  * revealed board above the result. Mirrors [ConnectionsScreen]'s structure and
@@ -530,7 +530,7 @@ private fun SubmittedRow(
  * The active (typing) row: typed tiles get a navy border + the letter; a
  * small pop animates the newest letter in. The whole row shakes horizontally
  * on a rejected submit ([shakeToken] bumps). Empty tiles look like the other
- * empty tiles (NYT parity — only typed tiles are marked).
+ * empty tiles (source parity — only typed tiles are marked).
  */
 @Composable
 private fun ActiveRow(
@@ -620,7 +620,7 @@ private fun EmptyRow(tileSize: Dp) {
     }
 }
 
-/** The on-screen QWERTY keyboard; keys coloured by best feedback seen (NYT). */
+/** The on-screen QWERTY keyboard; keys coloured by best feedback seen (source). */
 @Composable
 internal fun WordleKeyboard(
     letterStates: Map<Char, WordleTile>,

@@ -10,7 +10,7 @@ import kotlin.math.pow
 /** The home screen palette: readable, distinct per game, safe for new games. */
 class HomeColoursTest {
 
-    private val shipped = listOf("connections", "wordle", "trails", "sudoku")
+    private val shipped = listOf("connections", "wordle", "strands", "sudoku")
     private val future = (1..20).map { "future-$it" }
 
     @Test

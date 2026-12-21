@@ -97,9 +97,9 @@ class ConnectionsViewModelTest {
             db.wordlePuzzleDao(),
             db.wordleHintDao(),
             db.wordleGameStateDao(),
-            db.trailsPuzzleDao(),
-            db.trailsHintDao(),
-            db.trailsGameStateDao(),
+            db.strandsPuzzleDao(),
+            db.strandsHintDao(),
+            db.strandsGameStateDao(),
             db.sudokuPuzzleDao(),
             db.sudokuGameStateDao(),
             FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
@@ -789,9 +789,9 @@ class ConnectionsViewModelTest {
                 db.wordlePuzzleDao(),
                 db.wordleHintDao(),
                 db.wordleGameStateDao(),
-                db.trailsPuzzleDao(),
-                db.trailsHintDao(),
-                db.trailsGameStateDao(),
+                db.strandsPuzzleDao(),
+                db.strandsHintDao(),
+                db.strandsGameStateDao(),
                 db.sudokuPuzzleDao(),
                 db.sudokuGameStateDao(),
                 FileArtworkCache(ApplicationProvider.getApplicationContext<Application>().filesDir),
@@ -917,8 +917,8 @@ class ConnectionsViewModelTest {
 
     /**
      * The user's check, fixed: the server replaces the puzzle for the same
-     * date (NYT correction/rescue puzzle, scraper re-run) → the saved row's
-     * nytId no longer matches → a NEW ViewModel starts a FRESH game instead
+     * date (source correction/rescue puzzle, scraper re-run) → the saved row's
+     * sourceId no longer matches → a NEW ViewModel starts a FRESH game instead
      * of restoring state that references a different board.
      */
     @Test
@@ -931,11 +931,11 @@ class ConnectionsViewModelTest {
             listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
             vm1.onSubmit()
             val saved = awaitSavedGame(melbourneToday) { it.mistakes == 1 }
-            // The saved row carries the puzzle identity (nytId 1399 from the fixture).
-            assertEquals(1399, saved.nytId)
+            // The saved row carries the puzzle identity (sourceId 1399 from the fixture).
+            assertEquals(1399, saved.sourceId)
 
             // The server now serves a DIFFERENT puzzle for the same date.
-            api.puzzleResponse = TestFixtures.puzzle().copy(nytId = 4242)
+            api.puzzleResponse = TestFixtures.puzzle().copy(sourceId = 4242)
 
             // Process death: a NEW ViewModel must NOT restore the stale state.
             val vm2 = viewModel()
@@ -953,13 +953,13 @@ class ConnectionsViewModelTest {
     /**
      * Rule-6 robustness card, cycle 2 — **incomplete fingerprint class,
      * instance 1**: the same puzzle id with an edited board. `matchesPuzzle`
-     * used to return on nytId equality without validating content, so a
-     * same-date edit that kept the id (NYT correction in place, scraper
+     * used to return on sourceId equality without validating content, so a
+     * same-date edit that kept the id (source correction in place, scraper
      * re-run, server-side edit) restored selections/mistakes that reference
      * a different board. The fingerprint must be validated ALWAYS.
      */
     @Test
-    fun `a same-nytId content edit for the same date starts a fresh game`() =
+    fun `a same-sourceId content edit for the same date starts a fresh game`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val vm1 = viewModel()
             advanceUntilIdle()
@@ -967,9 +967,9 @@ class ConnectionsViewModelTest {
             listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
             vm1.onSubmit()
             val saved = awaitSavedGame(melbourneToday) { it.mistakes == 1 }
-            assertEquals(1399, saved.nytId)
+            assertEquals(1399, saved.sourceId)
 
-            // The server keeps the SAME date and the SAME nyt_id (1399) but edits
+            // The server keeps the SAME date and the SAME source_id (1399) but edits
             // one word: the saved row now references a board that no longer exists.
             api.puzzleResponse = TestFixtures.puzzle().let { puzzle ->
                 puzzle.copy(
@@ -1011,20 +1011,20 @@ class ConnectionsViewModelTest {
      * instance 2**: same sixteen words and the same board positions, but
      * different category membership. The old sorted-word-text checksum was
      * identical for both boards, so this edit matched and restored stale
-     * solved categories/selection. No nyt_id on either side: the fingerprint
+     * solved categories/selection. No source_id on either side: the fingerprint
      * alone must decide.
      */
     @Test
     fun `same words regrouped into different categories starts a fresh game`() =
         runTest(mainDispatcherRule.testDispatcher) {
-            val noIdPuzzle = TestFixtures.puzzle().copy(nytId = null)
+            val noIdPuzzle = TestFixtures.puzzle().copy(sourceId = null)
             api.puzzleResponse = noIdPuzzle
 
             val vm1 = viewModel()
             advanceUntilIdle()
             listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
             vm1.onSubmit()
-            awaitSavedGame(melbourneToday) { it.mistakes == 1 && it.nytId == null }
+            awaitSavedGame(melbourneToday) { it.mistakes == 1 && it.sourceId == null }
 
             // GLANCE (15) and REGULATOR (14) trade categories; the sixteen word
             // contents and all sixteen board positions are unchanged.
@@ -1045,7 +1045,7 @@ class ConnectionsViewModelTest {
     /**
      * Rule-6 robustness card, cycle 2 — **incomplete fingerprint class,
      * instance 3**: a title-only edit. Every word, position and grouping is
-     * identical and the nyt_id is unchanged; only the category title changed.
+     * identical and the source_id is unchanged; only the category title changed.
      * The documented choice is that ANY content edit invalidates the saved
      * row: the board the player was looking at is not the board being served.
      */
@@ -1070,11 +1070,11 @@ class ConnectionsViewModelTest {
 
     /**
      * Positive control for the stronger fingerprint: the SAME puzzle re-served
-     * (same nyt_id, identical structure) must restore exactly — the integrity
+     * (same source_id, identical structure) must restore exactly — the integrity
      * check must not over-invalidate normal process-death restores.
      */
     @Test
-    fun `an unchanged puzzle with the same nytId still restores exactly`() =
+    fun `an unchanged puzzle with the same sourceId still restores exactly`() =
         runTest(mainDispatcherRule.testDispatcher) {
             val vm1 = viewModel()
             advanceUntilIdle()
@@ -1086,7 +1086,7 @@ class ConnectionsViewModelTest {
                 it.mistakes == 1 && it.selected == listOf(3, 6, 9, 2)
             }
 
-            // The server re-serves the identical payload (same date, same nyt_id).
+            // The server re-serves the identical payload (same date, same source_id).
             api.puzzleResponse = TestFixtures.puzzle()
 
             val vm2 = viewModel()
@@ -1127,7 +1127,7 @@ class ConnectionsViewModelTest {
             // The real codec decodes the pre-change row with null identity fields.
             val decoded = repository.loadSavedGame(melbourneToday)
             assertNotNull(decoded)
-            assertNull(decoded!!.nytId)
+            assertNull(decoded!!.sourceId)
             assertNull(decoded.contentChecksum)
             assertEquals(1, decoded.mistakes) // the stale state IS there …
 
@@ -1141,35 +1141,35 @@ class ConnectionsViewModelTest {
         }
 
     /**
-     * Checksum fallback (nytId null on both sides): a payload without
-     * `nyt_id` falls back to the structure fingerprint. Same board → match →
+     * Checksum fallback (sourceId null on both sides): a payload without
+     * `source_id` falls back to the structure fingerprint. Same board → match →
      * restore; any structural edit → mismatch → fresh game.
      */
     @Test
-    fun `nytId-null puzzles fall back to the structure fingerprint`() =
+    fun `sourceId-null puzzles fall back to the structure fingerprint`() =
         runTest(mainDispatcherRule.testDispatcher) {
-            val noIdPuzzle = TestFixtures.puzzle().copy(nytId = null)
+            val noIdPuzzle = TestFixtures.puzzle().copy(sourceId = null)
             api.puzzleResponse = noIdPuzzle
 
             val vm1 = viewModel()
             advanceUntilIdle()
             listOf(3, 6, 9, 2).forEach(vm1::onTileTap)
             vm1.onSubmit()
-            val saved = awaitSavedGame(melbourneToday) { it.mistakes == 1 && it.nytId == null }
+            val saved = awaitSavedGame(melbourneToday) { it.mistakes == 1 && it.sourceId == null }
             // The fallback identity is the sorted word contents of the fixture.
             assertEquals(
                 puzzleStructureChecksum(noIdPuzzle.toDomain()),
                 saved.contentChecksum,
             )
 
-            // Same words, still no nyt_id → checksum match → restore exactly.
+            // Same words, still no source_id → checksum match → restore exactly.
             val vm2 = viewModel()
             advanceUntilIdle()
             val restored = gameOf(settled(vm2))
             assertEquals(1, restored.mistakes)
             assertEquals(listOf(3, 6, 9, 2), restored.selected)
 
-            // Different words, still no nyt_id → checksum mismatch → fresh game.
+            // Different words, still no source_id → checksum mismatch → fresh game.
             api.puzzleResponse = noIdPuzzle.copy(
                 categories = noIdPuzzle.categories.mapIndexed { index, category ->
                     if (index == 0) {

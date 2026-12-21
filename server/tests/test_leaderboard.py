@@ -274,10 +274,10 @@ async def test_api_game_defaults_to_connections_and_validates(board_env):
     wor = (await board_env.client.get("/api/leaderboard/today?game=wordle")).json()
     assert [(e["name"], e["stars"]) for e in wor["entries"]] == [("Sam", 3)]
 
-    assert (await board_env.client.get("/api/leaderboard/today?game=strands")).status_code == 422
+    assert (await board_env.client.get("/api/leaderboard/today?game=not-a-game")).status_code == 422
     assert (
         await board_env.client.post(
-            "/api/leaderboard/2026-12-09", json=_result(game="strands")
+            "/api/leaderboard/2026-12-09", json=_result(game="not-a-game")
         )
     ).status_code == 422
 
@@ -287,15 +287,15 @@ async def test_unknown_game_is_422_even_on_a_closed_day(board_env):
     run BEFORE the closed-day check, so an unknown ``game`` is ALWAYS a 422;
     a stale day may never mask it with a 409."""
     # Closed (stale) day + unknown game → 422, not 409.
-    assert (await _post(board_env, day="2026-12-08", game="strands")).status_code == 422
+    assert (await _post(board_env, day="2026-12-08", game="not-a-game")).status_code == 422
     # Future day + unknown game → 422 as well (also "not today").
-    assert (await _post(board_env, day="2026-12-10", game="strands")).status_code == 422
+    assert (await _post(board_env, day="2026-12-10", game="not-a-game")).status_code == 422
     # Closed day + VALID game still → 409 (the day-closed state stands).
     assert (await _post(board_env, day="2026-12-08")).status_code == 409
     assert (await _post(board_env, day="2026-12-08", game="wordle")).status_code == 409
     # Current day + valid game still accepted; current day + unknown game → 422.
     assert (await _post(board_env, game="wordle")).status_code == 200
-    assert (await _post(board_env, game="strands")).status_code == 422
+    assert (await _post(board_env, game="not-a-game")).status_code == 422
     # Nothing unknown-game was recorded: the accepted wordle result stands on
     # the wordle board; the connections board stays empty.
     wor = (await board_env.client.get("/api/leaderboard/today?game=wordle")).json()

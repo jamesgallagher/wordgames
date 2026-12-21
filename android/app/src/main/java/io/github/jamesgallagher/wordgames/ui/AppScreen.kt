@@ -4,7 +4,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_CONNECTIONS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_SUDOKU
-import io.github.jamesgallagher.wordgames.domain.GAME_KEY_TRAILS
+import io.github.jamesgallagher.wordgames.domain.GAME_KEY_STRANDS
 import io.github.jamesgallagher.wordgames.domain.GAME_KEY_WORDLE
 
 /**
@@ -26,7 +26,7 @@ sealed interface AppScreen {
      */
     data class Wordle(val gameName: String = "Wordle") : AppScreen
 
-    data class Trails(val gameName: String = "Trails") : AppScreen
+    data class Strands(val gameName: String = "Strands") : AppScreen
 
     data class Sudoku(val gameName: String = "Sudoku") : AppScreen
 
@@ -52,7 +52,7 @@ sealed interface AppScreen {
 fun boardFor(gameKey: String, gameName: String? = null): AppScreen = when (gameKey) {
     GAME_KEY_CONNECTIONS -> AppScreen.Connections
     GAME_KEY_WORDLE -> gameName?.let { AppScreen.Wordle(it) } ?: AppScreen.Wordle()
-    GAME_KEY_TRAILS -> gameName?.let { AppScreen.Trails(it) } ?: AppScreen.Trails()
+    GAME_KEY_STRANDS -> gameName?.let { AppScreen.Strands(it) } ?: AppScreen.Strands()
     GAME_KEY_SUDOKU -> gameName?.let { AppScreen.Sudoku(it) } ?: AppScreen.Sudoku()
     else -> AppScreen.GameStub(gameKey, gameName ?: gameKey)
 }
@@ -66,7 +66,7 @@ fun AppScreen.backTarget(): AppScreen? = when (this) {
     AppScreen.Menu -> null
     AppScreen.Connections -> AppScreen.Menu
     is AppScreen.Wordle -> AppScreen.Menu
-    is AppScreen.Trails -> AppScreen.Menu
+    is AppScreen.Strands -> AppScreen.Menu
     is AppScreen.Sudoku -> AppScreen.Menu
     is AppScreen.Hint -> boardFor(gameKey)
     is AppScreen.Leaderboard -> boardFor(gameKey)
@@ -82,7 +82,7 @@ fun AppScreen.isGameplay(gameKey: String): Boolean = when (this) {
     is AppScreen.Hint -> this.gameKey == gameKey
     AppScreen.Connections -> gameKey == GAME_KEY_CONNECTIONS
     is AppScreen.Wordle -> gameKey == GAME_KEY_WORDLE
-    is AppScreen.Trails -> gameKey == GAME_KEY_TRAILS
+    is AppScreen.Strands -> gameKey == GAME_KEY_STRANDS
     is AppScreen.Sudoku -> gameKey == GAME_KEY_SUDOKU
     else -> false
 }
@@ -92,7 +92,7 @@ fun AppScreen.toSaved(): List<String> = when (this) {
     AppScreen.Menu -> listOf("menu")
     AppScreen.Connections -> listOf("connections")
     is AppScreen.Wordle -> listOf("wordle", gameName)
-    is AppScreen.Trails -> listOf("trails", gameName)
+    is AppScreen.Strands -> listOf("strands", gameName)
     is AppScreen.Sudoku -> listOf("sudoku", gameName)
     is AppScreen.Hint -> listOf("hint", gameKey)
     is AppScreen.Leaderboard -> listOf("leaderboard", gameKey)
@@ -105,7 +105,7 @@ fun appScreenFromSaved(saved: List<String>): AppScreen {
     return when (saved.firstOrNull()) {
         "connections" -> AppScreen.Connections
         "wordle" -> arg(1)?.let { AppScreen.Wordle(it) }
-        "trails" -> arg(1)?.let { AppScreen.Trails(it) }
+        "strands" -> arg(1)?.let { AppScreen.Strands(it) }
         "sudoku" -> arg(1)?.let { AppScreen.Sudoku(it) }
         "hint" -> arg(1)?.let { AppScreen.Hint(it) }
         "leaderboard" -> arg(1)?.let { AppScreen.Leaderboard(it) }

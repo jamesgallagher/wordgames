@@ -24,17 +24,18 @@ Stage A4 card scope:
   above the easier regardless of time. Other games must not send a
   difficulty; their entries keep ``difficulty`` null.
 - Wordle (W1b): ``GET /api/wordle/today`` and ``GET /api/wordle/{date}`` —
-  the day's Wordle puzzle (``date, puzzle_number, editor, solution, nyt_id``;
-  the solution is exposed for client-side guess validation, same trust model
-  as Connections categories); ``GET /api/wordle/{date}/hint`` — the review
-  clues + spoiler + ``image_url``; ``GET /api/wordle/{date}/image`` — the
-  artwork file. Malformed dates → 422, missing → 404.
+  the day's Wordle puzzle (``date, puzzle_number, editor, solution,
+  source_id``; the solution is exposed for client-side guess validation, same
+  trust model as Connections categories); ``GET /api/wordle/{date}/hint`` —
+  the review clues + spoiler + ``image_url``; ``GET /api/wordle/{date}/image``
+  — the artwork file. Malformed dates → 422, missing → 404.
 - Sudoku (card S1): ``GET /api/sudoku/today`` and ``GET /api/sudoku/{date}``
-  — the day's easy/medium/hard puzzles (givens + solution + NYT hints order
-  per difficulty, served for offline play; the spoiler gate is UI-level per
-  D47), ``GET /api/sudoku/{date}/hint`` — the hint screen's reveal order +
-  solutions. Malformed dates → 422, missing → 404. ``available`` is True in
-  the registry now that the app screens ship (cards A1–A4; Trails pattern).
+  — the day's easy/medium/hard puzzles (givens + solution + the source's
+  hints order per difficulty, served for offline play; the spoiler gate is
+  UI-level per D47), ``GET /api/sudoku/{date}/hint`` — the hint screen's
+  reveal order + solutions. Malformed dates → 422, missing → 404.
+  ``available`` is True in the registry now that the app screens ship
+  (cards A1–A4; Strands pattern).
 - ``GET /api/app/version`` — the published release from
   ``RELEASES_DIR/wordgames.json`` (``app/releases.py``, D32); 404 if none.
 - ``GET /download`` — HTML page for the single published APK (or a
@@ -94,22 +95,22 @@ GAMES_REGISTRY: list[dict[str, object]] = [
         },
     },
     {
-        # D43: NYT's daily Strands board (app/strands.py); the generator
-        # (app/trails) is kept only as a fallback on final scrape failure.
-        # Available now that the app screens ship (Trails T5).
-        "key": "trails",
-        "name": "Trails",
+        # D43: the daily Strands board (app/strands/scraper.py); the generator
+        # (app/strands/daily.py) is kept only as a fallback on final scrape
+        # failure. Available now that the app screens ship.
+        "key": "strands",
+        "name": "Strands",
         "description": "Find the hidden theme words",
         "available": True,
         "endpoints": {
-            "puzzle": "/api/trails/{date}",
-            "hint": "/api/trails/{date}/hint",
+            "puzzle": "/api/strands/{date}",
+            "hint": "/api/strands/{date}/hint",
         },
     },
     {
-        # Sudoku (card S1): NYT's daily Sudoku puzzles (app/sudoku.py) —
+        # Sudoku (card S1): the source's daily Sudoku puzzles (app/sudoku.py) —
         # easy/medium/hard ship together on one page. Available now that the
-        # app screens ship (cards A1–A4; the Trails S3/T5 pattern).
+        # app screens ship (cards A1–A4; the Strands S3 pattern).
         "key": "sudoku",
         "name": "Sudoku",
         "description": "Classic 9×9 number puzzle",
@@ -120,15 +121,16 @@ GAMES_REGISTRY: list[dict[str, object]] = [
         },
     },
 ]
-# Bumped 1 → 2 with W1b (Wordle appended), 2 → 3 with Trails (D42), 3 → 4
-# with S3 (Trails available; app screens shipped in T5), 4 → 5 with Sudoku
-# S1 (key appended). The app is registry-driven and renders whatever list is
-# returned, and it never acts on ``registry_version`` — it parses the field
-# and leaves it — because each game is gated on that entry's own ``available``
-# flag. The bump is therefore informational (a client can diff it against its
-# cached registry). Sudoku's flip to True after cards A1–A4 shipped kept 5:
-# the list's shape is unchanged, only one entry's flag.
-REGISTRY_VERSION = 5
+# Bumped 1 → 2 with W1b (Wordle appended), 2 → 3 with Strands (D42), 3 → 4
+# with S3 (Strands available; app screens shipped), 4 → 5 with Sudoku S1
+# (key appended), 5 → 6 with the Strands rename (key + routes renamed;
+# the app gates on each entry's ``available`` flag and never acts on the
+# version, so the bump is a safe human signal). The app is registry-driven and
+# renders whatever list is returned, and it never acts on ``registry_version``
+# — it parses the field and leaves it — because each game is gated on that
+# entry's own ``available`` flag. The bump is therefore informational (a
+# client can diff it against its cached registry).
+REGISTRY_VERSION = 6
 
 # Known game keys (W1b): the leaderboard ``game`` field is validated
 # against this set. Derived from the registry so the two stay in sync.
@@ -185,7 +187,7 @@ async def enforce_public_rate_limit(request: Request) -> None:
 
 
 def _validate_date(value: str) -> date:
-    """``YYYY-MM-DD`` → date; anything else is a malformed-date 422."""
+    """``YYYY-MM-DD`` → date; any other value is a malformed-date 422."""
     if not _DATE_RE.match(value):
         raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD")
     try:
@@ -210,7 +212,7 @@ async def _puzzle_payload(session, print_date: str) -> dict[str, object] | None:
         return None
     return {
         "date": puzzle.print_date,
-        "nyt_id": puzzle.nyt_id,
+        "source_id": puzzle.source_id,
         "editor": puzzle.editor,
         "categories": [
             {
@@ -270,7 +272,7 @@ async def _wordle_payload(session, print_date: str) -> dict[str, object] | None:
         "puzzle_number": puzzle.puzzle_number,
         "editor": puzzle.editor,
         "solution": puzzle.solution,
-        "nyt_id": puzzle.nyt_id,
+        "source_id": puzzle.source_id,
     }
 
 
@@ -323,15 +325,15 @@ def _sudoku_difficulty_payload(row: models.SudokuPuzzle) -> dict[str, object]:
 
     The solution and the hints reveal order ARE served to the client so the
     game runs OFFLINE (D7) and powers check/reveal/hint locally — this
-    mirrors NYT, whose own ``gameData`` ships the solution to the browser.
-    The spoiler GATE is UI-level (D47): the app must not reveal the
+    mirrors the source, whose own ``gameData`` ships the solution to the
+    browser. The spoiler GATE is UI-level (D47): the app must not reveal the
     solution/hints until the player confirms give-up or the game ends.
     """
     return {
         "givens": json.loads(row.givens_json),
         "solution": json.loads(row.solution_json),
         "hints": json.loads(row.hints_json),
-        "nyt_id": row.nyt_id,
+        "source_id": row.source_id,
         "version": row.version,
     }
 
@@ -354,9 +356,10 @@ async def _sudoku_payload(
 
 
 async def _sudoku_hint_payload(session, puzzle_date: str) -> dict[str, object] | None:
-    """The hint screen's data: NYT's reveal order + the per-cell solutions
-    per difficulty. Gated client-side (D47) — the puzzle payload already
-    carries everything for offline play (D7); this is the hint-focused view."""
+    """The hint screen's data: the source's reveal order + the per-cell
+    solutions per difficulty. Gated client-side (D47) — the puzzle payload
+    already carries everything for offline play (D7); this is the
+    hint-focused view."""
     by_difficulty = await _sudoku_rows(session, puzzle_date)
     if by_difficulty is None:
         return None

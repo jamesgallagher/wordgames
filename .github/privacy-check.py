@@ -13,7 +13,7 @@ secretKey, password, ...) and ``Bearer <token>`` header values, never the bare w
 so legitimate code, docs and tests that merely mention a field name are not flagged.
 Value thresholds (16+ chars for field assignments, 20+ for Bearer) keep false
 positives on ordinary content near zero while still catching real API keys/tokens
-(the recorded NYT fixtures' tokens are 20-36 chars).
+(the recorded source fixtures' tokens are 20-36 chars).
 
 What is checked, for each new commit: added lines of the diff, file paths, the commit
 message, and the author/committer names and emails.

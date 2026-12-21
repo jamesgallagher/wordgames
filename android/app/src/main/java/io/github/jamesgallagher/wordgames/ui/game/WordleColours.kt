@@ -21,8 +21,8 @@ import io.github.jamesgallagher.wordgames.ui.theme.isAppInDarkTheme
  * are dark in both themes**, because that is what makes a guessed-and-absent
  * letter tellable from an untried one. The old dark palette gave both roles
  * near-identical dark colours (`#4A4F57` vs `#4E5561` — 1.10:1, invisible);
- * the dark theme now uses NYT's own greys: Absent `#3A3A3C` on a light
- * untried key `#818384`. The light theme keeps NYT-verbatim values.
+ * the dark theme now uses the source's own greys: Absent `#3A3A3C` on a light
+ * untried key `#818384`. The light theme keeps verbatim from the source values.
  *
  * The palette also owns the glyph colour drawn on an untried key
  * ([Palette.keyNeutralGlyph]): the UI must not borrow
@@ -47,7 +47,7 @@ object WordleColours {
         val keyNeutralGlyph: Long,
     )
 
-    /** Light theme: NYT-verbatim green/yellow/gray + the light neutral key. */
+    /** Light theme: verbatim from the source green/yellow/gray + the light neutral key. */
     private val Light = Palette(
         correct = 0xFF6AAA64L,
         present = 0xFFC9B458L,
@@ -56,7 +56,7 @@ object WordleColours {
         keyNeutralGlyph = 0xFF1A1C1EL,
     )
 
-    /** Dark theme: NYT green/yellow; NYT-style grey — dark Absent, light untried key (D51). */
+    /** Dark theme: source green/yellow; source-style grey — dark Absent, light untried key (D51). */
     private val Dark = Palette(
         correct = 0xFF538D4EL,
         present = 0xFFB59F3BL,

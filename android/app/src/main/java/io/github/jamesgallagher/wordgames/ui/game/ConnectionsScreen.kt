@@ -76,10 +76,10 @@ import io.github.jamesgallagher.wordgames.domain.game.GameOutcome
  *
  * Documented UI choices:
  * - **Banner stacking**: solved banners render newest-first (top of the stack
- *   directly above the grid), mirroring NYT where the most recent reveal sits
+ *   directly above the grid), mirroring the source where the most recent reveal sits
  *   on top.
  * - **Mistake counter**: four dots, filled left-to-right as mistakes are used
- *   (NYT-style), plus a compact "n / 4" label for clarity.
+ *   (source-style), plus a compact "n / 4" label for clarity.
  * - **Feedback**: "One away…" and "Already tried that!" pop up as a pill
  *   floating above the grid (see ConnectionsGuessFeedback.kt); a repeated
  *   guess also shakes the selected tiles and buzzes. The pill hides after a

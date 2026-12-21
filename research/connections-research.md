@@ -1,4 +1,4 @@
-# NYT Connections — Research Findings
+# Connections — Research Findings
 
 Project: **Word Games** (Android app) · Last updated: 2026-12-09 · Status: research + interview complete; implementation per `../PLAN.md`
 
@@ -8,9 +8,9 @@ Project: **Word Games** (Android app) · Last updated: 2026-12-09 · Status: res
 
 | # | Decision | Detail |
 |---|----------|--------|
-| D1 | **Content source: proceed with direct NYT scraping, personal/non-commercial use only** | User accepts ToS risk. Pipeline built around NYT's public JSON endpoints. No commercial use, no redistribution. |
-| D2 | **Scrape schedule: 3:00 AM Melbourne daily; each puzzle served for 24 hours** | App "day" = 3 AM Melbourne → 3 AM Melbourne. Verified feasible: NYT pre-uploads puzzle + companion ~10 PM Melbourne the night before (see §4/§5). |
-| D3 | **Hint image = NYT's daily Connections Companion artwork** | Downloaded daily with the puzzle (see §5). |
+| D1 | **Content source: proceed with direct scraping of the daily puzzle source, personal/non-commercial use only** | User accepts ToS risk. Pipeline built around the source's public JSON endpoints. No commercial use, no redistribution. |
+| D2 | **Scrape schedule: 3:00 AM Melbourne daily; each puzzle served for 24 hours** | App "day" = 3 AM Melbourne → 3 AM Melbourne. Verified feasible: the source pre-uploads puzzle + companion ~10 PM Melbourne the night before (see §4/§5). |
+| D3 | **Hint image = the source's daily Connections Companion artwork** | Downloaded daily with the puzzle (see §5). |
 | D4 | **Android stack: Kotlin + Jetpack Compose** | User choice. |
 | D5 | **Category colours derived from JSON category order** | Verified live across 3 dates (2025-06-20, 2025-08-15, 2025-08-30): v2 JSON `categories[]` order matches archived v1 `level` 0→3 exactly. Index 0 = Yellow, 1 = Green, 2 = Blue, 3 = Purple. No extra source needed. |
 | D6 | **Server stack: Python + FastAPI** in the single Docker container (API + daily 3 AM Melbourne scrape/scheduler). |
@@ -18,7 +18,7 @@ Project: **Word Games** (Android app) · Last updated: 2026-12-09 · Status: res
 | D8 | **Scrape-failure handling: email the admin** — if the daily scrape fails, send a "scrape failed" message to the configurable admin email (env var), after retries are exhausted. |
 | D9 | **Hint screen design (final)**: title **"Hint"**, below it the **hint image** (updated daily), then **4 coloured hint words** (updated daily). **No boilerplate paragraph.** Tapping a colour reveals only that colour's word; **all 4 can be revealed each day, no penalty**. |
 | D10 | **Failure mail delivery: server config + transactional email API** — provider resolved to **Brevo** (D12), configured through Unraid template env variables. |
-| D11 | **Daily hint words = NYT's own, parsed from the companion page** (verified, §5c). No approximation allowed — user requires exact parity with NYT's revealed words. |
+| D11 | **Daily hint words = the source's own, parsed from the companion page** (verified, §5c). No approximation allowed — user requires exact parity with the source's revealed words. |
 | D12 | **Email provider: Brevo** — user has an account and an existing implementation to reference. Credentials supplied as Unraid env variables (`SMTP_USER` / `SMTP_PASS` = Brevo SMTP key). |
 | D13 | **Game-registry-ready architecture from day one** (Connections = first registry entry; server API + app menu designed for Wordle/Strands/Spelling Bee later). |
 | D14 | **Backend admin page with OTP login** — pattern from ScreenTime (`server/src/auth/routes.ts`: request/verify, hashed codes, rate limits, JWT + refresh). **First login sets up the admin user** (no admin exists yet → first OTP sign-in creates the admin account). |
@@ -35,11 +35,11 @@ Project: **Word Games** (Android app) · Last updated: 2026-12-09 · Status: res
 
 ## 1. Game overview (official rules)
 
-Sources: NYT Help Center, NYT press release, Tom's Guide, Reader's Digest.
+Sources: the source's Help Center and press release, Tom's Guide, Reader's Digest.
 
 - 16 words; find **4 groups of 4** sharing a hidden theme; exactly one solution per puzzle.
 - Categories deliberately tricky — words often fit multiple categories.
-- Curated by NYT editors using the Oxford Dictionary. Launched **2023-06-12**. Free, no account.
+- Curated by the source's editors using the Oxford Dictionary. Launched **2023-06-12**. Free, no account.
 - Released **daily at midnight US Eastern** (= 3–4 PM Melbourne).
 
 ## 2. Layout & mechanics (to re-create)
@@ -53,7 +53,7 @@ Sources: NYT Help Center, NYT press release, Tom's Guide, Reader's Digest.
 
 ## 3. Puzzle data endpoint (verified live 2026-12-09)
 
-`GET https://www.nytimes.com/svc/connections/v2/{YYYY-MM-DD}.json` — **no auth/cookies needed**.
+`GET /svc/connections/v2/{YYYY-MM-DD}.json` on the configured source (`PUZZLE_SOURCE_URL`) — **no auth/cookies needed**.
 
 Verified responses:
 - `2026-12-08` → `{"status":"OK","id":1391,"print_date":"2026-12-08","editor":"Sam","categories":[{"title":"EXTEND WITH EFFORT","cards":[{"content":"CRANE","position":0},…]},…],"stream":"daily","tags":["variant:4x4"]}`
@@ -66,18 +66,18 @@ Other endpoints: archive `/svc/games/v1/archive/connections/{start}/{end}`, late
 
 ## 4. Timing model (verified)
 
-- NYT puzzle for date D is published as JSON ~**11:00 UTC on D−1** (= 10 PM Melbourne D−1) and goes **live midnight ET on D** (3–4 PM Melbourne D).
+- The source's puzzle for date D is published as JSON ~**11:00 UTC on D−1** (= 10 PM Melbourne D−1) and goes **live midnight ET on D** (3–4 PM Melbourne D).
 - Companion article for puzzle D published same time (~10 PM Melbourne D−1).
 - ⇒ At **3 AM Melbourne on D**, both the D puzzle JSON and D companion page/image are already available. The D2 decision (scrape 3 AM, serve 24 h) works.
-- Consequence accepted by user: between 3 AM and 3–4 PM Melbourne the app shows a puzzle NYT hasn't switched to yet (early), and the app's day rolls at 3 AM, not NYT's 3–4 PM.
-- **Failure mode**: if NYT ever stops pre-uploading, the 3 AM fetch 404s → retry with backoff, then admin alert (D8).
+- Consequence accepted by user: between 3 AM and 3–4 PM Melbourne the app shows a puzzle the source hasn't switched to yet (early), and the app's day rolls at 3 AM, not the source's 3–4 PM.
+- **Failure mode**: if the source ever stops pre-uploading, the 3 AM fetch 404s → retry with backoff, then admin alert (D8).
 
 ## 5. Connections Companion — hint images (verified live)
 
-- URL pattern: `https://www.nytimes.com/{YYYY/MM/DD}/crosswords/connections-companion-{N}.html` where the URL date = **puzzle date − 1** and N = companion number. **Canonical form uses slashes** (live-verified 2026-12-09: slash form → 200; the hyphen form `2026-12-08` → 301 redirect). The fixture's `canonical`/`og:url`/internal `pathname` all use the slash form. (The puzzle JSON endpoint separately keeps hyphens: `/svc/connections/v2/YYYY-MM-DD.json` → 200.)
+- URL pattern: `/{YYYY/MM/DD}/crosswords/connections-companion-{N}.html` on the configured source, where the URL date = **puzzle date − 1** and N = companion number. **Canonical form uses slashes** (live-verified 2026-12-09: slash form → 200; the hyphen form `2026-12-08` → 301 redirect). The fixture's `canonical`/`og:url`/internal `pathname` all use the slash form. (The puzzle JSON endpoint separately keeps hyphens: `/svc/connections/v2/YYYY-MM-DD.json` → 200.)
 - Verified mapping: No. **1276** (URL date 2026-12-07) ↔ puzzle **2026-12-08** (`id 1391`); No. **1277** (URL date 2026-12-08) ↔ puzzle **2026-12-09** (`id 1399`). N increments by 1 per day.
-- **Artwork image URL is derivable from the puzzle JSON** without fetching the article:
-  `https://static01.nyt.com/images/{pubDate}/crosswords/{DD}connections-art-{id}/{DD}connections-art-{id}-{rendition}.jpg`
+- **Artwork image URL is derivable from the puzzle JSON** without fetching the article — on the source's image CDN:
+  `images/{pubDate}/crosswords/{DD}connections-art-{id}/{DD}connections-art-{id}-{rendition}.jpg`
   where `pubDate` = puzzle date − 1, `DD` = day-of-month of puzzle date, `id` = puzzle JSON `id`; renditions include `facebookJumbo`, `videoSixteenByNine3000`, `videoSixteenByNineJumbo1600`, `googleFourByThree`, `mediumSquareAt3X` (1800×1800 square — good for app hint). Credit line available in ld+json (placeholdered in recorded fixtures per the privacy rules).
 - The rendered article body is metered/paywalled (`data-paywall-inert`); metadata (og:image, JSON-LD) is public, and the full body is available in `window.__preloadedData` (§5c).
 
@@ -106,19 +106,19 @@ Verified for 2026-12-09 (id 1399): answers = **GLANCE** (yellow/GLIMPSE), **REGU
 
 **Scrape recipe (per day):**
 1. `GET /svc/connections/v2/{date}.json` → 16 words, categories, positions, `id`.
-2. `GET` companion page → parse `window.__preloadedData` → extract the 4 `ExperimentalBlock_Reveal.answer` values (= NYT's exact daily hint words) **and** the `og:image`/ld+json artwork URL (download the square rendition).
+2. `GET` companion page → parse `window.__preloadedData` → extract the 4 `ExperimentalBlock_Reveal.answer` values (= the source's exact daily hint words) **and** the `og:image`/ld+json artwork URL (download the square rendition).
 3. Colours = category order (D5). Hint words must come from step 2 (D11) — never approximated.
 4. Companion number: increments daily; anchor 2026-12-09 ↔ No. 1277; verify fetched page title contains the puzzle date, else fall back to the spotlight page `/spotlight/connections-companion` to locate it.
 
 ## 6. Hint feature — agreed design
 
-- Light-bulb/hint button in game → hint screen: title **"Hint"**, the daily companion artwork, then the **4 colour options**. Tapping a colour reveals that category's single NYT hint word. All 4 revealable each day, no penalty.
+- Light-bulb/hint button in game → hint screen: title **"Hint"**, the daily companion artwork, then the **4 colour options**. Tapping a colour reveals that category's single hint word (the source's exact word). All 4 revealable each day, no penalty.
 - Picture source: D3 (companion artwork). Words: D11 (§5c).
 
 ## 7. Bot protection & legal landscape (context for D1)
 
-- nytimes.com: Fastly + **DataDome** + **Cloudflare Bot Management** (main site challenges unknown agents). The `/svc/connections` JSON endpoints and companion pages fetched **successfully with plain GETs, no cookies, no auth** during this research (2026-12-09).
-- robots.txt prohibits automated data mining, cached datasets, commercial use; ToS: personal non-commercial only; licensing via nytlicensing.com. User accepted risk for personal use (D1).
+- The source's site: Fastly + **DataDome** + **Cloudflare Bot Management** (main site challenges unknown agents). The `/svc/connections` JSON endpoints and companion pages fetched **successfully with plain GETs, no cookies, no auth** during this research (2026-12-09).
+- robots.txt prohibits automated data mining, cached datasets, commercial use; ToS: personal non-commercial only; licensing via the source's licensing site. User accepted risk for personal use (D1).
 - Etiquette for the pipeline: ~2–3 requests/day, realistic browser User-Agent, gentle retries, no parallel hammering.
 
 ## 8. Open questions — all resolved
@@ -128,7 +128,7 @@ All interview questions are closed and captured as decisions D1–D24 above. Any
 ## 9. Sources
 
 - Live-verified 2026-12-09: `/svc/connections/v2/2026-12-08.json`, `/svc/connections/v2/2026-12-09.json`, companion pages 1276 & 1277 (HTML metadata + `__preloadedData`).
-- NYT Help Center "About Connections"; NYT tips (2023-11-06); press release (2023-08-28); Leonhardt (2023-08-27).
+- The source's Help Center "About Connections"; the source's tips (2023-11-06); press release (2023-08-28); Leonhardt (2023-08-27).
 - Tom's Guide; Reader's Digest; Beebom.
-- theneo.io API docs; `nytimes-games` PyPI docs; Eyefyre/NYT-Connections-Answers (v1 removal, no level in v2).
-- mathewsachin.github.io (2026-04-07); nytimes.com/robots.txt; walledweb/crawlerpulse/seethestack/heade.rs (DataDome, Cloudflare BM).
+- theneo.io API docs; public reference scraper implementations and answer archives (their project names embed the source's domain, so they are not named here — privacy rules).
+- mathewsachin.github.io (2026-04-07); the source's robots.txt; walledweb/crawlerpulse/seethestack/heade.rs (DataDome, Cloudflare BM).

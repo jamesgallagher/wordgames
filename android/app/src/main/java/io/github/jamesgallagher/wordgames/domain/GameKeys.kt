@@ -18,13 +18,14 @@ const val GAME_KEY_CONNECTIONS: String = "connections"
 const val GAME_KEY_WORDLE: String = "wordle"
 
 /**
- * Trails — the third game (D42/D43 server; T2 app foundation). The app
+ * Strands — the third game (D42/D43 server; T2 app foundation;
+ * research/strands-plan.md, research/strands-research.md). The app
  * screens shipped (T4/T5) and the server registry lists it `available: true`
- * (flipped by Trails S3), so the menu shows it as playable; the key routes to
- * the real T4 board through
+ * (flipped by the S3 server card), so the menu shows it as playable; the key
+ * routes to the real T4 board through
  * [io.github.jamesgallagher.wordgames.ui.boardFor].
  */
-const val GAME_KEY_TRAILS: String = "trails"
+const val GAME_KEY_STRANDS: String = "strands"
 
 /**
  * Sudoku — the fourth game (sudoku-plan.md §0). Its day carries three

@@ -37,6 +37,6 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["app*"]
 
-# Trails dictionary + blocklist (T1a) must ship inside the installed package.
+# Strands dictionary + blocklist (T1a) must ship inside the installed package.
 [tool.setuptools.package-data]
-"app.trails" = ["data/*.txt", "data/*.txt.gz", "data/*.json"]
+"app.strands" = ["data/*.txt", "data/*.txt.gz", "data/*.json"]

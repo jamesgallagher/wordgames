@@ -14,7 +14,7 @@ import org.junit.Test
 class SudokuTextTest {
 
     @Test
-    fun `the hints menu has exactly five items in NYT order and no reset`() {
+    fun `the hints menu has exactly five items in source order and no reset`() {
         assertEquals(
             listOf("Hint", "Check Cell", "Check Puzzle", "Reveal Cell", "Reveal Puzzle"),
             SudokuMenuAction.items.map { it.label },

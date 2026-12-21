@@ -1,6 +1,6 @@
 """Fixture privacy guard (class guard): no fixture may carry a token/key secret.
 
-REGRESSION CLASS: the recorded NYT HTML fixtures (Connections companion + Wordle
+REGRESSION CLASS: the recorded source HTML fixtures (Connections companion + Wordle
 review) carried ``clientToken`` and ``inspectorApiKey`` secret values from
 third-party analytics/inspector scripts. This repo is PUBLIC and AGENTS.md
 forbids API keys/tokens/secrets in code, tests, fixtures or docs. The secrets
@@ -12,7 +12,7 @@ and fails if any are found. The patterns target secret VALUES assigned to
 key-like fields (clientToken, inspectorApiKey, apiKey/api_key, accessToken,
 authToken, secretKey, privateKey, password) plus ``Bearer <token>`` header
 values — never the bare words, so legitimate fixture content (hint words,
-artwork URLs, credits, NYT page markup) is not flagged. Placeholder values
+artwork URLs, credits, source page markup) is not flagged. Placeholder values
 (``REDACTED``, ``null``, ``example`` …) are allowed so redaction keeps
 fixtures valid.
 
@@ -76,7 +76,7 @@ def test_fixtures_directory_exists_and_is_not_empty():
     """Guard against a vacuous pass if the fixtures directory moves or empties."""
     files = _iter_fixture_files()
     assert files, f"no fixture files found under {FIXTURES_DIR}"
-    # The recorded NYT fixtures must be present (Connections + Wordle).
+    # The recorded source fixtures must be present (Connections + Wordle).
     names = {p.name for p in files}
     assert "companion-2026-12-09.html" in names
     assert "connections-2026-12-09.json" in names

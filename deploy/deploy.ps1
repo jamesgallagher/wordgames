@@ -58,7 +58,7 @@ $RemoteDeployScript = '/mnt/user/appdata/wordgames/deploy/remote-deploy.sh'
 # WORDGAMES_PUBLIC_URL is checked at env-load time (fail-closed) even though
 # the spec places its use at step 8: a missing or placeholder URL discovered
 # AFTER the container update would trigger a rollback for a configuration
-# error, so it must fail before anything changes.
+# error, so it must fail before any change.
 # WORDGAMES_CONTAINER is deliberately NOT required (review finding N3): the
 # authoritative container name lives in remote-deploy.conf ON UNRAID (default
 # "wordgames"); the build-box value is informational only and deploy.ps1 never
@@ -166,7 +166,7 @@ function Invoke-SshRaw {
     # (SSH_ORIGINAL_COMMAND='<verb> <args>' <script>), and a token containing a
     # quote or shell metacharacter could break out of that quoting. Real tokens
     # (shas, wordgames-<code>.apk, version digits/names, backup names, verbs)
-    # all fit; anything else is refused here, at the ONE funnel every verb call
+    # all fit; any other token is refused here, at the ONE funnel every verb call
     # passes through. The offending token is deploy metadata (sha/name/version)
     # — never a target, URL or secret — so naming it in the message is safe.
     $unsafe = Get-UnsafeVerbToken -Verb $Verb -VerbArgs $VerbArgs
@@ -413,8 +413,8 @@ function Invoke-Rollback {
 # Main flow
 # ======================================================================================
 try {
-    # --- Step 1: preflight (env loading is part of preflight: fail before anything
-    #     else, so a configuration error never triggers a rollback later) -----------
+    # --- Step 1: preflight (env loading is part of preflight: fail before any
+    #     other step, so a configuration error never triggers a rollback later) -----------
     $step = 1
     Write-Output 'Step 1: preflight'
 

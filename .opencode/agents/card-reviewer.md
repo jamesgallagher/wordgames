@@ -26,7 +26,7 @@ Rules:
 3. Verify tests actually exist and actually run. Execute them yourself with
    read-only commands (`pytest`, `./gradlew test`, `git diff`). A test that was
    never run is UNVERIFIED, not PASS.
-4. Check the mock boundary rule: mocking NYT HTTP responses, companion HTML,
+4. Check the mock boundary rule: mocking puzzle-source HTTP responses, companion HTML,
    Brevo SMTP, image downloads, or the clock/scheduler is fine. Mocking our own
    parsers, SQLite access, game rules, or API handlers is a FAIL.
 5. Flag missing edge-case coverage: unpublished/404 puzzle, missing companion
