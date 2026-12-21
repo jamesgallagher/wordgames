@@ -716,7 +716,10 @@ try {
         Write-Output '  backup skipped in dry run'
     } else {
         $backupOut = Invoke-Ssh -Verb 'backup'
-        $backupLine = $backupOut | Select-String -Pattern '^backup\s+(\S+)' | Select-Object -First 1
+        # Invoke-Ssh returns ONE string; split it so '^' anchors each line. The
+        # script prints "pruned old backup: ..." lines BEFORE "backup <name>"
+        # once more than 10 backups exist (first seen deploying 0.4.8).
+        $backupLine = ($backupOut -split '\r?\n') | Select-String -Pattern '^backup\s+(\S+)' | Select-Object -First 1
         if (-not $backupLine) {
             throw 'backup did not report a backup name'
         }
@@ -751,7 +754,8 @@ try {
     $step = 5
     Write-Output 'Step 5: update container'
     $updateOut = Invoke-Ssh -Verb 'update' -VerbArgs @($serverSha)
-    $revLine = $updateOut | Select-String -Pattern '^revision=(\S+)' | Select-Object -First 1
+    # One string from Invoke-Ssh: split so '^' anchors each line (see backup).
+    $revLine = ($updateOut -split '\r?\n') | Select-String -Pattern '^revision=(\S+)' | Select-Object -First 1
     if (-not $revLine -or $revLine.Matches[0].Groups[1].Value -ne $serverSha) {
         throw 'update did not report the expected revision label'
     }
